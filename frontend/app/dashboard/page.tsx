@@ -40,7 +40,7 @@ function StatusBadge({ status }: { status: NodeStatus }) {
   )
 }
 
-function StatusBanner({ status }: { status: NodeStatus }) {
+function StatusBanner({ status, rejectionReason }: { status: NodeStatus; rejectionReason?: string | null }) {
   if (status === "PENDING") {
     return (
       <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 flex gap-4">
@@ -75,10 +75,16 @@ function StatusBanner({ status }: { status: NodeStatus }) {
       <XCircle className="h-5 w-5 text-red-600 shrink-0 mt-0.5" />
       <div>
         <p className="font-medium text-red-900">Registration rejected</p>
-        <p className="text-sm text-red-700 mt-1">
-          Your application was not approved. Please contact the Punjab State
-          Drugs Controller office for details and to submit a revised application.
-        </p>
+        {rejectionReason ? (
+          <p className="text-sm text-red-700 mt-1">
+            <span className="font-medium">Reason: </span>{rejectionReason}
+          </p>
+        ) : (
+          <p className="text-sm text-red-700 mt-1">
+            Your application was not approved. Please contact the Punjab State
+            Drugs Controller office for details and to submit a revised application.
+          </p>
+        )}
       </div>
     </div>
   )
@@ -182,7 +188,7 @@ export default function DashboardPage() {
         </div>
 
         {/* Status banner */}
-        <StatusBanner status={profile.status} />
+        <StatusBanner status={profile.status} rejectionReason={profile.rejection_reason} />
 
         {/* Firm details */}
         <Card>

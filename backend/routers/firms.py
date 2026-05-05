@@ -24,6 +24,7 @@ from schemas.firms import (
 from services.cognito_service import get_cognito_service
 from services.firm_service import FirmService
 from services.s3_service import get_s3_service
+from services.s3_service import get_s3_service
 
 router = APIRouter(prefix="/firms", tags=["Firm Onboarding"])
 logger = logging.getLogger(__name__)
@@ -117,3 +118,29 @@ async def get_document_upload_url(body: PresignedUrlRequest):
             expires_in=900,
         )
     )
+
+
+@router.get(
+    "/documents/view",
+    response_model=ApiResponse[dict],
+    summary="Get a short-lived CloudFront URL to view a document",
+)
+async def get_document_view_url(
+    key: str,
+    node: NodeRegistry = Depends(get_current_node),
+):
+    # Firm can only view their own documents
+    if key not in (node.drug_license_doc or "", node.gst_cert_doc or ""):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"code": "FORBIDDEN", "message": "You can only view your own documents"},
+        )
+    s3 = get_s3_service()
+    try:
+        view_url = s3.generate_cloudfront_view_url(key)
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"code": "VIEW_URL_ERROR", "message": str(exc)},
+        ) from exc
+    return ApiResponse.ok({"url": view_url, "expires_in": 300})

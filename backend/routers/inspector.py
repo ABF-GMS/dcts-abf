@@ -7,7 +7,6 @@ PATCH /v1/inspector/firms/{id}/reject    Reject a firm with a reason
 POST /v1/inspector/firms                 Create & auto-approve a firm (Option B)
 """
 import logging
-from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,6 +26,7 @@ from schemas.inspector import (
 )
 from services.cognito_service import get_cognito_service
 from services.inspector_service import InspectorService
+from services.s3_service import get_s3_service
 
 router = APIRouter(prefix="/inspector", tags=["Inspector"])
 logger = logging.getLogger(__name__)
@@ -129,3 +129,23 @@ async def create_firm(
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                             detail={"code": "REGISTRATION_ERROR", "message": str(exc)})
     return ApiResponse.ok(result)
+
+
+@router.get(
+    "/documents/view",
+    response_model=ApiResponse[dict],
+    summary="Get a short-lived CloudFront URL to view any firm document",
+)
+async def get_document_view_url(
+    key: str,
+    inspector: NodeRegistry = _inspector_dep,
+):
+    s3 = get_s3_service()
+    try:
+        view_url = s3.generate_cloudfront_view_url(key)
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"code": "VIEW_URL_ERROR", "message": str(exc)},
+        ) from exc
+    return ApiResponse.ok({"url": view_url, "expires_in": 300})
