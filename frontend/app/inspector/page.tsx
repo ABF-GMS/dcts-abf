@@ -288,13 +288,29 @@ function FirmRow({ firm }: { firm: FirmListItem }) {
             <div className="space-y-1.5">
               <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Firm details</p>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-3">
+                <Field label="Trade name" value={firm.trade_name} />
                 <Field label="Legal name" value={firm.legal_name} />
+                <Field label="License no." value={firm.license_no} />
                 <Field label="License authority" value={firm.license_authority} />
                 <Field label="License expiry" value={firm.license_validity
                   ? new Date(firm.license_validity).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })
                   : null} />
                 <Field label="GSTIN" value={firm.gstin} />
+                {firm.xln_id && <Field label="XLN ID" value={firm.xln_id} />}
+              </div>
+            </div>
+
+            <Separator />
+
+            {/* Address */}
+            <div className="space-y-1.5">
+              <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Address</p>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-3">
+                <Field label="Full address" value={firm.address} />
                 <Field label="District" value={firm.district} />
+                <Field label="State" value={firm.state} />
+                <Field label="Pincode" value={firm.pincode} />
+                {firm.police_station && <Field label="Police station" value={firm.police_station} />}
               </div>
             </div>
 

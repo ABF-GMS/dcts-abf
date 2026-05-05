@@ -17,7 +17,12 @@ class FirmListItem(BaseModel):
     license_authority: str
     license_validity: date
     gstin: str
+    xln_id: str | None
+    address: str
     district: str
+    state: str
+    pincode: str
+    police_station: str | None
     contact_name: str
     contact_email: str
     contact_phone: str

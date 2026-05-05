@@ -39,7 +39,12 @@ export interface FirmListItem {
   license_authority: string
   license_validity: string
   gstin: string
+  xln_id: string | null
+  address: string
   district: string
+  state: string
+  pincode: string
+  police_station: string | null
   contact_name: string
   contact_email: string
   contact_phone: string
