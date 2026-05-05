@@ -94,11 +94,13 @@ function FilePicker({
   hint,
   onChange,
   file,
+  hasError,
 }: {
   label: string
   hint?: string
   onChange: (f: File | null) => void
   file: File | null
+  hasError?: boolean
 }) {
   const ref = useRef<HTMLInputElement>(null)
 
@@ -108,7 +110,9 @@ function FilePicker({
       <button
         type="button"
         onClick={() => ref.current?.click()}
-        className="w-full border border-dashed border-border rounded-lg px-4 py-3 flex items-center gap-3 text-sm hover:bg-slate-50 transition-colors"
+        className={`w-full border border-dashed rounded-lg px-4 py-3 flex items-center gap-3 text-sm hover:bg-slate-50 transition-colors ${
+          hasError ? "border-destructive bg-red-50/50" : "border-border"
+        }`}
       >
         {file ? (
           <>
@@ -142,6 +146,7 @@ export default function SignUpPage() {
   const [loading, setLoading] = useState(false)
   const [drugLicenseFile, setDrugLicenseFile] = useState<File | null>(null)
   const [gstCertFile, setGstCertFile] = useState<File | null>(null)
+  const [docErrors, setDocErrors] = useState({ drugLicense: false, gstCert: false })
 
   const isCF = nodeType === "CF_AGENT"
   const schema = isCF ? cfAgentSchema : manufacturerSchema
@@ -156,12 +161,19 @@ export default function SignUpPage() {
 
   const onSubmit = async (values: FormValues) => {
     if (!nodeType) return
+
+    // Validate documents before hitting the API
+    const missingDrug = !drugLicenseFile
+    const missingGst = !gstCertFile
+    setDocErrors({ drugLicense: missingDrug, gstCert: missingGst })
+    if (missingDrug || missingGst) return
+
     setLoading(true)
     try {
-      // Upload docs in parallel (if provided)
+      // Upload docs in parallel
       const [drugLicenseKey, gstCertKey] = await Promise.all([
-        drugLicenseFile ? uploadDoc(drugLicenseFile, "drug_license") : Promise.resolve(null),
-        gstCertFile ? uploadDoc(gstCertFile, "gst_cert") : Promise.resolve(null),
+        uploadDoc(drugLicenseFile, "drug_license"),
+        uploadDoc(gstCertFile, "gst_cert"),
       ])
 
       await apiPost("/v1/firms/register", {
@@ -386,21 +398,39 @@ export default function SignUpPage() {
             <Card>
               <CardHeader>
                 <CardTitle className="text-base">Documents</CardTitle>
-                <CardDescription>PDF or image — optional but recommended for faster approval</CardDescription>
+                <CardDescription>Both documents are required to submit your application</CardDescription>
               </CardHeader>
               <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <FilePicker
-                  label="Drug License"
-                  hint="Upload drug license (PDF / image)"
-                  file={drugLicenseFile}
-                  onChange={setDrugLicenseFile}
-                />
-                <FilePicker
-                  label="GST Certificate"
-                  hint="Upload GST certificate (PDF / image)"
-                  file={gstCertFile}
-                  onChange={setGstCertFile}
-                />
+                <div className="space-y-1">
+                  <FilePicker
+                    label="Drug License *"
+                    hint="Upload drug license (PDF / image)"
+                    file={drugLicenseFile}
+                    hasError={docErrors.drugLicense}
+                    onChange={(f) => {
+                      setDrugLicenseFile(f)
+                      if (f) setDocErrors((e) => ({ ...e, drugLicense: false }))
+                    }}
+                  />
+                  {docErrors.drugLicense && (
+                    <p className="text-xs text-destructive">Drug license is required</p>
+                  )}
+                </div>
+                <div className="space-y-1">
+                  <FilePicker
+                    label="GST Certificate *"
+                    hint="Upload GST certificate (PDF / image)"
+                    file={gstCertFile}
+                    hasError={docErrors.gstCert}
+                    onChange={(f) => {
+                      setGstCertFile(f)
+                      if (f) setDocErrors((e) => ({ ...e, gstCert: false }))
+                    }}
+                  />
+                  {docErrors.gstCert && (
+                    <p className="text-xs text-destructive">GST certificate is required</p>
+                  )}
+                </div>
               </CardContent>
             </Card>
 

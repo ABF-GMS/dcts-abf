@@ -100,13 +100,11 @@ class FirmRegisterRequest(BaseModel):
     )
 
     # ── Document keys (uploaded to S3 before calling this endpoint) ──
-    drug_license_doc: str | None = Field(
-        default=None,
-        description="S3 key of the uploaded drug license document"
+    drug_license_doc: str = Field(
+        description="S3 key of the uploaded drug license document (required)"
     )
-    gst_cert_doc: str | None = Field(
-        default=None,
-        description="S3 key of the uploaded GST certificate"
+    gst_cert_doc: str = Field(
+        description="S3 key of the uploaded GST certificate (required)"
     )
 
     # ── Field-level validators ────────────────────────────────
