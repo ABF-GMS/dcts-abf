@@ -78,6 +78,8 @@ class FirmService:
         await self._assert_unique(payload)
 
         node_id = _generate_ufid(payload.node_type)
+        # Throwaway credential required by admin_create_user; the permanent
+        # password is set immediately after using payload.password.
         temp_password = _generate_temp_password()
 
         # ── 1. Create NodeRegistry row (status=PENDING) ───────────────────────
@@ -115,10 +117,13 @@ class FirmService:
             temp_password=temp_password,
         )
 
-        # Set permanent password so user can sign in without FORCE_CHANGE_PASSWORD
+        # Set the user's chosen password as permanent so they can sign in
+        # immediately with the password they entered during registration.
+        # (temp_password was only used to satisfy admin_create_user's requirement
+        # for an initial credential; it is never exposed to the user.)
         self._cognito.admin_set_permanent_password(
             email=str(payload.contact_email),
-            password=temp_password,
+            password=payload.password,
         )
 
         # ── 3. Back-fill cognito_sub ──────────────────────────────────────────
