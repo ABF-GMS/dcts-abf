@@ -1,113 +1,47 @@
-"""
-Registration request schemas for Manufacturer and C&F Agent.
-
-Both roles share a common base. Role-specific required fields are
-enforced via model_validator so we get a clean, single endpoint.
-
-Field sources (from DSD screen mapping + SRS data points):
-  - Firm Registration screen: Firm name, XLN ID, License No., GSTIN,
-    Address, District, Police Station, Proprietor/Director details,
-    Phone, Email. Upload: Drug License, GST cert.
-  - SRS 3.1 Node Registry key fields
-"""
 import re
+from datetime import date
 from typing import Annotated
 
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
 from models.enums import NodeStatusEnum, NodeTypeEnum
 
-# ── Validators ────────────────────────────────────────────────────────────────
-
-PHONE_RE = re.compile(r"^\+?[0-9]{10,15}$")
-GSTIN_RE = re.compile(
-    r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$"
-)
+PHONE_RE = re.compile(r"^[6-9][0-9]{9}$")
+GSTIN_RE = re.compile(r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$")
 PINCODE_RE = re.compile(r"^[1-9][0-9]{5}$")
 
 
-# ── Registration request ──────────────────────────────────────────────────────
+# ── Shared base ───────────────────────────────────────────────────────────────
 
-class FirmRegisterRequest(BaseModel):
-    """
-    Single registration endpoint for both MANUFACTURER and CF_AGENT.
+class FirmBaseRequest(BaseModel):
+    """Fields common to both self-registration and inspector-created registration."""
 
-    Rules:
-      - node_type must be MANUFACTURER or CF_AGENT
-      - license_no is always required (= User ID for Manufacturers)
-      - xln_id is required when node_type = CF_AGENT
-        (XLN ID = User ID for C&F per SRS 5.1)
-      - gstin is required for both (firm-level GST registration)
-    """
+    node_type: NodeTypeEnum = Field(description="MANUFACTURER or CF_AGENT")
 
-    # ── Role ──────────────────────────────────────────────────
-    node_type: NodeTypeEnum = Field(
-        description="Must be MANUFACTURER or CF_AGENT"
-    )
+    trade_name: str = Field(min_length=2, max_length=255)
+    legal_name: str = Field(min_length=2, max_length=255)
 
-    # ── Firm identity ─────────────────────────────────────────
-    trade_name: str = Field(
-        min_length=2, max_length=255,
-        description="Name under which the firm trades"
-    )
-    legal_name: str = Field(
-        min_length=2, max_length=255,
-        description="Registered legal name of the firm"
-    )
-
-    # ── License & IDs ─────────────────────────────────────────
-    license_no: str = Field(
-        min_length=3, max_length=100,
-        description="Drug manufacturing / wholesale license number"
-    )
-    xln_id: str | None = Field(
-        default=None, max_length=100,
-        description="XLN ID — required for C&F Agent"
-    )
-    gstin: str = Field(
-        min_length=15, max_length=15,
-        description="15-character GSTIN"
-    )
-
-    # ── Address ───────────────────────────────────────────────
-    address: str = Field(
-        min_length=10, max_length=500,
-        description="Full street address"
-    )
-    district: str = Field(
+    license_no: str = Field(min_length=3, max_length=100)
+    license_authority: str = Field(
         min_length=2, max_length=100,
-        description="District in Punjab"
+        description="Body that issued the license, e.g. Punjab State Drug Controller",
     )
-    pincode: str = Field(
-        min_length=6, max_length=6,
-        description="6-digit PIN code"
-    )
-    police_station: str | None = Field(
-        default=None, max_length=100,
-        description="Nearest police station (required for Schedule X tracking)"
-    )
+    license_validity: date = Field(description="Expiry date of the drug license")
 
-    # ── Authorised contact (proprietor / director) ─────────────
-    contact_name: str = Field(
-        min_length=2, max_length=255,
-        description="Full name of the authorised proprietor or director"
-    )
-    contact_phone: str = Field(
-        description="10–15 digit phone number"
-    )
-    contact_email: EmailStr = Field(
-        description="Business email — used as Cognito username"
-    )
+    xln_id: str | None = Field(default=None, max_length=100)
+    gstin: str = Field(min_length=15, max_length=15)
 
-    # ── Document keys (uploaded to S3 before calling this endpoint) ──
-    drug_license_doc: str = Field(
-        description="S3 key of the uploaded drug license document (required)"
-    )
-    gst_cert_doc: str = Field(
-        description="S3 key of the uploaded GST certificate (required)"
-    )
+    address: str = Field(min_length=10, max_length=500)
+    district: str = Field(min_length=2, max_length=100)
+    pincode: str = Field(min_length=6, max_length=6)
+    police_station: str | None = Field(default=None, max_length=100)
 
-    # ── Field-level validators ────────────────────────────────
+    contact_name: str = Field(min_length=2, max_length=255)
+    contact_phone: str
+    contact_email: EmailStr
+
+    drug_license_doc: str = Field(description="S3 key of uploaded drug license")
+    gst_cert_doc: str = Field(description="S3 key of uploaded GST certificate")
 
     @field_validator("node_type")
     @classmethod
@@ -115,8 +49,7 @@ class FirmRegisterRequest(BaseModel):
         allowed = {NodeTypeEnum.MANUFACTURER, NodeTypeEnum.CF_AGENT}
         if v not in allowed:
             raise ValueError(
-                f"Self-registration is only available for: "
-                f"{', '.join(r.value for r in allowed)}"
+                f"Registration only available for: {', '.join(r.value for r in allowed)}"
             )
         return v
 
@@ -124,7 +57,7 @@ class FirmRegisterRequest(BaseModel):
     @classmethod
     def validate_phone(cls, v: str) -> str:
         if not PHONE_RE.match(v):
-            raise ValueError("Invalid phone number format")
+            raise ValueError("Enter a valid 10-digit mobile number starting with 6-9")
         return v
 
     @field_validator("gstin")
@@ -138,39 +71,87 @@ class FirmRegisterRequest(BaseModel):
     @classmethod
     def validate_pincode(cls, v: str) -> str:
         if not PINCODE_RE.match(v):
-            raise ValueError("Invalid PIN code")
+            raise ValueError("Invalid 6-digit PIN code")
         return v
 
-    # ── Cross-field validation ────────────────────────────────
-
     @model_validator(mode="after")
-    def cf_agent_requires_xln_id(self) -> "FirmRegisterRequest":
+    def cf_agent_requires_xln_id(self) -> "FirmBaseRequest":
         if self.node_type == NodeTypeEnum.CF_AGENT and not self.xln_id:
-            raise ValueError(
-                "xln_id is required for C&F Agent registration"
-            )
+            raise ValueError("xln_id is required for C&F Agent registration")
         return self
 
 
-# ── Registration response ─────────────────────────────────────────────────────
+# ── Self-registration (firm-initiated) ───────────────────────────────────────
+
+class FirmRegisterRequest(FirmBaseRequest):
+    """Used by the firm's own sign-up form. Includes the firm's chosen password."""
+    password: str = Field(
+        min_length=8,
+        description="Firm's chosen sign-in password (min 8 chars, 1 upper, 1 digit)",
+    )
+
+    @field_validator("password")
+    @classmethod
+    def validate_password(cls, v: str) -> str:
+        if not any(c.isupper() for c in v):
+            raise ValueError("Password must contain at least one uppercase letter")
+        if not any(c.isdigit() for c in v):
+            raise ValueError("Password must contain at least one digit")
+        return v
+
+
+# ── Inspector-created registration ───────────────────────────────────────────
+
+class InspectorCreateFirmRequest(FirmBaseRequest):
+    """
+    Inspector creates a firm on behalf of someone who walked in offline.
+    The inspector sets an initial password to hand to the firm.
+    Registration is auto-approved since the inspector has already verified.
+    """
+    initial_password: str = Field(
+        min_length=8,
+        description="Temporary password the inspector will hand to the firm",
+    )
+
+    @field_validator("initial_password")
+    @classmethod
+    def validate_password(cls, v: str) -> str:
+        if not any(c.isupper() for c in v):
+            raise ValueError("Password must contain at least one uppercase letter")
+        if not any(c.isdigit() for c in v):
+            raise ValueError("Password must contain at least one digit")
+        return v
+
+
+# ── Responses ─────────────────────────────────────────────────────────────────
 
 class FirmRegisterResponse(BaseModel):
     node_id: str
     status: NodeStatusEnum
     message: str
-    cognito_username: str   # = contact_email; user needs this to confirm email
+    cognito_username: str
 
 
-# ── Firm profile (GET /firms/me) ──────────────────────────────────────────────
+class InspectorCreateFirmResponse(BaseModel):
+    node_id: str
+    ufid: str
+    status: NodeStatusEnum
+    message: str
+    cognito_username: str
+    initial_password: str  # Shown once — inspector hands to firm
+
 
 class FirmProfileResponse(BaseModel):
     node_id: str
+    ufid: str | None
     node_type: NodeTypeEnum
     status: NodeStatusEnum
 
     trade_name: str
     legal_name: str
     license_no: str
+    license_authority: str
+    license_validity: date
     xln_id: str | None
     gstin: str
 
@@ -189,28 +170,20 @@ class FirmProfileResponse(BaseModel):
 
     rejection_reason: str | None
 
+    approved_at: str | None = None
+
     model_config = {"from_attributes": True}
 
 
-# ── Pre-signed upload URL request ────────────────────────────────────────────
+# ── Presigned upload ──────────────────────────────────────────────────────────
 
 class PresignedUrlRequest(BaseModel):
-    """
-    Before submitting the registration form the frontend requests a
-    presigned S3 PUT URL for each document, uploads directly to S3,
-    then passes the resulting S3 key in FirmRegisterRequest.
-    """
     filename: str = Field(max_length=255)
-    content_type: str = Field(
-        description="MIME type, e.g. application/pdf or image/jpeg"
-    )
-    doc_type: str = Field(
-        description="One of: drug_license, gst_cert",
-        pattern="^(drug_license|gst_cert)$",
-    )
+    content_type: str
+    doc_type: str = Field(pattern="^(drug_license|gst_cert)$")
 
 
 class PresignedUrlResponse(BaseModel):
-    upload_url: str     # PUT to this URL directly from the browser
-    s3_key: str         # Pass this back in FirmRegisterRequest
-    expires_in: int     # seconds
+    upload_url: str
+    s3_key: str
+    expires_in: int

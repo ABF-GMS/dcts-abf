@@ -177,7 +177,7 @@ export default function DashboardPage() {
           <h1 className="text-xl font-bold">{profile.trade_name}</h1>
           <p className="text-sm text-muted-foreground mt-0.5">
             {profile.node_type === "MANUFACTURER" ? "Manufacturer" : "C&F Agent"} ·{" "}
-            {profile.node_id}
+            {profile.ufid ?? <span className="italic">UFID pending approval</span>}
           </p>
         </div>
 
@@ -192,9 +192,12 @@ export default function DashboardPage() {
           </CardHeader>
           <CardContent className="space-y-5">
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-4">
+              <Field label="UFID" value={profile.ufid ?? "Pending approval"} />
               <Field label="Trade name" value={profile.trade_name} />
               <Field label="Legal name" value={profile.legal_name} />
               <Field label="Drug license no." value={profile.license_no} />
+              <Field label="Issuing authority" value={profile.license_authority} />
+              <Field label="License expiry" value={profile.license_validity ? new Date(profile.license_validity).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "—"} />
               {profile.xln_id && <Field label="XLN ID" value={profile.xln_id} />}
               <Field label="GSTIN" value={profile.gstin} />
               <Field

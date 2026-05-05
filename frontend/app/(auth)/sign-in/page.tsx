@@ -36,8 +36,8 @@ export default function SignInPage() {
   const onSubmit = async (values: FormValues) => {
     setLoading(true)
     try {
-      await signIn(values.email, values.password)
-      router.push("/dashboard")
+      const { redirectTo } = await signIn(values.email, values.password)
+      router.push(redirectTo)
     } catch (err: unknown) {
       const message =
         err instanceof Error ? err.message : "Sign in failed. Please try again."

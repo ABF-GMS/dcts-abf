@@ -1,38 +1,27 @@
+from datetime import date, datetime
 from typing import Optional
-from datetime import datetime
-from sqlalchemy import (
-    String, Text, Enum as SAEnum,
-    DateTime, Boolean, ForeignKey
-)
+
+from sqlalchemy import Date, DateTime, Enum as SAEnum, ForeignKey, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+
 from .base import Base, TimestampMixin
-from .enums import NodeTypeEnum, NodeStatusEnum
+from .enums import NodeStatusEnum, NodeTypeEnum
 
 
 class NodeRegistry(Base, TimestampMixin):
-    """
-    Every entity in the supply chain — manufacturer, C&F agent,
-    inspector, admin — is a node. This is the master identity table.
-
-    A node IS the user. Cognito handles authentication.
-    cognito_sub links the Cognito JWT identity to this record.
-
-    No transaction can be logged unless status = APPROVED.
-    """
     __tablename__ = "node_registry"
 
-    # ── Identity ────────────────────────────────────────────
-    # UFID: system-generated, format MFR-YYYYMMDD-XXXXX
-    # Set at application layer during approval, not at insert.
-    node_id: Mapped[str] = mapped_column(
-        String(50), primary_key=True
-    )
+    # ── Identity ─────────────────────────────────────────────
+    # Internal ULID — opaque, never shown to the firm.
+    node_id: Mapped[str] = mapped_column(String(50), primary_key=True)
+
+    # UFID — public-facing ID, format MFR-YYYYMMDD-XXXXX.
+    # Generated at approval time, not at registration.
+    ufid: Mapped[Optional[str]] = mapped_column(String(20), unique=True, nullable=True)
 
     node_type: Mapped[NodeTypeEnum] = mapped_column(
-        SAEnum(NodeTypeEnum, name="node_type_enum"),
-        nullable=False,
+        SAEnum(NodeTypeEnum, name="node_type_enum"), nullable=False
     )
-
     status: Mapped[NodeStatusEnum] = mapped_column(
         SAEnum(NodeStatusEnum, name="node_status_enum"),
         nullable=False,
@@ -40,25 +29,19 @@ class NodeRegistry(Base, TimestampMixin):
         server_default=NodeStatusEnum.PENDING.value,
     )
 
-    # ── Cognito ─────────────────────────────────────────────
-    # Populated after the firm is approved and a Cognito user is created.
-    # JWT sub claim is matched against this on every request.
+    # ── Cognito ──────────────────────────────────────────────
     cognito_sub: Mapped[Optional[str]] = mapped_column(
         String(255), unique=True, nullable=True
     )
 
-    # ── License & Registration ───────────────────────────────
-    license_no: Mapped[str] = mapped_column(
-        String(100), unique=True, nullable=False
-    )
-    xln_id: Mapped[Optional[str]] = mapped_column(
-        String(100), nullable=True
-    )
-    gstin: Mapped[Optional[str]] = mapped_column(
-        String(15), nullable=True
-    )
+    # ── License ──────────────────────────────────────────────
+    license_no: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
+    license_authority: Mapped[str] = mapped_column(String(100), nullable=False)
+    license_validity: Mapped[date] = mapped_column(Date, nullable=False)
+    xln_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    gstin: Mapped[str] = mapped_column(String(15), nullable=False)
 
-    # ── Firm Identity ────────────────────────────────────────
+    # ── Firm identity ─────────────────────────────────────────
     trade_name: Mapped[str] = mapped_column(String(255), nullable=False)
     legal_name: Mapped[str] = mapped_column(String(255), nullable=False)
 
@@ -69,21 +52,18 @@ class NodeRegistry(Base, TimestampMixin):
         String(100), nullable=False, default="Punjab", server_default="Punjab"
     )
     pincode: Mapped[str] = mapped_column(String(10), nullable=False)
-    police_station: Mapped[Optional[str]] = mapped_column(
-        String(100), nullable=True
-    )
+    police_station: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
 
-    # ── Authorized Contact ───────────────────────────────────
+    # ── Authorised contact ────────────────────────────────────
     contact_name: Mapped[str] = mapped_column(String(255), nullable=False)
     contact_phone: Mapped[str] = mapped_column(String(15), nullable=False)
     contact_email: Mapped[str] = mapped_column(String(255), nullable=False)
 
-    # ── Document Uploads ─────────────────────────────────────
-    # For MVP: local file path. Production: S3 key.
+    # ── Documents ────────────────────────────────────────────
     drug_license_doc: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     gst_cert_doc: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
-    # ── Approval Trail ───────────────────────────────────────
+    # ── Approval trail ────────────────────────────────────────
     approved_by: Mapped[Optional[str]] = mapped_column(
         String(50),
         ForeignKey("node_registry.node_id", ondelete="SET NULL"),
@@ -94,7 +74,7 @@ class NodeRegistry(Base, TimestampMixin):
     )
     rejection_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
-    # ── Relationships ────────────────────────────────────────
+    # ── Relationships ─────────────────────────────────────────
     approver: Mapped[Optional["NodeRegistry"]] = relationship(
         "NodeRegistry",
         foreign_keys=[approved_by],

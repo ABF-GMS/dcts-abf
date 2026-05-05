@@ -10,9 +10,9 @@ interface AuthState {
   profile: FirmProfile | null
   isHydrated: boolean
 
-  signIn: (email: string, password: string) => Promise<void>
+  signIn: (email: string, password: string) => Promise<{ redirectTo: string }>
   signOut: () => void
-  fetchProfile: () => Promise<void>
+  fetchProfile: () => Promise<FirmProfile>
   hydrate: () => void
 }
 
@@ -26,12 +26,7 @@ export const useAuthStore = create<AuthState>()(
       isHydrated: false,
 
       signIn: async (email, password) => {
-        const tokens = await apiPost<AuthTokens>("/v1/auth/token", {
-          email,
-          password,
-        })
-        // Persist tokens in localStorage (for axios interceptor)
-        // and in a cookie (for Next.js middleware route protection)
+        const tokens = await apiPost<AuthTokens>("/v1/auth/token", { email, password })
         localStorage.setItem("access_token", tokens.access_token)
         document.cookie = `access_token=${tokens.access_token}; path=/; max-age=${60 * 60 * 24 * 7}; SameSite=Lax`
         set({
@@ -39,8 +34,8 @@ export const useAuthStore = create<AuthState>()(
           idToken: tokens.id_token,
           refreshToken: tokens.refresh_token,
         })
-        // Load profile immediately after sign-in
-        await get().fetchProfile()
+        const profile = await get().fetchProfile()
+        return { redirectTo: profile.node_type === "INSPECTOR" ? "/inspector" : "/dashboard" }
       },
 
       signOut: () => {
@@ -52,11 +47,10 @@ export const useAuthStore = create<AuthState>()(
       fetchProfile: async () => {
         const profile = await apiGet<FirmProfile>("/v1/firms/me")
         set({ profile })
+        return profile
       },
 
       hydrate: () => {
-        // Called once on mount; zustand-persist already rehydrated tokens.
-        // Sync the raw localStorage key that axios reads and ensure cookie exists.
         const { accessToken } = get()
         if (accessToken) {
           localStorage.setItem("access_token", accessToken)
@@ -67,7 +61,6 @@ export const useAuthStore = create<AuthState>()(
     }),
     {
       name: "dcts-auth",
-      // Only persist tokens — profile is always re-fetched on mount
       partialize: (state) => ({
         accessToken: state.accessToken,
         idToken: state.idToken,

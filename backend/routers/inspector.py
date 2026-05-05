@@ -1,0 +1,131 @@
+"""
+Inspector endpoints — all require node_type = INSPECTOR.
+
+GET  /v1/inspector/firms                 List firms (filter by status)
+PATCH /v1/inspector/firms/{id}/approve   Approve a firm
+PATCH /v1/inspector/firms/{id}/reject    Reject a firm with a reason
+POST /v1/inspector/firms                 Create & auto-approve a firm (Option B)
+"""
+import logging
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from core.database import get_db
+from core.deps import require_roles
+from models.enums import NodeStatusEnum, NodeTypeEnum
+from models.node_registry import NodeRegistry
+from schemas.common import ApiResponse
+from schemas.firms import InspectorCreateFirmRequest, InspectorCreateFirmResponse
+from schemas.inspector import (
+    ApproveRequest,
+    FirmListResponse,
+    InspectorApproveResponse,
+    InspectorRejectResponse,
+    RejectRequest,
+)
+from services.cognito_service import get_cognito_service
+from services.inspector_service import InspectorService
+
+router = APIRouter(prefix="/inspector", tags=["Inspector"])
+logger = logging.getLogger(__name__)
+
+_inspector_dep = Depends(require_roles(NodeTypeEnum.INSPECTOR))
+
+
+@router.get(
+    "/firms",
+    response_model=ApiResponse[FirmListResponse],
+    summary="List all firms",
+)
+async def list_firms(
+    status_filter: NodeStatusEnum | None = Query(default=None, alias="status"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    inspector: NodeRegistry = _inspector_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    svc = InspectorService(db=db, cognito=get_cognito_service())
+    result = await svc.list_firms(status=status_filter, page=page, page_size=page_size)
+    return ApiResponse.ok(result)
+
+
+@router.patch(
+    "/firms/{node_id}/approve",
+    response_model=ApiResponse[InspectorApproveResponse],
+    summary="Approve a firm",
+)
+async def approve_firm(
+    node_id: str,
+    request: Request,
+    inspector: NodeRegistry = _inspector_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    svc = InspectorService(db=db, cognito=get_cognito_service())
+    ip = request.client.host if request.client else "unknown"
+    try:
+        result = await svc.approve(node_id=node_id, inspector=inspector, ip_address=ip)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail={"code": "FIRM_NOT_FOUND", "message": str(exc)})
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail={"code": "INVALID_STATE", "message": str(exc)})
+    return ApiResponse.ok(result)
+
+
+@router.patch(
+    "/firms/{node_id}/reject",
+    response_model=ApiResponse[InspectorRejectResponse],
+    summary="Reject a firm with a reason",
+)
+async def reject_firm(
+    node_id: str,
+    body: RejectRequest,
+    request: Request,
+    inspector: NodeRegistry = _inspector_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    svc = InspectorService(db=db, cognito=get_cognito_service())
+    ip = request.client.host if request.client else "unknown"
+    try:
+        result = await svc.reject(node_id=node_id, body=body, inspector=inspector, ip_address=ip)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail={"code": "FIRM_NOT_FOUND", "message": str(exc)})
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail={"code": "INVALID_STATE", "message": str(exc)})
+    return ApiResponse.ok(result)
+
+
+@router.post(
+    "/firms",
+    response_model=ApiResponse[InspectorCreateFirmResponse],
+    status_code=status.HTTP_201_CREATED,
+    summary="Create and auto-approve a firm (Option B)",
+    description=(
+        "Inspector registers a firm that applied in-person. "
+        "Firm is created with status=APPROVED and UFID is assigned immediately. "
+        "The initial_password is shown once — inspector hands it to the firm."
+    ),
+)
+async def create_firm(
+    body: InspectorCreateFirmRequest,
+    request: Request,
+    inspector: NodeRegistry = _inspector_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    svc = InspectorService(db=db, cognito=get_cognito_service())
+    ip = request.client.host if request.client else "unknown"
+    try:
+        result = await svc.create_firm(payload=body, inspector=inspector, ip_address=ip)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail={"code": "REGISTRATION_CONFLICT", "message": str(exc)})
+    except RuntimeError as exc:
+        logger.exception("Inspector firm creation failed")
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            detail={"code": "REGISTRATION_ERROR", "message": str(exc)})
+    return ApiResponse.ok(result)

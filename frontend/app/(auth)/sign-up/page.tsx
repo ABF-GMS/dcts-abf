@@ -33,6 +33,8 @@ const baseSchema = z.object({
   trade_name: z.string().min(2, "Trade name is required"),
   legal_name: z.string().min(2, "Legal name is required"),
   license_no: z.string().min(3, "License number is required"),
+  license_authority: z.string().min(2, "Issuing authority is required"),
+  license_validity: z.string().min(1, "License expiry date is required"),
   gstin: z
     .string()
     .regex(/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/, "Invalid GSTIN format"),
@@ -75,7 +77,7 @@ async function uploadDoc(
 ): Promise<string> {
   const res = await api.post<{ success: boolean; data: PresignedUrlResponse }>(
     "/v1/firms/documents/upload-url",
-    { document_type: docType, filename: file.name, content_type: file.type }
+    { doc_type: docType, filename: file.name, content_type: file.type }
   )
   const { upload_url, s3_key } = res.data.data
 
@@ -307,6 +309,18 @@ export default function SignUpPage() {
                   <Label htmlFor="license_no">Drug license number *</Label>
                   <Input id="license_no" placeholder="PB/MFR/2024/001" {...register("license_no")} />
                   {formErrors.license_no && <p className="text-xs text-destructive">{formErrors.license_no.message}</p>}
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="license_authority">Issuing authority *</Label>
+                  <Input id="license_authority" placeholder="Punjab State Drug Controller" {...register("license_authority")} />
+                  {formErrors.license_authority && <p className="text-xs text-destructive">{formErrors.license_authority.message}</p>}
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="license_validity">License expiry date *</Label>
+                  <Input id="license_validity" type="date" {...register("license_validity")} />
+                  {formErrors.license_validity && <p className="text-xs text-destructive">{formErrors.license_validity.message}</p>}
                 </div>
 
                 {isCF && (
