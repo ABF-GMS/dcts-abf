@@ -1,7 +1,9 @@
-import type { NextConfig } from "next";
+import type { NextConfig } from "next"
 
 const nextConfig: NextConfig = {
-  /* config options here */
-};
+  // Required for the Docker production stage — bundles the server into
+  // .next/standalone so the image only needs `node server.js`
+  output: "standalone",
+}
 
-export default nextConfig;
+export default nextConfig

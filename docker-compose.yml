@@ -47,6 +47,27 @@ services:
       - ~/.aws:/root/.aws:ro
     command: uv run uvicorn main:app --host 0.0.0.0 --port 8000 --reload
 
+  # ── Next.js frontend ────────────────────────────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      target: dev             # hot-reload dev server; swap to "builder"+"runner" for prod
+    container_name: dcts-frontend
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+    environment:
+      # API URL used by the browser — must be reachable from the host machine
+      NEXT_PUBLIC_API_URL: http://localhost:8000
+    volumes:
+      # Mount source for hot-reload; node_modules stays inside the container
+      - ./frontend:/app
+      - /app/node_modules
+      - /app/.next
+
   # ── Alembic migrations (run once, then exits) ────────────────────────────────
   migrate:
     build:
