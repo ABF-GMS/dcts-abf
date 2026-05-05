@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from models.audit_log import AuditLog
 from models.enums import AuditActionEnum, NodeStatusEnum, NodeTypeEnum
 from models.node_registry import NodeRegistry
-from schemas.firms import FirmRegisterRequest, FirmRegisterResponse
+from schemas.firms import FirmRegisterRequest, FirmRegisterResponse, FirmReapplyRequest, FirmReapplyResponse
 from services.cognito_service import CognitoService
 
 logger = logging.getLogger(__name__)
@@ -128,6 +128,71 @@ class FirmService:
                 "Sign in to track your status."
             ),
             cognito_username=str(payload.contact_email),
+        )
+
+    async def reapply(
+        self,
+        payload: FirmReapplyRequest,
+        node: NodeRegistry,
+        ip_address: str,
+    ) -> FirmReapplyResponse:
+        if node.status != NodeStatusEnum.REJECTED:
+            raise ValueError("Reapplication is only allowed for rejected registrations")
+
+        # Uniqueness checks — exclude the firm's own node_id
+        checks = [("license_no", payload.license_no)]
+        if payload.xln_id:
+            checks.append(("xln_id", payload.xln_id))
+        for column, value in checks:
+            result = await self._db.execute(
+                select(NodeRegistry).where(
+                    getattr(NodeRegistry, column) == value,
+                    NodeRegistry.node_id != node.node_id,
+                )
+            )
+            if result.scalar_one_or_none():
+                raise ValueError(f"A firm with this {column} is already registered")
+
+        old_status = node.status.value
+        node.node_type = payload.node_type
+        node.trade_name = payload.trade_name
+        node.legal_name = payload.legal_name
+        node.license_no = payload.license_no
+        node.license_authority = payload.license_authority
+        node.license_validity = payload.license_validity
+        node.xln_id = payload.xln_id
+        node.gstin = payload.gstin
+        node.address = payload.address
+        node.district = payload.district
+        node.pincode = payload.pincode
+        node.police_station = payload.police_station
+        node.contact_name = payload.contact_name
+        node.contact_phone = payload.contact_phone
+        node.drug_license_doc = payload.drug_license_doc
+        node.gst_cert_doc = payload.gst_cert_doc
+        node.status = NodeStatusEnum.PENDING
+        node.rejection_reason = None
+        self._db.add(node)
+
+        audit = AuditLog(
+            log_id=str(ulid.new()),
+            node_id=node.node_id,
+            action=AuditActionEnum.UPDATE,
+            entity_type="node_registry",
+            entity_id=node.node_id,
+            old_value={"status": old_status},
+            new_value={"status": NodeStatusEnum.PENDING.value, "action": "reapply"},
+            ip_address=ip_address,
+            logged_at=datetime.now(UTC),
+        )
+        self._db.add(audit)
+        await self._db.flush()
+
+        logger.info("Firm reapplied: node_id=%s", node.node_id)
+        return FirmReapplyResponse(
+            node_id=node.node_id,
+            status=NodeStatusEnum.PENDING,
+            message="Reapplication submitted. Your updated application is pending Inspector review.",
         )
 
     async def _assert_unique(self, payload: FirmRegisterRequest) -> None:

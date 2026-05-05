@@ -18,6 +18,8 @@ from schemas.firms import (
     FirmProfileResponse,
     FirmRegisterRequest,
     FirmRegisterResponse,
+    FirmReapplyRequest,
+    FirmReapplyResponse,
     PresignedUrlRequest,
     PresignedUrlResponse,
 )
@@ -80,6 +82,34 @@ async def get_my_firm(
     node: NodeRegistry = Depends(get_current_node),
 ):
     return ApiResponse.ok(FirmProfileResponse.model_validate(node))
+
+
+@router.put(
+    "/reapply",
+    response_model=ApiResponse[FirmReapplyResponse],
+    summary="Reapply after rejection",
+    description=(
+        "Firm updates their details and resubmits after a rejection. "
+        "Only allowed when current status is REJECTED. "
+        "Resets status to PENDING and clears the rejection reason."
+    ),
+)
+async def reapply(
+    body: FirmReapplyRequest,
+    request: Request,
+    node: NodeRegistry = Depends(get_current_node),
+    db: AsyncSession = Depends(get_db),
+):
+    service = FirmService(db=db, cognito=get_cognito_service())
+    ip = request.client.host if request.client else "unknown"
+    try:
+        result = await service.reapply(payload=body, node=node, ip_address=ip)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "REAPPLY_ERROR", "message": str(exc)},
+        ) from exc
+    return ApiResponse.ok(result)
 
 
 @router.post(

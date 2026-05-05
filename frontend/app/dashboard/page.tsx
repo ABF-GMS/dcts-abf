@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect } from "react"
+import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useQuery } from "@tanstack/react-query"
 import { Clock, CheckCircle2, XCircle, LogOut, Shield, RefreshCw } from "lucide-react"
@@ -75,16 +76,21 @@ function StatusBanner({ status, rejectionReason }: { status: NodeStatus; rejecti
       <XCircle className="h-5 w-5 text-red-600 shrink-0 mt-0.5" />
       <div>
         <p className="font-medium text-red-900">Registration rejected</p>
-        {rejectionReason ? (
+        {rejectionReason && (
           <p className="text-sm text-red-700 mt-1">
             <span className="font-medium">Reason: </span>{rejectionReason}
           </p>
-        ) : (
+        )}
+        {!rejectionReason && (
           <p className="text-sm text-red-700 mt-1">
-            Your application was not approved. Please contact the Punjab State
-            Drugs Controller office for details and to submit a revised application.
+            Your application was not approved. Please update your details and reapply.
           </p>
         )}
+        <div className="mt-3">
+          <Link href="/dashboard/reapply">
+            <Button size="sm" variant="destructive">Update &amp; reapply</Button>
+          </Link>
+        </div>
       </div>
     </div>
   )

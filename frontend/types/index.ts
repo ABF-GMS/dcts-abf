@@ -38,6 +38,7 @@ export interface FirmListItem {
   license_no: string
   license_authority: string
   license_validity: string
+  gstin: string
   district: string
   contact_name: string
   contact_email: string

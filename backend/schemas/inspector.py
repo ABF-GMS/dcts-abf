@@ -16,6 +16,7 @@ class FirmListItem(BaseModel):
     license_no: str
     license_authority: str
     license_validity: date
+    gstin: str
     district: str
     contact_name: str
     contact_email: str

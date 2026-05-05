@@ -175,6 +175,23 @@ class FirmProfileResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+# ── Re-application after rejection ───────────────────────────────────────────
+
+class FirmReapplyRequest(FirmBaseRequest):
+    """
+    Firm updates their details and resubmits after rejection.
+    Email cannot change (it is the Cognito login); supply any non-empty string,
+    the service always uses the authenticated node's stored email.
+    """
+    contact_email: str = Field(default="")  # ignored — taken from authenticated node
+
+
+class FirmReapplyResponse(BaseModel):
+    node_id: str
+    status: NodeStatusEnum
+    message: str
+
+
 # ── Presigned upload ──────────────────────────────────────────────────────────
 
 class PresignedUrlRequest(BaseModel):

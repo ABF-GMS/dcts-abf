@@ -58,3 +58,8 @@ export async function apiPost<T>(path: string, body?: unknown): Promise<T> {
   const res = await api.post<ApiData<T>>(path, body)
   return res.data.data
 }
+
+export async function apiPut<T>(path: string, body?: unknown): Promise<T> {
+  const res = await api.put<ApiData<T>>(path, body)
+  return res.data.data
+}

@@ -8,7 +8,7 @@ import { toast } from "sonner"
 import {
   Shield, LogOut, Plus, CheckCircle2, XCircle, Clock,
   RefreshCw, AlertCircle, FileText, ChevronDown, ChevronUp,
-  ExternalLink,
+  ExternalLink, ChevronLeft, ChevronRight,
 } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
@@ -293,7 +293,7 @@ function FirmRow({ firm }: { firm: FirmListItem }) {
                 <Field label="License expiry" value={firm.license_validity
                   ? new Date(firm.license_validity).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })
                   : null} />
-                <Field label="GSTIN" value={null} />
+                <Field label="GSTIN" value={firm.gstin} />
                 <Field label="District" value={firm.district} />
               </div>
             </div>
@@ -334,15 +334,26 @@ const TABS: { label: string; value: Tab }[] = [
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
+const PAGE_SIZE = 20
+
 export default function InspectorPage() {
   const router = useRouter()
   const { signOut } = useAuthStore()
   const [tab, setTab] = useState<Tab>("PENDING")
+  const [page, setPage] = useState(1)
+
+  const changeTab = (t: Tab) => { setTab(t); setPage(1) }
 
   const { data, isLoading } = useQuery<FirmListResponse>({
-    queryKey: ["inspector-firms", tab],
-    queryFn: () => apiGet(`/v1/inspector/firms${tab !== "ALL" ? `?status=${tab}` : ""}`),
+    queryKey: ["inspector-firms", tab, page],
+    queryFn: () => {
+      const params = new URLSearchParams({ page: String(page), page_size: String(PAGE_SIZE) })
+      if (tab !== "ALL") params.set("status", tab)
+      return apiGet(`/v1/inspector/firms?${params}`)
+    },
   })
+
+  const totalPages = data ? Math.ceil(data.total / PAGE_SIZE) : 1
 
   const handleSignOut = () => { signOut(); router.replace("/sign-in") }
 
@@ -377,7 +388,7 @@ export default function InspectorPage() {
 
         <div className="flex gap-1 border-b">
           {TABS.map((t) => (
-            <button key={t.value} onClick={() => setTab(t.value)}
+            <button key={t.value} onClick={() => changeTab(t.value)}
               className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
                 tab === t.value
                   ? "border-slate-900 text-slate-900"
@@ -405,10 +416,30 @@ export default function InspectorPage() {
           )}
         </Card>
 
-        {data && data.total > data.page_size && (
-          <p className="text-center text-sm text-muted-foreground">
-            Showing {data.items.length} of {data.total}
-          </p>
+        {data && totalPages > 1 && (
+          <div className="flex items-center justify-between">
+            <p className="text-sm text-muted-foreground">
+              Page {page} of {totalPages} · {data.total} total
+            </p>
+            <div className="flex items-center gap-1">
+              <Button
+                variant="outline" size="sm"
+                disabled={page <= 1 || isLoading}
+                onClick={() => setPage((p) => p - 1)}
+              >
+                <ChevronLeft className="h-4 w-4" />
+                Prev
+              </Button>
+              <Button
+                variant="outline" size="sm"
+                disabled={page >= totalPages || isLoading}
+                onClick={() => setPage((p) => p + 1)}
+              >
+                Next
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+            </div>
+          </div>
         )}
       </main>
     </div>
