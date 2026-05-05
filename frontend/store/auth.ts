@@ -35,12 +35,15 @@ export const useAuthStore = create<AuthState>()(
           refreshToken: tokens.refresh_token,
         })
         const profile = await get().fetchProfile()
-        return { redirectTo: profile.node_type === "INSPECTOR" ? "/inspector" : "/dashboard" }
+        const redirectTo = profile.node_type === "INSPECTOR" ? "/inspector" : "/dashboard"
+        document.cookie = `node_type=${profile.node_type}; path=/; max-age=${60 * 60 * 24 * 7}; SameSite=Lax`
+        return { redirectTo }
       },
 
       signOut: () => {
         localStorage.removeItem("access_token")
         document.cookie = "access_token=; path=/; max-age=0"
+        document.cookie = "node_type=; path=/; max-age=0"
         set({ accessToken: null, idToken: null, refreshToken: null, profile: null })
       },
 
@@ -55,6 +58,10 @@ export const useAuthStore = create<AuthState>()(
         if (accessToken) {
           localStorage.setItem("access_token", accessToken)
           document.cookie = `access_token=${accessToken}; path=/; max-age=${60 * 60 * 24 * 7}; SameSite=Lax`
+        }
+        const { profile } = get()
+        if (profile?.node_type) {
+          document.cookie = `node_type=${profile.node_type}; path=/; max-age=${60 * 60 * 24 * 7}; SameSite=Lax`
         }
         set({ isHydrated: true })
       },

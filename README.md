@@ -10,47 +10,157 @@ DCTS is a government web portal that tracks every gram of 21 controlled drug mol
 
 ---
 
-## Phase 1 — What's built
+## Quick start
 
-Phase 1 covers **Manufacturer and C&F Agent onboarding only**. No transactions yet.
-
-### The flow
-
-```
-Firm fills sign-up form
-        │
-        ▼
-POST /v1/firms/register
-  • NodeRegistry row created  →  status = PENDING
-  • Cognito user created      →  firm can sign in immediately
-  • AuditLog entry written
-        │
-        ▼
-Firm signs in  (POST /v1/auth/token)
-  • Cognito validates email + password
-  • Returns: access_token, id_token, refresh_token
-        │
-        ▼
-Firm hits GET /v1/firms/me
-  • JWT verified against Cognito JWKS
-  • NodeRegistry row returned  →  status = PENDING
-  • UI shows "Registration under review"
-        │
-        ▼
-[Phase 1b — Inspector approves]
-  PATCH /v1/firms/{node_id}/approve  →  status = APPROVED
-  Firm can now log transactions
+```bash
+docker compose up -d
 ```
 
-### Key design decisions
+| Service  | URL                   |
+|----------|-----------------------|
+| Frontend | http://localhost:3000 |
+| Backend  | http://localhost:8000 |
+| Postgres | localhost:5433        |
 
-| Decision | Reasoning |
-|---|---|
-| **Cognito user created at registration (not after approval)** | Firm can sign in and track their own application status. Better UX. The API blocks all transaction endpoints until `status = APPROVED`. |
-| **UFID format: `MFR-YYYYMMDD-XXXXX`** | Human-readable, time-sortable, unique. Issued at registration time, not approval time. |
-| **S3 + CloudFront for documents** | Drug license and GST cert uploaded directly from the browser to S3 via presigned PUT URL. CloudFront serves them back via signed URLs — Inspector can view docs without S3 being public. |
-| **Append-only audit + transaction tables** | DB-level triggers block any UPDATE or DELETE on `audit_log` and `transaction_log`. Corrections are new rows with `txn_type = ADJUSTMENT`. |
-| **JWT claims carry `node_id` + `node_type`** | Backend never trusts the request body for identity. Role and node are always extracted from the verified JWT. |
+Run migrations (first run or after schema changes):
+
+```bash
+docker compose run --rm migrate
+# or directly:
+docker compose exec backend uv run alembic upgrade head
+```
+
+---
+
+## Inspector credentials
+
+| Field    | Value                          |
+|----------|--------------------------------|
+| Email    | `inspector@dcts.punjab.gov.in` |
+| Password | `Inspector@2025`               |
+| Role     | INSPECTOR                      |
+
+To re-seed the inspector (e.g. after a DB reset):
+
+```bash
+docker compose exec backend uv run python scripts/seed_inspector.py
+```
+
+---
+
+## Phase 1 — Firm onboarding & approval (complete)
+
+### Option A — Self-registration (firm-initiated)
+
+1. Firm visits `/sign-up`, picks Manufacturer or C&F Agent
+2. Fills in all firm details, uploads Drug License and GST Certificate directly to S3 via presigned PUT URL
+3. Account created in Cognito immediately — firm can sign in and track status
+4. Registration starts at `status = PENDING`
+5. If rejected, a **Update & reapply** button appears on the dashboard — the firm updates their details and re-submits (status resets to PENDING)
+
+### Option B — Inspector-initiated registration (offline/in-person)
+
+1. Inspector clicks **Register firm** on their dashboard (`/inspector/register`)
+2. Fills in all firm details and sets an initial password to hand to the firm
+3. Firm is created with `status = APPROVED` and a UFID is assigned immediately
+4. A one-time success card shows the UFID, login email, and initial password (all copyable)
+
+### Inspector dashboard (`/inspector`)
+
+- Filter tabs: All · Pending · Approved · Rejected
+- Paginated list (20 per page, Prev/Next controls)
+- Expandable rows show every data point:
+  - **Firm**: trade name, legal name, license no., issuing authority, expiry, GSTIN, XLN ID (C&F only)
+  - **Address**: full address, district, state, pincode, police station
+  - **Contact**: name, phone, email
+  - **Documents**: Drug License and GST Certificate — click to open via 5-minute CloudFront signed URL
+  - **Dates**: applied on, approved on
+- **Approve** — confirmation dialog → `status = APPROVED`, UFID generated
+- **Reject** — enter reason → confirmation dialog → `status = REJECTED`, reason stored and shown to firm
+
+### Firm dashboard (`/dashboard`)
+
+- Status banner: Pending / Approved / Rejected
+- Rejected banner shows the inspector's exact rejection reason + reapply button
+- Approved firms see their UFID
+- All submitted firm details displayed
+
+---
+
+## Data collected at registration
+
+| Field             | Manufacturer | C&F Agent |
+|-------------------|:---:|:---:|
+| Trade name        | ✓   | ✓   |
+| Legal name        | ✓   | ✓   |
+| Drug license no.  | ✓   | ✓   |
+| License authority | ✓   | ✓   |
+| License expiry    | ✓   | ✓   |
+| GSTIN             | ✓   | ✓   |
+| XLN ID            | —   | ✓   |
+| Full address      | ✓   | ✓   |
+| District          | ✓   | ✓   |
+| Pincode           | ✓   | ✓   |
+| Police station    | opt | opt |
+| Contact name      | ✓   | ✓   |
+| Contact phone     | ✓   | ✓   |
+| Contact email     | ✓   | ✓   |
+| Drug License doc  | ✓   | ✓   |
+| GST Certificate   | ✓   | ✓   |
+
+---
+
+## API reference
+
+Base URL (local): `http://localhost:8000`
+Full interactive docs: http://localhost:8000/docs
+
+All responses follow: `{ success, data, meta: { request_id, timestamp } }`
+
+### Auth
+
+| Method | Path                       | Auth | Description                              |
+|--------|----------------------------|------|------------------------------------------|
+| POST   | `/v1/auth/token`           | —    | Sign in → JWT tokens                     |
+| POST   | `/v1/auth/refresh`         | —    | Exchange refresh token → new tokens      |
+| POST   | `/v1/auth/forgot-password` | —    | Trigger password reset email             |
+| POST   | `/v1/auth/reset-password`  | —    | Set new password with reset code         |
+
+### Firms
+
+| Method | Path                              | Auth      | Description                              |
+|--------|-----------------------------------|-----------|------------------------------------------|
+| POST   | `/v1/firms/register`              | —         | Option A self-registration               |
+| GET    | `/v1/firms/me`                    | Firm JWT  | Own profile + registration status        |
+| PUT    | `/v1/firms/reapply`               | Firm JWT  | Reapply after rejection                  |
+| POST   | `/v1/firms/documents/upload-url`  | —         | Get presigned S3 PUT URL for a doc       |
+| GET    | `/v1/firms/documents/view`        | Firm JWT  | CloudFront signed URL for own doc        |
+
+### Inspector
+
+| Method | Path                                   | Auth          | Description                              |
+|--------|----------------------------------------|---------------|------------------------------------------|
+| GET    | `/v1/inspector/firms`                  | Inspector JWT | List firms (filter by status, paginated) |
+| PATCH  | `/v1/inspector/firms/{id}/approve`     | Inspector JWT | Approve a firm                           |
+| PATCH  | `/v1/inspector/firms/{id}/reject`      | Inspector JWT | Reject with reason                       |
+| POST   | `/v1/inspector/firms`                  | Inspector JWT | Option B: create + auto-approve          |
+| GET    | `/v1/inspector/documents/view`         | Inspector JWT | CloudFront signed URL for any doc        |
+
+### Error codes
+
+| Code                    | HTTP | When                                            |
+|-------------------------|------|-------------------------------------------------|
+| `VALIDATION_ERROR`      | 422  | Request body fails schema validation            |
+| `REGISTRATION_CONFLICT` | 409  | `license_no`, email, or `xln_id` already exists |
+| `REAPPLY_ERROR`         | 409  | Reapply attempted when status is not REJECTED   |
+| `INVALID_STATE`         | 409  | Approve/reject on wrong status                  |
+| `FIRM_NOT_FOUND`        | 404  | Inspector action on unknown node_id             |
+| `AUTH_FAILED`           | 401  | Wrong email or password                         |
+| `INVALID_TOKEN`         | 401  | JWT expired, malformed, or wrong pool           |
+| `MISSING_TOKEN`         | 401  | Authorization header absent                     |
+| `ROLE_FORBIDDEN`        | 403  | JWT role doesn't have permission                |
+| `FORBIDDEN`             | 403  | Firm trying to view another firm's document     |
+| `VIEW_URL_ERROR`        | 503  | CloudFront not configured or signing failed     |
 
 ---
 
@@ -59,7 +169,7 @@ Firm hits GET /v1/firms/me
 ```
 Browser
   │
-  ├── Next.js 16 (App Router · TypeScript · Tailwind)
+  ├── Next.js 16 (App Router · TypeScript · Tailwind v4 · shadcn/ui)
   │     └── Calls FastAPI via HTTPS
   │
   └── Direct S3 PUT (presigned URL for doc uploads — no server in the middle)
@@ -67,18 +177,17 @@ Browser
 FastAPI (Python 3.11 · async · uvicorn)
   │
   ├── Verifies JWT against Cognito JWKS on every request
-  ├── PostgreSQL (Aurora Serverless v2 in prod / Docker locally)
-  ├── Boto3 → Cognito (user create, auth, refresh)
-  └── Boto3 → S3 (presigned URL generation)
+  ├── PostgreSQL 16 (Aurora Serverless v2 in prod / Docker locally)
+  ├── Boto3 → Cognito (user create, auth)
+  ├── Boto3 → S3 (presigned PUT URL generation)
+  └── CloudFront signed URLs (RSA-SHA1 via cryptography library)
 
 AWS (ap-south-1 · Mumbai)
   ├── Cognito User Pool    — identity, JWT issuance
-  ├── S3                   — document storage (private)
+  ├── S3                   — document storage (private bucket)
   ├── CloudFront           — signed URL document delivery
   ├── IAM Role             — backend service permissions
-  └── SSM Parameter Store  — runtime config (pool ID, bucket, CF key)
-
-Terraform manages all AWS resources.
+  └── Terraform            — manages all AWS resources
 ```
 
 ---
@@ -87,181 +196,61 @@ Terraform manages all AWS resources.
 
 ```
 drug-tracking/
-├── backend/                    FastAPI application
-│   ├── alembic/                DB migrations
-│   │   └── versions/
-│   │       └── af2e5…_initial_schema.py
-│   ├── core/
-│   │   ├── config.py           Env-driven settings (pydantic-settings)
-│   │   ├── database.py         Async SQLAlchemy session
-│   │   ├── cognito.py          JWKS fetcher + JWT verifier
-│   │   └── deps.py             FastAPI dependencies (get_current_node, require_roles)
-│   ├── models/                 SQLAlchemy ORM models
-│   │   ├── node_registry.py    Every firm/inspector/admin in the system
-│   │   ├── audit_log.py        Append-only action log
-│   │   ├── batch_registry.py   Manufacturer batch records
-│   │   ├── transaction_log.py  Append-only drug movements
-│   │   ├── stock_ledger.py     Running balance per node+batch
-│   │   └── product_master.py   Drug catalogue
-│   ├── routers/
-│   │   ├── auth.py             /v1/auth/*
-│   │   └── firms.py            /v1/firms/*
-│   ├── schemas/
-│   │   ├── common.py           ApiResponse / ErrorResponse envelope
-│   │   ├── auth.py             Sign-in, refresh, password reset
-│   │   └── firms.py            Registration + profile schemas
-│   ├── services/
-│   │   ├── cognito_service.py  Thin boto3 wrapper for Cognito calls
-│   │   ├── firm_service.py     Registration business logic
-│   │   └── s3_service.py       Presigned upload URL generation
-│   ├── main.py                 App entry point, exception handlers
+├── backend/
+│   ├── alembic/versions/       DB migrations
+│   ├── core/                   config, database session, JWT deps
+│   ├── models/                 SQLAlchemy ORM (node_registry, audit_log, …)
+│   ├── routers/                auth.py, firms.py, inspector.py
+│   ├── schemas/                Pydantic request/response models
+│   ├── services/               cognito_service, firm_service, inspector_service, s3_service
+│   ├── scripts/seed_inspector.py
 │   ├── Dockerfile
-│   ├── pyproject.toml
-│   └── .env.example            Template — copy to .env and fill in values
+│   └── .env.example
 │
-├── frontend/                   Next.js application (Phase 1a UI)
+├── frontend/
 │   ├── app/
-│   │   ├── (auth)/             Sign-in + sign-up pages
-│   │   ├── onboarding/         Registration form (Manufacturer / C&F)
-│   │   └── dashboard/          Post-login status page
-│   └── ...
+│   │   ├── (auth)/sign-in      Sign-in page
+│   │   ├── (auth)/sign-up      Firm self-registration
+│   │   ├── dashboard/          Firm status dashboard
+│   │   ├── dashboard/reapply/  Reapply after rejection
+│   │   ├── inspector/          Inspector approval dashboard
+│   │   └── inspector/register/ Inspector creates firm (Option B)
+│   ├── store/auth.ts           Zustand auth store (tokens + profile)
+│   ├── lib/api.ts              Axios instance + apiGet/apiPost/apiPut
+│   ├── types/index.ts          Shared TypeScript types
+│   └── proxy.ts                Next.js middleware (auth guard + role redirect)
 │
 ├── terraform/                  All AWS infrastructure
-│   ├── cognito.tf
-│   ├── s3.tf
-│   ├── cloudfront.tf
-│   ├── iam.tf
-│   ├── ssm.tf
-│   ├── variables.tf
-│   └── outputs.tf
 │
-└── docker-compose.yml          Local dev: Postgres + FastAPI backend
+└── docker-compose.yml
 ```
 
 ---
 
-## API reference (Phase 1)
+## Environment variables
 
-Base URL (local): `http://localhost:8000`  
-All responses follow: `{ success, data, meta: { request_id, timestamp } }`
+Copy `backend/.env.example` to `backend/.env`:
 
-### Auth
+```env
+# AWS
+AWS_REGION=ap-south-1
+AWS_ACCESS_KEY_ID=
+AWS_SECRET_ACCESS_KEY=
 
-| Method | Path | Auth | Description |
-|---|---|---|---|
-| `POST` | `/v1/auth/token` | ✗ | Sign in with email + password → JWT tokens |
-| `POST` | `/v1/auth/refresh` | ✗ | Exchange refresh token → new access + id tokens |
-| `POST` | `/v1/auth/confirm-email` | ✗ | Submit Cognito email verification code |
-| `POST` | `/v1/auth/forgot-password` | ✗ | Trigger password reset email |
-| `POST` | `/v1/auth/reset-password` | ✗ | Set new password with reset code |
+# Cognito
+COGNITO_USER_POOL_ID=
+COGNITO_CLIENT_ID=
 
-### Firms
+# S3
+S3_DOCUMENTS_BUCKET=
 
-| Method | Path | Auth | Description |
-|---|---|---|---|
-| `POST` | `/v1/firms/register` | ✗ | Register a new Manufacturer or C&F Agent |
-| `GET` | `/v1/firms/me` | ✓ JWT | Get own firm profile + registration status |
-| `POST` | `/v1/firms/documents/upload-url` | ✗ | Get presigned S3 PUT URL for a document |
+# CloudFront (for document viewing)
+CLOUDFRONT_DOMAIN=
+CLOUDFRONT_KEY_PAIR_ID=
+CLOUDFRONT_PRIVATE_KEY=        # PEM with literal \n escaped as \\n
 
-### Registration request body
-
-```jsonc
-{
-  "node_type": "MANUFACTURER",       // or "CF_AGENT"
-  "trade_name": "Sun Pharma Punjab",
-  "legal_name": "Sun Pharmaceutical Industries Ltd",
-  "license_no": "PB/MFR/2024/001",  // Required for all
-  "xln_id": null,                    // Required if node_type = CF_AGENT
-  "gstin": "03AABCU9603R1ZV",        // 15-char GSTIN
-  "address": "Plot 12, Industrial Area, Ludhiana",
-  "district": "Ludhiana",
-  "pincode": "141003",
-  "police_station": "Division 3",    // Optional
-  "contact_name": "Dilip Kumar",
-  "contact_phone": "9988776655",
-  "contact_email": "dilip@sunpharma.com",
-  "drug_license_doc": "documents/drug_license/abc123.pdf",  // S3 key, optional
-  "gst_cert_doc": "documents/gst_cert/def456.pdf"          // S3 key, optional
-}
-```
-
-### Response envelope
-
-```jsonc
-// Success
-{ "success": true, "data": { ... }, "meta": { "request_id": "uuid", "timestamp": "ISO8601" } }
-
-// Error
-{ "success": false, "error": { "code": "VALIDATION_ERROR", "message": "...", "field": "gstin" } }
-```
-
-### Error codes
-
-| Code | HTTP | When |
-|---|---|---|
-| `VALIDATION_ERROR` | 422 | Request body fails schema validation |
-| `REGISTRATION_CONFLICT` | 409 | `license_no`, `email`, or `xln_id` already registered |
-| `AUTH_FAILED` | 401 | Wrong email or password |
-| `INVALID_TOKEN` | 401 | JWT expired, malformed, or wrong pool |
-| `MISSING_TOKEN` | 401 | `Authorization` header absent |
-| `FIRM_NOT_APPROVED` | 403 | Firm tries a transaction endpoint before approval |
-| `ROLE_FORBIDDEN` | 403 | JWT role doesn't have permission for this endpoint |
-| `INTERNAL_ERROR` | 500 | Unhandled exception (stack trace never exposed) |
-
----
-
-## Running locally
-
-### Prerequisites
-- Docker + Docker Compose
-- AWS CLI configured (`aws configure --profile oab_personal`)
-- Terraform (`~/bin/terraform` or in PATH)
-
-### 1. Provision AWS infrastructure
-
-```bash
-cd terraform
-terraform init
-terraform apply
-# Note the outputs — you'll need them for .env
-```
-
-### 2. Configure the backend
-
-```bash
-cp backend/.env.example backend/.env
-# Fill in: COGNITO_USER_POOL_ID, COGNITO_CLIENT_ID, S3_DOCUMENTS_BUCKET,
-#          CLOUDFRONT_DOMAIN, CLOUDFRONT_KEY_PAIR_ID, CLOUDFRONT_PRIVATE_KEY
-```
-
-### 3. Start services
-
-```bash
-# Start Postgres + backend (with hot reload)
-docker compose up -d
-
-# Run DB migrations (first time only)
-DATABASE_URL=postgresql+asyncpg://dcts:dcts@localhost:5433/dcts \
-  uv run alembic upgrade head
-```
-
-### 4. Start the frontend
-
-```bash
-cd frontend
-npm install
-npm run dev
-# → http://localhost:3000
-```
-
-### 5. Verify
-
-```bash
-curl http://localhost:8000/health
-# → {"status":"ok","env":"dev"}
-
-# Swagger UI (dev mode only)
-open http://localhost:8000/docs
+# Database
+DATABASE_URL=postgresql+asyncpg://dcts:dcts@postgres:5432/dcts
 ```
 
 ---
@@ -269,15 +258,28 @@ open http://localhost:8000/docs
 ## Database schema (Phase 1)
 
 ```
-node_registry       — every firm/inspector/admin; status: PENDING→APPROVED→REJECTED
+node_registry       — every firm/inspector; PENDING → APPROVED / REJECTED
 product_master      — drug catalogue (21 notified molecules)
-batch_registry      — manufacturer batches (linked to node_registry + product_master)
+batch_registry      — manufacturer batches
 transaction_log     — APPEND-ONLY drug movements between nodes
-stock_ledger        — running qty_in_hand per (node, batch) pair
+stock_ledger        — running qty_in_hand per (node, batch)
 audit_log           — APPEND-ONLY record of every API action
 ```
 
-Immutability is enforced at the **database level** via triggers — no application code can UPDATE or DELETE rows in `transaction_log` or `audit_log`, including the Admin role.
+`transaction_log` and `audit_log` have DB-level triggers blocking UPDATE and DELETE — no application code (including admin) can alter historical records.
+
+---
+
+## Key design decisions
+
+| Decision | Reasoning |
+|---|---|
+| Cognito user created at registration, not after approval | Firm can sign in and track their own application status immediately |
+| UFID assigned at approval, not registration | UFID (`MFR-YYYYMMDD-XXXXX`) is a public identifier; a rejected firm shouldn't have one |
+| S3 presigned PUT — no proxy | Documents uploaded browser-to-S3 directly; server never handles file bytes |
+| CloudFront signed URLs (5 min TTL) | S3 bucket stays private; docs served through CDN with time-limited access |
+| Re-apply reuses existing Cognito account | Email is the Cognito login; a rejected firm signs in, updates details, and resubmits without creating a new account |
+| `node_type` cookie alongside `access_token` | Proxy (Next.js middleware) can route inspectors to `/inspector` without decoding the JWT |
 
 ---
 
@@ -285,7 +287,6 @@ Immutability is enforced at the **database level** via triggers — no applicati
 
 | Phase | Scope |
 |---|---|
-| **1b** | Inspector approval endpoint · Firm approval queue UI |
 | **2** | Wholesaler + Retailer + Hospital onboarding · Batch registration · Outward/Inward transactions · Stock ledger |
 | **3** | Patient-level dispense · Prescription linkage · Hashed Aadhaar capture |
 | **4** | Anomaly detection · ML fraud scoring · CDSCO integration |

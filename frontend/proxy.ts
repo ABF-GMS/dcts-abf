@@ -16,12 +16,11 @@ export function proxy(request: NextRequest) {
     return NextResponse.redirect(url)
   }
 
-  // Authenticated user on a public page — the sign-in page handles the
-  // role-aware redirect to /dashboard or /inspector after login.
-  // Here we just send them somewhere sensible if they land on /sign-in directly.
+  // Authenticated user on a public page — redirect to the right home screen.
   if (token && isPublic) {
+    const nodeType = request.cookies.get("node_type")?.value
     const url = request.nextUrl.clone()
-    url.pathname = "/dashboard"
+    url.pathname = nodeType === "INSPECTOR" ? "/inspector" : "/dashboard"
     return NextResponse.redirect(url)
   }
 
