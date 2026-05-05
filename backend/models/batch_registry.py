@@ -1,0 +1,77 @@
+from typing import Optional
+from datetime import date
+from sqlalchemy import String, Integer, Date, ForeignKey, CheckConstraint, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+from .base import Base, TimestampMixin
+
+
+class BatchRegistry(Base, TimestampMixin):
+    """
+    Every batch manufactured by a MANUFACTURER node.
+
+    A batch = one production run of a specific drug.
+    All transactions reference batch_id — this is the unit of tracking.
+
+    Key constraints enforced at DB level:
+    - expiry_date must be after mfg_date
+    - qty_released + qty_destroyed cannot exceed qty_produced
+    - Same manufacturer cannot register duplicate batch_no for same drug
+    """
+    __tablename__ = "batch_registry"
+
+    __table_args__ = (
+        # Cannot release + destroy more than was produced
+        CheckConstraint(
+            "qty_released + qty_destroyed <= qty_produced",
+            name="chk_batch_qty"
+        ),
+        # Expiry must be after manufacture
+        CheckConstraint(
+            "expiry_date > mfg_date",
+            name="chk_batch_dates"
+        ),
+        # One manufacturer cannot register same batch_no for same drug twice
+        UniqueConstraint("node_id", "drug_code", "batch_no", name="uq_batch_no_per_drug"),
+    )
+
+    batch_id: Mapped[str] = mapped_column(
+        String(36), primary_key=True   # UUID stored as string for consistency
+    )
+
+    # Which manufacturer created this batch
+    node_id: Mapped[str] = mapped_column(
+        String(50),
+        ForeignKey("node_registry.node_id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+
+    drug_code: Mapped[str] = mapped_column(
+        String(20),
+        ForeignKey("product_master.drug_code", ondelete="RESTRICT"),
+        nullable=False,
+    )
+
+    # Manufacturer's own batch number (not our UUID — their internal reference)
+    batch_no: Mapped[str] = mapped_column(String(100), nullable=False)
+    brand_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+
+    mfg_date: Mapped[date] = mapped_column(Date, nullable=False)
+    expiry_date: Mapped[date] = mapped_column(Date, nullable=False)
+
+    qty_produced: Mapped[int] = mapped_column(Integer, nullable=False)
+    qty_released: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    qty_destroyed: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+
+    # ── Relationships ────────────────────────────────────────
+    manufacturer: Mapped["NodeRegistry"] = relationship(
+        "NodeRegistry", back_populates="batches"
+    )
+    drug: Mapped["ProductMaster"] = relationship(
+        "ProductMaster", back_populates="batches"
+    )
+    transactions: Mapped[list["TransactionLog"]] = relationship(
+        "TransactionLog", back_populates="batch", lazy="select"
+    )
+    stock_ledger_entries: Mapped[list["StockLedger"]] = relationship(
+        "StockLedger", back_populates="batch", lazy="select"
+    )

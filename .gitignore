@@ -1,0 +1,26 @@
+# macOS
+.DS_Store
+.claude/
+
+# Secrets
+**/.env
+*.pem
+
+# Python
+**/__pycache__/
+**/*.py[oc]
+**/.venv/
+**/dist/
+**/build/
+**/*.egg-info/
+
+# Terraform
+**/.terraform/
+**/.terraform.lock.hcl
+**/*.tfstate
+**/*.tfstate.backup
+**/*.tfvars
+
+# Node (for frontend)
+**/node_modules/
+**/.next/

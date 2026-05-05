@@ -1,0 +1,70 @@
+services:
+
+  # ── PostgreSQL ───────────────────────────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: dcts-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: dcts
+      POSTGRES_USER: dcts
+      POSTGRES_PASSWORD: dcts
+    ports:
+      - "5433:5432"   # 5432 already occupied by local Postgres; use 5433 on host
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dcts -d dcts"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # ── FastAPI backend ──────────────────────────────────────────────────────────
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: dcts-backend
+    restart: unless-stopped
+    env_file:
+      - ./backend/.env
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # Override DB URL to point at the postgres service (not localhost)
+      DATABASE_URL: postgresql+asyncpg://dcts:dcts@postgres:5432/dcts
+      DEBUG: "true"
+      APP_ENV: dev
+      # Use the oab_personal AWS profile (credentials mounted below)
+      AWS_PROFILE: oab_personal
+    volumes:
+      # Hot-reload: mount source so changes reflect without rebuilding
+      - ./backend:/app
+      # Mount host AWS credentials so boto3 can call Cognito/S3 in dev
+      - ~/.aws:/root/.aws:ro
+    command: uv run uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+
+  # ── Alembic migrations (run once, then exits) ────────────────────────────────
+  migrate:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: dcts-migrate
+    env_file:
+      - ./backend/.env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://dcts:dcts@postgres:5432/dcts
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: uv run alembic upgrade head
+    # One-shot — don't restart after migration completes
+    restart: "no"
+    profiles:
+      - migrate
+
+volumes:
+  postgres_data:

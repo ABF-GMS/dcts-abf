@@ -1,0 +1,119 @@
+"""
+Firm onboarding endpoints.
+
+POST /v1/firms/register                  Register a new Manufacturer or C&F Agent
+GET  /v1/firms/me                        Get own firm profile + current status
+POST /v1/firms/documents/upload-url      Get a presigned S3 PUT URL for document upload
+"""
+import logging
+
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from core.database import get_db
+from core.deps import get_current_node
+from models.node_registry import NodeRegistry
+from schemas.common import ApiResponse
+from schemas.firms import (
+    FirmProfileResponse,
+    FirmRegisterRequest,
+    FirmRegisterResponse,
+    PresignedUrlRequest,
+    PresignedUrlResponse,
+)
+from services.cognito_service import get_cognito_service
+from services.firm_service import FirmService
+from services.s3_service import get_s3_service
+
+router = APIRouter(prefix="/firms", tags=["Firm Onboarding"])
+logger = logging.getLogger(__name__)
+
+
+@router.post(
+    "/register",
+    response_model=ApiResponse[FirmRegisterResponse],
+    status_code=status.HTTP_201_CREATED,
+    summary="Register a new firm",
+    description=(
+        "Submit a registration form for a Manufacturer or C&F Agent. "
+        "The firm is created with status=PENDING and awaits Inspector approval. "
+        "A Cognito account is created immediately so the firm can sign in "
+        "and check their application status."
+    ),
+)
+async def register_firm(
+    body: FirmRegisterRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    service = FirmService(db=db, cognito=get_cognito_service())
+    ip = request.client.host if request.client else "unknown"
+
+    try:
+        result = await service.register(payload=body, ip_address=ip)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "REGISTRATION_CONFLICT", "message": str(exc)},
+        ) from exc
+    except RuntimeError as exc:
+        logger.exception("Firm registration failed")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"code": "REGISTRATION_ERROR", "message": str(exc)},
+        ) from exc
+
+    return ApiResponse.ok(result)
+
+
+@router.get(
+    "/me",
+    response_model=ApiResponse[FirmProfileResponse],
+    summary="Get own firm profile",
+    description=(
+        "Returns the authenticated firm's profile and current registration status. "
+        "Useful for the onboarding UI to show PENDING / APPROVED / REJECTED state."
+    ),
+)
+async def get_my_firm(
+    node: NodeRegistry = Depends(get_current_node),
+):
+    return ApiResponse.ok(FirmProfileResponse.model_validate(node))
+
+
+@router.post(
+    "/documents/upload-url",
+    response_model=ApiResponse[PresignedUrlResponse],
+    summary="Get presigned S3 upload URL",
+    description=(
+        "Returns a presigned PUT URL so the frontend can upload a document "
+        "directly to S3. Upload the file, then pass the returned s3_key "
+        "in the firm registration request body."
+    ),
+)
+async def get_document_upload_url(body: PresignedUrlRequest):
+    s3 = get_s3_service()
+    try:
+        upload_url, s3_key = s3.generate_presigned_upload_url(
+            doc_type=body.doc_type,
+            filename=body.filename,
+            content_type=body.content_type,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "INVALID_FILE_TYPE", "message": str(exc)},
+        ) from exc
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"code": "UPLOAD_URL_ERROR", "message": str(exc)},
+        ) from exc
+
+    return ApiResponse.ok(
+        PresignedUrlResponse(
+            upload_url=upload_url,
+            s3_key=s3_key,
+            expires_in=900,
+        )
+    )
