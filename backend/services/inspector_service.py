@@ -4,9 +4,16 @@ from datetime import UTC, datetime
 import ulid
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from models.audit_log import AuditLog
-from models.enums import AuditActionEnum, NodeStatusEnum, NodeTypeEnum
+from models.enums import (
+    AuditActionEnum,
+    DocVerificationStatusEnum,
+    GstinVerificationStatusEnum,
+    NodeStatusEnum,
+    NodeTypeEnum,
+)
 from models.node_registry import NodeRegistry
 from schemas.firms import InspectorCreateFirmRequest, InspectorCreateFirmResponse
 from schemas.inspector import (
@@ -18,7 +25,11 @@ from schemas.inspector import (
     RejectRequest,
 )
 from services.cognito_service import CognitoService
-from services.firm_service import generate_temp_password, generate_ufid
+from services.firm_service import (
+    _new_license_rows,
+    generate_temp_password,
+    generate_ufid,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +56,12 @@ class InspectorService:
         count_q = select(func.count()).select_from(q.subquery())
         total = (await self._db.execute(count_q)).scalar_one()
 
-        q = q.order_by(NodeRegistry.created_at.desc()).offset((page - 1) * page_size).limit(page_size)
+        q = (
+            q.options(selectinload(NodeRegistry.additional_licenses))
+            .order_by(NodeRegistry.created_at.desc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
         rows = (await self._db.execute(q)).scalars().all()
 
         return FirmListResponse(
@@ -143,7 +159,7 @@ class InspectorService:
         for column, value in [
             ("license_no", payload.license_no),
             ("contact_email", str(payload.contact_email)),
-        ] + ([("xln_id", payload.xln_id)] if payload.xln_id else []):
+        ] + ([("cin", payload.cin)] if payload.cin else []):
             result = await self._db.execute(
                 select(NodeRegistry).where(getattr(NodeRegistry, column) == value)
             )
@@ -163,7 +179,7 @@ class InspectorService:
             license_no=payload.license_no,
             license_authority=payload.license_authority,
             license_validity=payload.license_validity,
-            xln_id=payload.xln_id,
+            cin=payload.cin,
             gstin=payload.gstin,
             trade_name=payload.trade_name,
             legal_name=payload.legal_name,
@@ -179,9 +195,15 @@ class InspectorService:
             gst_cert_doc=payload.gst_cert_doc,
             approved_by=inspector.node_id,
             approved_at=now,
+            gstin_verification_status=GstinVerificationStatusEnum.PENDING,
+            drug_license_verification_status=DocVerificationStatusEnum.PENDING,
+            gst_cert_verification_status=DocVerificationStatusEnum.PENDING,
         )
         self._db.add(node)
         await self._db.flush()
+
+        for row in _new_license_rows(node_id, payload.additional_licenses):
+            self._db.add(row)
 
         temp = generate_temp_password()
         cognito_sub = self._cognito.admin_create_user(

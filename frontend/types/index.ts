@@ -1,6 +1,32 @@
 export type NodeType = "MANUFACTURER" | "CF_AGENT" | "INSPECTOR"
 export type NodeStatus = "PENDING" | "APPROVED" | "REJECTED"
 
+export type DocVerificationStatus =
+  | "PENDING"
+  | "VERIFIED"
+  | "MISMATCH"
+  | "UNREADABLE"
+  | "SKIPPED"
+
+export type GstinVerificationStatus =
+  | "PENDING"
+  | "VERIFIED"
+  | "MISMATCH"
+  | "INACTIVE"
+  | "NOT_FOUND"
+  | "UNAVAILABLE"
+
+export interface FirmLicense {
+  license_id: string
+  title: string
+  license_no: string
+  license_authority: string | null
+  license_validity: string | null
+  doc_s3_key: string
+  verification_status: DocVerificationStatus
+  verification_notes: string | null
+}
+
 export interface FirmProfile {
   node_id: string
   ufid: string | null
@@ -10,8 +36,8 @@ export interface FirmProfile {
   legal_name: string
   license_no: string
   license_authority: string
-  license_validity: string   // ISO date string
-  xln_id: string | null
+  license_validity: string
+  cin: string | null
   gstin: string
   address: string
   district: string
@@ -23,6 +49,11 @@ export interface FirmProfile {
   contact_email: string
   drug_license_doc: string | null
   gst_cert_doc: string | null
+  gstin_verification_status: GstinVerificationStatus
+  gstin_verification_notes: string | null
+  drug_license_verification_status: DocVerificationStatus
+  gst_cert_verification_status: DocVerificationStatus
+  additional_licenses: FirmLicense[]
   rejection_reason: string | null
   approved_at: string | null
   created_at: string
@@ -39,7 +70,7 @@ export interface FirmListItem {
   license_authority: string
   license_validity: string
   gstin: string
-  xln_id: string | null
+  cin: string | null
   address: string
   district: string
   state: string
@@ -50,6 +81,11 @@ export interface FirmListItem {
   contact_phone: string
   drug_license_doc: string | null
   gst_cert_doc: string | null
+  gstin_verification_status: GstinVerificationStatus
+  gstin_verification_notes: string | null
+  drug_license_verification_status: DocVerificationStatus
+  gst_cert_verification_status: DocVerificationStatus
+  additional_licenses: FirmLicense[]
   rejection_reason: string | null
   created_at: string
   approved_at: string | null

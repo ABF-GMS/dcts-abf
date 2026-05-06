@@ -7,7 +7,7 @@ POST /v1/firms/documents/upload-url      Get a presigned S3 PUT URL for document
 """
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.database import get_db
@@ -26,7 +26,7 @@ from schemas.firms import (
 from services.cognito_service import get_cognito_service
 from services.firm_service import FirmService
 from services.s3_service import get_s3_service
-from services.s3_service import get_s3_service
+from services.verification_runner import run_verifications
 
 router = APIRouter(prefix="/firms", tags=["Firm Onboarding"])
 logger = logging.getLogger(__name__)
@@ -47,6 +47,7 @@ logger = logging.getLogger(__name__)
 async def register_firm(
     body: FirmRegisterRequest,
     request: Request,
+    background: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
 ):
     service = FirmService(db=db, cognito=get_cognito_service())
@@ -66,6 +67,8 @@ async def register_firm(
             detail={"code": "REGISTRATION_ERROR", "message": str(exc)},
         ) from exc
 
+    # Kick off async verification — runs after the response is sent.
+    background.add_task(run_verifications, result.node_id)
     return ApiResponse.ok(result)
 
 
@@ -80,8 +83,11 @@ async def register_firm(
 )
 async def get_my_firm(
     node: NodeRegistry = Depends(get_current_node),
+    db: AsyncSession = Depends(get_db),
 ):
-    return ApiResponse.ok(FirmProfileResponse.model_validate(node))
+    service = FirmService(db=db, cognito=get_cognito_service())
+    full = await service.get_with_licenses(node.node_id)
+    return ApiResponse.ok(FirmProfileResponse.model_validate(full or node))
 
 
 @router.put(
@@ -97,6 +103,7 @@ async def get_my_firm(
 async def reapply(
     body: FirmReapplyRequest,
     request: Request,
+    background: BackgroundTasks,
     node: NodeRegistry = Depends(get_current_node),
     db: AsyncSession = Depends(get_db),
 ):
@@ -109,6 +116,7 @@ async def reapply(
             status_code=status.HTTP_409_CONFLICT,
             detail={"code": "REAPPLY_ERROR", "message": str(exc)},
         ) from exc
+    background.add_task(run_verifications, result.node_id)
     return ApiResponse.ok(result)
 
 
@@ -158,9 +166,17 @@ async def get_document_upload_url(body: PresignedUrlRequest):
 async def get_document_view_url(
     key: str,
     node: NodeRegistry = Depends(get_current_node),
+    db: AsyncSession = Depends(get_db),
 ):
     # Firm can only view their own documents
-    if key not in (node.drug_license_doc or "", node.gst_cert_doc or ""):
+    service = FirmService(db=db, cognito=get_cognito_service())
+    full = await service.get_with_licenses(node.node_id)
+    owned_keys: set[str] = {
+        k for k in (node.drug_license_doc, node.gst_cert_doc) if k
+    }
+    if full:
+        owned_keys.update(lic.doc_s3_key for lic in full.additional_licenses)
+    if key not in owned_keys:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail={"code": "FORBIDDEN", "message": "You can only view your own documents"},

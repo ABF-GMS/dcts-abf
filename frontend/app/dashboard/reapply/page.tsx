@@ -3,14 +3,14 @@
 import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { useForm } from "react-hook-form"
+import { useForm, useFieldArray } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { z } from "zod"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import axios from "axios"
 import {
-  Loader2, Shield, Upload, Check, ChevronLeft, RefreshCw,
+  Loader2, Shield, Upload, Check, ChevronLeft, RefreshCw, Plus, Trash2,
 } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
@@ -23,7 +23,16 @@ import { useAuthStore } from "@/store/auth"
 import { api, apiGet, apiPut } from "@/lib/api"
 import type { FirmProfile } from "@/types"
 
+const CIN_REGEX = /^[LU][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}$/
+
 // ─── Schema (same as sign-up minus password/email) ────────────────────────────
+
+const additionalLicenseSchema = z.object({
+  title: z.string().min(2, "Title is required"),
+  license_no: z.string().min(2, "License number is required"),
+  license_authority: z.string().optional(),
+  license_validity: z.string().optional(),
+})
 
 const baseSchema = z.object({
   trade_name: z.string().min(2, "Trade name is required"),
@@ -31,6 +40,10 @@ const baseSchema = z.object({
   license_no: z.string().min(3, "License number is required"),
   license_authority: z.string().min(2, "Issuing authority is required"),
   license_validity: z.string().min(1, "License expiry date is required"),
+  cin: z
+    .string()
+    .toUpperCase()
+    .regex(CIN_REGEX, "Invalid CIN. Expected 21 chars, e.g. U17110MH2020PTC123456"),
   gstin: z
     .string()
     .regex(/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/, "Invalid GSTIN format"),
@@ -42,15 +55,10 @@ const baseSchema = z.object({
   contact_phone: z
     .string()
     .regex(/^[6-9][0-9]{9}$/, "Enter a valid 10-digit mobile number"),
+  additional_licenses: z.array(additionalLicenseSchema).default([]),
 })
 
-const cfAgentSchema = baseSchema.extend({
-  xln_id: z.string().min(3, "XLN ID is required for C&F Agents"),
-})
-
-type BaseValues = z.infer<typeof baseSchema>
-type CfAgentValues = z.infer<typeof cfAgentSchema>
-type FormValues = BaseValues | CfAgentValues
+type FormValues = z.infer<typeof baseSchema>
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -59,7 +67,10 @@ interface PresignedUrlResponse {
   s3_key: string
 }
 
-async function uploadDoc(file: File, docType: "drug_license" | "gst_cert"): Promise<string> {
+async function uploadDoc(
+  file: File,
+  docType: "drug_license" | "gst_cert" | "additional_license",
+): Promise<string> {
   const res = await api.post<{ success: boolean; data: PresignedUrlResponse }>(
     "/v1/firms/documents/upload-url",
     { doc_type: docType, filename: file.name, content_type: file.type },
@@ -78,7 +89,7 @@ function FilePicker({
   hasError,
   onChange,
 }: {
-  label: string
+  label?: string
   currentKey?: string | null
   file: File | null
   hasError?: boolean
@@ -91,7 +102,7 @@ function FilePicker({
 
   return (
     <div className="space-y-1.5">
-      <Label>{label}</Label>
+      {label && <Label>{label}</Label>}
       <button
         type="button"
         onClick={() => ref.current?.click()}
@@ -139,6 +150,11 @@ export default function ReapplyPage() {
   const [gstCertFile, setGstCertFile] = useState<File | null>(null)
   const [docErrors, setDocErrors] = useState({ drugLicense: false, gstCert: false })
 
+  // Per-license: replacement file (null = keep existing key on the row)
+  const [licenseFiles, setLicenseFiles] = useState<(File | null)[]>([])
+  const [existingLicenseKeys, setExistingLicenseKeys] = useState<(string | null)[]>([])
+  const [licenseFileErrors, setLicenseFileErrors] = useState<boolean[]>([])
+
   const { data: profile, isLoading: profileLoading } = useQuery<FirmProfile>({
     queryKey: ["firm-profile"],
     queryFn: () => apiGet<FirmProfile>("/v1/firms/me"),
@@ -146,14 +162,22 @@ export default function ReapplyPage() {
   })
 
   const isCF = profile?.node_type === "CF_AGENT"
-  const schema = isCF ? cfAgentSchema : baseSchema
 
   const {
     register,
     handleSubmit,
     reset,
+    control,
     formState: { errors },
-  } = useForm<FormValues>({ resolver: zodResolver(schema) })
+  } = useForm<FormValues>({
+    resolver: zodResolver(baseSchema),
+    defaultValues: { additional_licenses: [] },
+  })
+
+  const { fields, append, remove } = useFieldArray({
+    control,
+    name: "additional_licenses",
+  })
 
   // Redirect away if not rejected
   useEffect(() => {
@@ -171,6 +195,7 @@ export default function ReapplyPage() {
       license_no: profile.license_no,
       license_authority: profile.license_authority,
       license_validity: profile.license_validity?.slice(0, 10) ?? "",
+      cin: profile.cin ?? "",
       gstin: profile.gstin,
       address: profile.address,
       district: profile.district,
@@ -178,18 +203,47 @@ export default function ReapplyPage() {
       police_station: profile.police_station ?? "",
       contact_name: profile.contact_name,
       contact_phone: profile.contact_phone,
-      ...(isCF && profile.xln_id ? { xln_id: profile.xln_id } : {}),
-    } as FormValues)
-  }, [profile, isCF, reset])
+      additional_licenses: (profile.additional_licenses ?? []).map((l) => ({
+        title: l.title,
+        license_no: l.license_no,
+        license_authority: l.license_authority ?? "",
+        license_validity: l.license_validity?.slice(0, 10) ?? "",
+      })),
+    })
+    setExistingLicenseKeys(
+      (profile.additional_licenses ?? []).map((l) => l.doc_s3_key),
+    )
+    setLicenseFiles((profile.additional_licenses ?? []).map(() => null))
+    setLicenseFileErrors((profile.additional_licenses ?? []).map(() => false))
+  }, [profile, reset])
+
+  const addLicense = () => {
+    append({ title: "", license_no: "", license_authority: "", license_validity: "" })
+    setLicenseFiles((s) => [...s, null])
+    setExistingLicenseKeys((s) => [...s, null])
+    setLicenseFileErrors((s) => [...s, false])
+  }
+
+  const removeLicense = (idx: number) => {
+    remove(idx)
+    setLicenseFiles((s) => s.filter((_, i) => i !== idx))
+    setExistingLicenseKeys((s) => s.filter((_, i) => i !== idx))
+    setLicenseFileErrors((s) => s.filter((_, i) => i !== idx))
+  }
 
   const onSubmit = async (values: FormValues) => {
     if (!profile) return
 
-    // Documents: use existing key if no new file was chosen
     const missingDrug = !drugLicenseFile && !profile.drug_license_doc
     const missingGst = !gstCertFile && !profile.gst_cert_doc
     setDocErrors({ drugLicense: missingDrug, gstCert: missingGst })
-    if (missingDrug || missingGst) return
+
+    const fileErrors = (values.additional_licenses ?? []).map(
+      (_, i) => !licenseFiles[i] && !existingLicenseKeys[i],
+    )
+    setLicenseFileErrors(fileErrors)
+
+    if (missingDrug || missingGst || fileErrors.some(Boolean)) return
 
     setLoading(true)
     try {
@@ -202,13 +256,31 @@ export default function ReapplyPage() {
           : Promise.resolve(profile.gst_cert_doc!),
       ])
 
+      const licenseKeys = await Promise.all(
+        licenseFiles.map((f, i) =>
+          f
+            ? uploadDoc(f, "additional_license")
+            : Promise.resolve(existingLicenseKeys[i] as string),
+        ),
+      )
+
+      const additional_licenses = (values.additional_licenses ?? []).map(
+        (lic, i) => ({
+          title: lic.title,
+          license_no: lic.license_no,
+          license_authority: lic.license_authority || null,
+          license_validity: lic.license_validity || null,
+          doc_s3_key: licenseKeys[i],
+        }),
+      )
+
       await apiPut("/v1/firms/reapply", {
         ...values,
         node_type: profile.node_type,
-        xln_id: isCF ? (values as CfAgentValues).xln_id : null,
-        contact_email: "",        // ignored by backend — email is fixed
+        contact_email: "",
         drug_license_doc: drugKey,
         gst_cert_doc: gstKey,
+        additional_licenses,
       })
 
       queryClient.invalidateQueries({ queryKey: ["firm-profile"] })
@@ -231,6 +303,9 @@ export default function ReapplyPage() {
   }
 
   const formErrors = errors as Record<string, { message?: string }>
+  const licenseErrors = (errors.additional_licenses ?? []) as Array<
+    Record<string, { message?: string }>
+  >
 
   return (
     <div className="min-h-screen bg-slate-50 py-10 px-4">
@@ -300,13 +375,17 @@ export default function ReapplyPage() {
                   {formErrors.license_validity && <p className="text-xs text-destructive">{formErrors.license_validity.message}</p>}
                 </div>
 
-                {isCF && (
-                  <div className="space-y-1.5">
-                    <Label htmlFor="xln_id">XLN ID *</Label>
-                    <Input id="xln_id" {...register("xln_id" as keyof FormValues)} />
-                    {formErrors.xln_id && <p className="text-xs text-destructive">{formErrors.xln_id.message}</p>}
-                  </div>
-                )}
+                <div className="space-y-1.5">
+                  <Label htmlFor="cin">CIN *</Label>
+                  <Input
+                    id="cin"
+                    placeholder="U17110MH2020PTC123456"
+                    maxLength={21}
+                    style={{ textTransform: "uppercase" }}
+                    {...register("cin")}
+                  />
+                  {formErrors.cin && <p className="text-xs text-destructive">{formErrors.cin.message}</p>}
+                </div>
 
                 <div className="space-y-1.5">
                   <Label htmlFor="gstin">GSTIN *</Label>
@@ -410,6 +489,124 @@ export default function ReapplyPage() {
                     <p className="text-xs text-destructive">GST certificate is required</p>
                   )}
                 </div>
+              </CardContent>
+            </Card>
+
+            {/* Additional licenses */}
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">Additional licenses</CardTitle>
+                <CardDescription>
+                  FSSAI, narcotics, pollution, etc. — each license needs a title and a proof document.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                {fields.length === 0 && (
+                  <p className="text-sm text-muted-foreground">
+                    No additional licenses on file.
+                  </p>
+                )}
+
+                {fields.map((field, idx) => (
+                  <div
+                    key={field.id}
+                    className="rounded-lg border p-4 space-y-3 bg-slate-50/40"
+                  >
+                    <div className="flex items-center justify-between">
+                      <p className="text-sm font-medium">License #{idx + 1}</p>
+                      <button
+                        type="button"
+                        onClick={() => removeLicense(idx)}
+                        className="text-destructive hover:text-destructive/80 inline-flex items-center gap-1 text-xs"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Remove
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1.5">
+                        <Label>Title *</Label>
+                        <Input
+                          placeholder="FSSAI, Narcotics, Pollution NOC..."
+                          {...register(`additional_licenses.${idx}.title` as const)}
+                        />
+                        {licenseErrors[idx]?.title && (
+                          <p className="text-xs text-destructive">
+                            {licenseErrors[idx].title.message}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <Label>License number *</Label>
+                        <Input
+                          {...register(`additional_licenses.${idx}.license_no` as const)}
+                        />
+                        {licenseErrors[idx]?.license_no && (
+                          <p className="text-xs text-destructive">
+                            {licenseErrors[idx].license_no.message}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <Label>Issuing authority</Label>
+                        <Input
+                          placeholder="Optional"
+                          {...register(`additional_licenses.${idx}.license_authority` as const)}
+                        />
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <Label>Expiry date</Label>
+                        <Input
+                          type="date"
+                          {...register(`additional_licenses.${idx}.license_validity` as const)}
+                        />
+                      </div>
+
+                      <div className="sm:col-span-2 space-y-1">
+                        <Label>Proof document *</Label>
+                        <FilePicker
+                          currentKey={existingLicenseKeys[idx] ?? null}
+                          file={licenseFiles[idx] ?? null}
+                          hasError={licenseFileErrors[idx]}
+                          onChange={(f) => {
+                            setLicenseFiles((s) => {
+                              const copy = [...s]
+                              copy[idx] = f
+                              return copy
+                            })
+                            if (f) {
+                              setLicenseFileErrors((s) => {
+                                const copy = [...s]
+                                copy[idx] = false
+                                return copy
+                              })
+                            }
+                          }}
+                        />
+                        {licenseFileErrors[idx] && (
+                          <p className="text-xs text-destructive">
+                            Proof document is required
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={addLicense}
+                  className="w-full"
+                >
+                  <Plus className="mr-2 h-4 w-4" />
+                  Add another license
+                </Button>
               </CardContent>
             </Card>
 

@@ -3,7 +3,13 @@ from typing import Optional
 
 from pydantic import BaseModel
 
-from models.enums import NodeStatusEnum, NodeTypeEnum
+from models.enums import (
+    DocVerificationStatusEnum,
+    GstinVerificationStatusEnum,
+    NodeStatusEnum,
+    NodeTypeEnum,
+)
+from schemas.firms import FirmLicenseResponse
 
 
 class FirmListItem(BaseModel):
@@ -17,7 +23,7 @@ class FirmListItem(BaseModel):
     license_authority: str
     license_validity: date
     gstin: str
-    xln_id: str | None
+    cin: str | None
     address: str
     district: str
     state: str
@@ -28,6 +34,11 @@ class FirmListItem(BaseModel):
     contact_phone: str
     drug_license_doc: str | None
     gst_cert_doc: str | None
+    gstin_verification_status: GstinVerificationStatusEnum
+    gstin_verification_notes: str | None
+    drug_license_verification_status: DocVerificationStatusEnum
+    gst_cert_verification_status: DocVerificationStatusEnum
+    additional_licenses: list[FirmLicenseResponse] = []
     rejection_reason: str | None
     created_at: datetime
     approved_at: Optional[datetime] = None

@@ -52,6 +52,13 @@ class Settings(BaseSettings):
     # In prod this comes from SSM SecureString; in dev set directly in .env
     cloudfront_private_key: str = ""
 
+    # ── GSTIN verification ───────────────────────────────────
+    # Configurable upstream — empty disables live verification.
+    # Endpoint should accept GET {url}/{gstin} and return JSON with at least
+    # { lgnm | legal_name, sts | status }.
+    gstin_verify_url: str = ""
+    gstin_verify_api_key: str = ""
+
 
 @lru_cache
 def get_settings() -> Settings:

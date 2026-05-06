@@ -48,3 +48,20 @@ class AuditActionEnum(str, enum.Enum):
     SUSPEND     = "SUSPEND"
     LOGIN       = "LOGIN"
     LOGOUT      = "LOGOUT"
+
+
+class DocVerificationStatusEnum(str, enum.Enum):
+    PENDING     = "PENDING"     # Not yet checked
+    VERIFIED    = "VERIFIED"     # Number found in document text
+    MISMATCH    = "MISMATCH"     # OCR ran, expected number not found
+    UNREADABLE  = "UNREADABLE"  # OCR failed (poor scan / unsupported file)
+    SKIPPED     = "SKIPPED"      # Verification disabled or service unavailable
+
+
+class GstinVerificationStatusEnum(str, enum.Enum):
+    PENDING     = "PENDING"
+    VERIFIED    = "VERIFIED"     # Active and name matches
+    MISMATCH    = "MISMATCH"     # Active but name doesn't match
+    INACTIVE    = "INACTIVE"     # GSTIN exists but is cancelled/suspended
+    NOT_FOUND   = "NOT_FOUND"    # GSTIN does not exist on portal
+    UNAVAILABLE = "UNAVAILABLE"  # Upstream service unreachable

@@ -3,7 +3,7 @@
 import { useState, useRef } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { useForm } from "react-hook-form"
+import { useForm, useFieldArray } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { z } from "zod"
 import { toast } from "sonner"
@@ -16,6 +16,8 @@ import {
   Upload,
   Check,
   ChevronLeft,
+  Plus,
+  Trash2,
 } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
@@ -27,7 +29,17 @@ import { Separator } from "@/components/ui/separator"
 import { api, apiPost } from "@/lib/api"
 import type { NodeType } from "@/types"
 
+// CIN format: U17110MH2020PTC123456 (21 chars)
+const CIN_REGEX = /^[LU][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}$/
+
 // ─── Schemas ─────────────────────────────────────────────────────────────────
+
+const additionalLicenseSchema = z.object({
+  title: z.string().min(2, "Title is required (e.g. FSSAI, Narcotics)"),
+  license_no: z.string().min(2, "License number is required"),
+  license_authority: z.string().optional(),
+  license_validity: z.string().optional(),
+})
 
 const baseSchema = z.object({
   trade_name: z.string().min(2, "Trade name is required"),
@@ -35,6 +47,10 @@ const baseSchema = z.object({
   license_no: z.string().min(3, "License number is required"),
   license_authority: z.string().min(2, "Issuing authority is required"),
   license_validity: z.string().min(1, "License expiry date is required"),
+  cin: z
+    .string()
+    .toUpperCase()
+    .regex(CIN_REGEX, "Invalid CIN. Expected 21 chars, e.g. U17110MH2020PTC123456"),
   gstin: z
     .string()
     .regex(/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/, "Invalid GSTIN format"),
@@ -52,16 +68,10 @@ const baseSchema = z.object({
     .min(8, "Password must be at least 8 characters")
     .regex(/[A-Z]/, "Must contain an uppercase letter")
     .regex(/[0-9]/, "Must contain a number"),
+  additional_licenses: z.array(additionalLicenseSchema).default([]),
 })
 
-const manufacturerSchema = baseSchema
-const cfAgentSchema = baseSchema.extend({
-  xln_id: z.string().min(3, "XLN ID is required for C&F Agents"),
-})
-
-type ManufacturerValues = z.infer<typeof manufacturerSchema>
-type CfAgentValues = z.infer<typeof cfAgentSchema>
-type FormValues = ManufacturerValues | CfAgentValues
+type FormValues = z.infer<typeof baseSchema>
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -73,7 +83,7 @@ interface PresignedUrlResponse {
 
 async function uploadDoc(
   file: File,
-  docType: "drug_license" | "gst_cert"
+  docType: "drug_license" | "gst_cert" | "additional_license"
 ): Promise<string> {
   const res = await api.post<{ success: boolean; data: PresignedUrlResponse }>(
     "/v1/firms/documents/upload-url",
@@ -81,7 +91,6 @@ async function uploadDoc(
   )
   const { upload_url, s3_key } = res.data.data
 
-  // PUT directly to S3 (presigned URL — no auth header needed)
   await axios.put(upload_url, file, {
     headers: { "Content-Type": file.type },
   })
@@ -98,7 +107,7 @@ function FilePicker({
   file,
   hasError,
 }: {
-  label: string
+  label?: string
   hint?: string
   onChange: (f: File | null) => void
   file: File | null
@@ -108,7 +117,7 @@ function FilePicker({
 
   return (
     <div className="space-y-1.5">
-      <Label>{label}</Label>
+      {label && <Label>{label}</Label>}
       <button
         type="button"
         onClick={() => ref.current?.click()}
@@ -149,41 +158,78 @@ export default function SignUpPage() {
   const [drugLicenseFile, setDrugLicenseFile] = useState<File | null>(null)
   const [gstCertFile, setGstCertFile] = useState<File | null>(null)
   const [docErrors, setDocErrors] = useState({ drugLicense: false, gstCert: false })
+  const [licenseFiles, setLicenseFiles] = useState<(File | null)[]>([])
+  const [licenseFileErrors, setLicenseFileErrors] = useState<boolean[]>([])
 
   const isCF = nodeType === "CF_AGENT"
-  const schema = isCF ? cfAgentSchema : manufacturerSchema
 
   const {
     register,
     handleSubmit,
+    control,
     formState: { errors },
   } = useForm<FormValues>({
-    resolver: zodResolver(schema),
+    resolver: zodResolver(baseSchema),
+    defaultValues: { additional_licenses: [] },
   })
+
+  const { fields, append, remove } = useFieldArray({
+    control,
+    name: "additional_licenses",
+  })
+
+  const addLicense = () => {
+    append({ title: "", license_no: "", license_authority: "", license_validity: "" })
+    setLicenseFiles((s) => [...s, null])
+    setLicenseFileErrors((s) => [...s, false])
+  }
+
+  const removeLicense = (idx: number) => {
+    remove(idx)
+    setLicenseFiles((s) => s.filter((_, i) => i !== idx))
+    setLicenseFileErrors((s) => s.filter((_, i) => i !== idx))
+  }
 
   const onSubmit = async (values: FormValues) => {
     if (!nodeType) return
 
-    // Validate documents before hitting the API
     const missingDrug = !drugLicenseFile
     const missingGst = !gstCertFile
     setDocErrors({ drugLicense: missingDrug, gstCert: missingGst })
-    if (missingDrug || missingGst) return
+
+    const fileErrors = (values.additional_licenses ?? []).map(
+      (_, i) => !licenseFiles[i],
+    )
+    setLicenseFileErrors(fileErrors)
+
+    if (missingDrug || missingGst || fileErrors.some(Boolean)) return
 
     setLoading(true)
     try {
-      // Upload docs in parallel
-      const [drugLicenseKey, gstCertKey] = await Promise.all([
+      const [drugLicenseKey, gstCertKey, ...licenseKeys] = await Promise.all([
         uploadDoc(drugLicenseFile, "drug_license"),
         uploadDoc(gstCertFile, "gst_cert"),
+        ...licenseFiles.map((f) =>
+          uploadDoc(f as File, "additional_license"),
+        ),
       ])
+
+      const additional_licenses = (values.additional_licenses ?? []).map(
+        (lic, i) => ({
+          title: lic.title,
+          license_no: lic.license_no,
+          license_authority: lic.license_authority || null,
+          license_validity: lic.license_validity || null,
+          doc_s3_key: licenseKeys[i],
+        }),
+      )
 
       await apiPost("/v1/firms/register", {
         ...values,
         node_type: nodeType,
-        xln_id: isCF ? (values as CfAgentValues).xln_id : null,
         drug_license_doc: drugLicenseKey,
         gst_cert_doc: gstCertKey,
+        additional_licenses,
       })
 
       toast.success("Registration submitted! Sign in to track your application.")
@@ -259,6 +305,9 @@ export default function SignUpPage() {
   // ── Step 2: Registration form ────────────────────────────────────────────
 
   const formErrors = errors as Record<string, { message?: string }>
+  const licenseErrors = (errors.additional_licenses ?? []) as Array<
+    Record<string, { message?: string }>
+  >
 
   return (
     <div className="min-h-screen bg-slate-50 py-10 px-4">
@@ -279,7 +328,7 @@ export default function SignUpPage() {
             <span className="font-semibold">DCTS Registration</span>
           </div>
           <Badge variant="secondary">
-            {nodeType === "MANUFACTURER" ? "Manufacturer" : "C&F Agent"}
+            {isCF ? "C&F Agent" : "Manufacturer"}
           </Badge>
         </div>
 
@@ -323,13 +372,20 @@ export default function SignUpPage() {
                   {formErrors.license_validity && <p className="text-xs text-destructive">{formErrors.license_validity.message}</p>}
                 </div>
 
-                {isCF && (
-                  <div className="space-y-1.5">
-                    <Label htmlFor="xln_id">XLN ID *</Label>
-                    <Input id="xln_id" placeholder="XLN123456" {...register("xln_id" as keyof FormValues)} />
-                    {formErrors.xln_id && <p className="text-xs text-destructive">{formErrors.xln_id.message}</p>}
-                  </div>
-                )}
+                <div className="space-y-1.5">
+                  <Label htmlFor="cin">CIN *</Label>
+                  <Input
+                    id="cin"
+                    placeholder="U17110MH2020PTC123456"
+                    maxLength={21}
+                    style={{ textTransform: "uppercase" }}
+                    {...register("cin")}
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    21-char Company Identification Number issued by MCA
+                  </p>
+                  {formErrors.cin && <p className="text-xs text-destructive">{formErrors.cin.message}</p>}
+                </div>
 
                 <div className="space-y-1.5">
                   <Label htmlFor="gstin">GSTIN *</Label>
@@ -445,6 +501,125 @@ export default function SignUpPage() {
                     <p className="text-xs text-destructive">GST certificate is required</p>
                   )}
                 </div>
+              </CardContent>
+            </Card>
+
+            {/* Additional licenses */}
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">Additional licenses</CardTitle>
+                <CardDescription>
+                  FSSAI, narcotics, pollution, etc. — each license needs a title and a proof document.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                {fields.length === 0 && (
+                  <p className="text-sm text-muted-foreground">
+                    No additional licenses added.
+                  </p>
+                )}
+
+                {fields.map((field, idx) => (
+                  <div
+                    key={field.id}
+                    className="rounded-lg border p-4 space-y-3 bg-slate-50/40"
+                  >
+                    <div className="flex items-center justify-between">
+                      <p className="text-sm font-medium">License #{idx + 1}</p>
+                      <button
+                        type="button"
+                        onClick={() => removeLicense(idx)}
+                        className="text-destructive hover:text-destructive/80 inline-flex items-center gap-1 text-xs"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Remove
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1.5">
+                        <Label>Title *</Label>
+                        <Input
+                          placeholder="FSSAI, Narcotics, Pollution NOC..."
+                          {...register(`additional_licenses.${idx}.title` as const)}
+                        />
+                        {licenseErrors[idx]?.title && (
+                          <p className="text-xs text-destructive">
+                            {licenseErrors[idx].title.message}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <Label>License number *</Label>
+                        <Input
+                          placeholder="License / registration number"
+                          {...register(`additional_licenses.${idx}.license_no` as const)}
+                        />
+                        {licenseErrors[idx]?.license_no && (
+                          <p className="text-xs text-destructive">
+                            {licenseErrors[idx].license_no.message}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <Label>Issuing authority</Label>
+                        <Input
+                          placeholder="Optional"
+                          {...register(`additional_licenses.${idx}.license_authority` as const)}
+                        />
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <Label>Expiry date</Label>
+                        <Input
+                          type="date"
+                          {...register(`additional_licenses.${idx}.license_validity` as const)}
+                        />
+                      </div>
+
+                      <div className="sm:col-span-2 space-y-1">
+                        <Label>Proof document *</Label>
+                        <FilePicker
+                          hint="Upload proof for this license (PDF / image)"
+                          file={licenseFiles[idx] ?? null}
+                          hasError={licenseFileErrors[idx]}
+                          onChange={(f) => {
+                            setLicenseFiles((s) => {
+                              const copy = [...s]
+                              copy[idx] = f
+                              return copy
+                            })
+                            if (f) {
+                              setLicenseFileErrors((s) => {
+                                const copy = [...s]
+                                copy[idx] = false
+                                return copy
+                              })
+                            }
+                          }}
+                        />
+                        {licenseFileErrors[idx] && (
+                          <p className="text-xs text-destructive">
+                            Proof document is required
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={addLicense}
+                  className="w-full"
+                >
+                  <Plus className="mr-2 h-4 w-4" />
+                  Add another license
+                </Button>
               </CardContent>
             </Card>
 

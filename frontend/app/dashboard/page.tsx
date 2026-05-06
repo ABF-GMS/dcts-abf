@@ -210,7 +210,7 @@ export default function DashboardPage() {
               <Field label="Drug license no." value={profile.license_no} />
               <Field label="Issuing authority" value={profile.license_authority} />
               <Field label="License expiry" value={profile.license_validity ? new Date(profile.license_validity).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "—"} />
-              {profile.xln_id && <Field label="XLN ID" value={profile.xln_id} />}
+              {profile.cin && <Field label="CIN" value={profile.cin} />}
               <Field label="GSTIN" value={profile.gstin} />
               <Field
                 label="Registered on"
