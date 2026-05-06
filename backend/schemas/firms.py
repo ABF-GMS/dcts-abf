@@ -50,6 +50,21 @@ class FirmLicenseResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+# ── Inspector premise photos ─────────────────────────────────────────────────
+
+class FirmPremisePhotoInput(BaseModel):
+    s3_key: str = Field(description="S3 key of an inspector-uploaded premise photo")
+    caption: str | None = Field(default=None, max_length=150)
+
+
+class FirmPremisePhotoResponse(BaseModel):
+    photo_id: str
+    s3_key: str
+    caption: str | None
+
+    model_config = {"from_attributes": True}
+
+
 # ── Shared base ───────────────────────────────────────────────────────────────
 
 class FirmBaseRequest(BaseModel):
@@ -176,6 +191,10 @@ class InspectorCreateFirmRequest(FirmBaseRequest):
         min_length=8,
         description="Temporary password the inspector will hand to the firm",
     )
+    premise_photos: list[FirmPremisePhotoInput] = Field(
+        default_factory=list,
+        description="Physical premise photos uploaded by the inspector",
+    )
 
     @field_validator("initial_password")
     @classmethod
@@ -203,6 +222,12 @@ class InspectorCreateFirmResponse(BaseModel):
     message: str
     cognito_username: str
     initial_password: str  # Shown once — inspector hands to firm
+
+
+class InspectorUpdateFirmRequest(FirmBaseRequest):
+    """Inspector directly edits an existing firm profile."""
+
+    premise_photos: list[FirmPremisePhotoInput] = Field(default_factory=list)
 
 
 class FirmProfileResponse(BaseModel):
@@ -269,7 +294,7 @@ class FirmReapplyResponse(BaseModel):
 class PresignedUrlRequest(BaseModel):
     filename: str = Field(max_length=255)
     content_type: str
-    doc_type: str = Field(pattern="^(drug_license|gst_cert|additional_license)$")
+    doc_type: str = Field(pattern="^(drug_license|gst_cert|additional_license|premise_photo)$")
 
 
 class PresignedUrlResponse(BaseModel):

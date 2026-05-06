@@ -3,12 +3,12 @@
 import { useState, useRef } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { useForm } from "react-hook-form"
+import { useFieldArray, useForm } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { z } from "zod"
 import { toast } from "sonner"
 import axios from "axios"
-import { Loader2, Shield, ChevronLeft, Upload, Check, Copy } from "lucide-react"
+import { Loader2, Shield, ChevronLeft, Upload, Check, Copy, Plus } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -43,9 +43,16 @@ const schema = z.object({
   contact_phone: z.string().regex(/^[6-9][0-9]{9}$/, "Invalid mobile number"),
   contact_email: z.string().email("Invalid email"),
   initial_password: z.string().min(8, "Min 8 characters").regex(/[A-Z]/, "Needs uppercase").regex(/[0-9]/, "Needs digit"),
+  additional_licenses: z.array(z.object({
+    title: z.string().min(2, "Required"),
+    license_no: z.string().min(2, "Required"),
+    license_authority: z.string().optional(),
+    license_validity: z.string().optional(),
+  })).default([]),
 })
 
-type FormValues = z.infer<typeof schema>
+type FormInput = z.input<typeof schema>
+type FormValues = z.output<typeof schema>
 
 // ─── File picker ──────────────────────────────────────────────────────────────
 
@@ -138,19 +145,28 @@ export default function InspectorRegisterPage() {
   const [loading, setLoading] = useState(false)
   const [drugFile, setDrugFile] = useState<File | null>(null)
   const [gstFile, setGstFile] = useState<File | null>(null)
+  const [licenseFiles, setLicenseFiles] = useState<(File | null)[]>([])
+  const [premiseFiles, setPremiseFiles] = useState<File[]>([])
   const [docErrors, setDocErrors] = useState({ drug: false, gst: false })
+  const [licenseFileErrors, setLicenseFileErrors] = useState<boolean[]>([])
   const [success, setSuccess] = useState<{ ufid: string; email: string; password: string } | null>(null)
 
-  const { register, handleSubmit, formState: { errors } } = useForm<FormValues>({
+  const { register, handleSubmit, control, formState: { errors } } = useForm<FormInput, unknown, FormValues>({
     resolver: zodResolver(schema),
-    defaultValues: { node_type: "MANUFACTURER" },
+    defaultValues: { node_type: "MANUFACTURER", additional_licenses: [] },
+  })
+  const { fields: licenseFields, append, remove } = useFieldArray({
+    control,
+    name: "additional_licenses",
   })
 
   const onSubmit = async (values: FormValues) => {
     const missingDrug = !drugFile
     const missingGst = !gstFile
     setDocErrors({ drug: missingDrug, gst: missingGst })
-    if (missingDrug || missingGst) return
+    const fileErrors = (values.additional_licenses ?? []).map((_, i) => !licenseFiles[i])
+    setLicenseFileErrors(fileErrors)
+    if (missingDrug || missingGst || fileErrors.some(Boolean)) return
 
     setLoading(true)
     try {
@@ -163,14 +179,29 @@ export default function InspectorRegisterPage() {
         return res.data.data.s3_key
       }
 
-      const [drugKey, gstKey] = await Promise.all([
+      const [drugKey, gstKey, ...restKeys] = await Promise.all([
         upload(drugFile!, "drug_license"),
         upload(gstFile!, "gst_cert"),
+        ...licenseFiles.map((file) => upload(file as File, "additional_license")),
+        ...premiseFiles.map((file) => upload(file, "premise_photo")),
       ])
+      const licenseKeys = restKeys.slice(0, licenseFiles.length)
+      const premiseKeys = restKeys.slice(licenseFiles.length)
+      const additional_licenses = (values.additional_licenses ?? []).map((lic, i) => ({
+        title: lic.title,
+        license_no: lic.license_no,
+        license_authority: lic.license_authority || null,
+        license_validity: lic.license_validity || null,
+        doc_s3_key: licenseKeys[i],
+      }))
+      const premise_photos = premiseKeys.map((s3_key, i) => ({
+        s3_key,
+        caption: `Premise photo ${i + 1}`,
+      }))
 
       const result = await apiPost<{ ufid: string; cognito_username: string; initial_password: string }>(
         "/v1/inspector/firms",
-        { ...values, drug_license_doc: drugKey, gst_cert_doc: gstKey }
+        { ...values, drug_license_doc: drugKey, gst_cert_doc: gstKey, additional_licenses, premise_photos }
       )
       setSuccess({ ufid: result.ufid, email: result.cognito_username, password: result.initial_password })
     } catch (err: unknown) {
@@ -192,6 +223,10 @@ export default function InspectorRegisterPage() {
   }
 
   const fe = errors as Record<string, { message?: string }>
+  const licenseErrors = (errors.additional_licenses ?? []) as Array<{
+    title?: { message?: string }
+    license_no?: { message?: string }
+  }>
 
   return (
     <div className="min-h-screen bg-slate-50 py-10 px-4">
@@ -291,7 +326,7 @@ export default function InspectorRegisterPage() {
           <Card>
             <CardHeader>
               <CardTitle className="text-base">Contact person</CardTitle>
-              <CardDescription>This email will be the firm's login</CardDescription>
+              <CardDescription>This email will be the firm&apos;s login</CardDescription>
             </CardHeader>
             <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {[
@@ -331,6 +366,118 @@ export default function InspectorRegisterPage() {
                   onChange={(f) => { setGstFile(f); if (f) setDocErrors((e) => ({ ...e, gst: false })) }} />
                 {docErrors.gst && <p className="text-xs text-destructive">GST certificate is required</p>}
               </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <CardTitle className="text-base">Additional licenses</CardTitle>
+                  <CardDescription>Each license number maps to one proof document</CardDescription>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    append({ title: "", license_no: "", license_authority: "", license_validity: "" })
+                    setLicenseFiles((files) => [...files, null])
+                    setLicenseFileErrors((errs) => [...errs, false])
+                  }}
+                >
+                  <Plus className="h-4 w-4 mr-1.5" /> Add
+                </Button>
+              </div>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              {!licenseFields.length && (
+                <p className="text-sm text-muted-foreground">No additional licenses added.</p>
+              )}
+              {licenseFields.map((field, idx) => (
+                <div key={field.id} className="rounded-lg border p-4 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <p className="text-sm font-medium">License {idx + 1}</p>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        remove(idx)
+                        setLicenseFiles((files) => files.filter((_, i) => i !== idx))
+                        setLicenseFileErrors((errs) => errs.filter((_, i) => i !== idx))
+                      }}
+                    >
+                      Remove
+                    </Button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="space-y-1.5">
+                      <Label>Title *</Label>
+                      <Input placeholder="FSSAI / Narcotics / Pollution" {...register(`additional_licenses.${idx}.title` as const)} />
+                      {licenseErrors[idx]?.title && <p className="text-xs text-destructive">{licenseErrors[idx].title.message}</p>}
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label>License number *</Label>
+                      <Input placeholder="License / registration number" {...register(`additional_licenses.${idx}.license_no` as const)} />
+                      {licenseErrors[idx]?.license_no && <p className="text-xs text-destructive">{licenseErrors[idx].license_no.message}</p>}
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label>Issuing authority</Label>
+                      <Input placeholder="Issuing authority" {...register(`additional_licenses.${idx}.license_authority` as const)} />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label>Validity</Label>
+                      <Input type="date" {...register(`additional_licenses.${idx}.license_validity` as const)} />
+                    </div>
+                    <div className="sm:col-span-2 space-y-1">
+                      <FilePicker
+                        label="Proof document *"
+                        file={licenseFiles[idx] ?? null}
+                        hasError={licenseFileErrors[idx]}
+                        onChange={(file) => {
+                          setLicenseFiles((files) => {
+                            const next = [...files]
+                            next[idx] = file
+                            return next
+                          })
+                          if (file) {
+                            setLicenseFileErrors((errs) => {
+                              const next = [...errs]
+                              next[idx] = false
+                              return next
+                            })
+                          }
+                        }}
+                      />
+                      {licenseFileErrors[idx] && <p className="text-xs text-destructive">Proof document is required</p>}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Physical premise photos</CardTitle>
+              <CardDescription>Inspector-only verification photos</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <input
+                type="file"
+                accept="image/*"
+                multiple
+                onChange={(e) => setPremiseFiles(Array.from(e.target.files ?? []))}
+                className="block w-full text-sm text-muted-foreground file:mr-3 file:rounded-md file:border-0 file:bg-slate-900 file:px-3 file:py-2 file:text-sm file:text-white"
+              />
+              {premiseFiles.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {premiseFiles.map((file) => (
+                    <Badge key={`${file.name}-${file.size}`} variant="outline">{file.name}</Badge>
+                  ))}
+                </div>
+              )}
             </CardContent>
           </Card>
 

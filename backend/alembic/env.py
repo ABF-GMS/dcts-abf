@@ -18,6 +18,7 @@ from models import Base                       # noqa: E402
 from models import (                          # noqa: E402, F401 — ensure all tables are registered
     AuditLog,
     BatchRegistry,
+    FirmPremisePhoto,
     NodeRegistry,
     ProductMaster,
     StockLedger,

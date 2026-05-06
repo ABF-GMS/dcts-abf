@@ -27,6 +27,12 @@ export interface FirmLicense {
   verification_notes: string | null
 }
 
+export interface FirmPremisePhoto {
+  photo_id: string
+  s3_key: string
+  caption: string | null
+}
+
 export interface FirmProfile {
   node_id: string
   ufid: string | null
@@ -86,6 +92,7 @@ export interface FirmListItem {
   drug_license_verification_status: DocVerificationStatus
   gst_cert_verification_status: DocVerificationStatus
   additional_licenses: FirmLicense[]
+  premise_photos: FirmPremisePhoto[]
   rejection_reason: string | null
   created_at: string
   approved_at: string | null

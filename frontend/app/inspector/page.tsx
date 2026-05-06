@@ -19,7 +19,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useAuthStore } from "@/store/auth"
 import { api, apiGet, apiPost, apiPut } from "@/lib/api"
 import type {
-  FirmListItem, FirmListResponse, NodeStatus,
+  FirmListItem, FirmListResponse, NodeStatus, NodeType,
   Formulation, FormulationListResponse, ScheduleClass,
 } from "@/types"
 
@@ -235,10 +235,125 @@ function Field({ label, value }: { label: string; value?: string | null }) {
   )
 }
 
+function FirmEditModal({ firm, onClose }: { firm: FirmListItem; onClose: () => void }) {
+  const queryClient = useQueryClient()
+  const [form, setForm] = useState({
+    node_type: firm.node_type,
+    trade_name: firm.trade_name,
+    legal_name: firm.legal_name,
+    license_no: firm.license_no,
+    license_authority: firm.license_authority,
+    license_validity: firm.license_validity.slice(0, 10),
+    cin: firm.cin ?? "",
+    gstin: firm.gstin,
+    address: firm.address,
+    district: firm.district,
+    pincode: firm.pincode,
+    police_station: firm.police_station ?? "",
+    contact_name: firm.contact_name,
+    contact_phone: firm.contact_phone,
+    contact_email: firm.contact_email,
+  })
+
+  const set = (key: string, value: string) => setForm((current) => ({ ...current, [key]: value }))
+
+  const mutation = useMutation({
+    mutationFn: async () => apiPut(`/v1/inspector/firms/${firm.node_id}`, {
+      ...form,
+      cin: form.cin || null,
+      police_station: form.police_station || null,
+      drug_license_doc: firm.drug_license_doc,
+      gst_cert_doc: firm.gst_cert_doc,
+      additional_licenses: firm.additional_licenses.map((license) => ({
+        title: license.title,
+        license_no: license.license_no,
+        license_authority: license.license_authority,
+        license_validity: license.license_validity,
+        doc_s3_key: license.doc_s3_key,
+      })),
+      premise_photos: firm.premise_photos.map((photo) => ({
+        s3_key: photo.s3_key,
+        caption: photo.caption,
+      })),
+    }),
+    onSuccess: () => {
+      toast.success("Firm updated")
+      queryClient.invalidateQueries({ queryKey: ["inspector-firms"] })
+      onClose()
+    },
+    onError: (err: Error) => toast.error(err.message),
+  })
+
+  const inputCls = "w-full rounded-md border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4">
+      <div className="bg-white rounded-xl shadow-xl w-full max-w-3xl max-h-[90vh] overflow-y-auto p-6 space-y-5">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <p className="font-semibold">Edit firm</p>
+            <p className="text-sm text-muted-foreground">Documents and premise photos are preserved in this direct edit.</p>
+          </div>
+          <Button variant="ghost" size="sm" onClick={onClose}>Close</Button>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="space-y-1">
+            <label className="text-xs font-medium">Firm type</label>
+            <select className={inputCls} value={form.node_type} onChange={(e) => set("node_type", e.target.value as NodeType)}>
+              <option value="MANUFACTURER">Manufacturer</option>
+              <option value="CF_AGENT">C&F Agent</option>
+            </select>
+          </div>
+          {[
+            ["trade_name", "Trade name"],
+            ["legal_name", "Legal name"],
+            ["license_no", "Drug license no."],
+            ["license_authority", "Issuing authority"],
+            ["cin", "CIN"],
+            ["gstin", "GSTIN"],
+            ["district", "District"],
+            ["pincode", "Pincode"],
+            ["police_station", "Police station"],
+            ["contact_name", "Authorized person"],
+            ["contact_phone", "Mobile"],
+          ].map(([key, label]) => (
+            <div key={key} className="space-y-1">
+              <label className="text-xs font-medium">{label}</label>
+              <input className={inputCls} value={String(form[key as keyof typeof form] ?? "")} onChange={(e) => set(key, e.target.value)} />
+            </div>
+          ))}
+          <div className="space-y-1">
+            <label className="text-xs font-medium">License expiry</label>
+            <input className={inputCls} type="date" value={form.license_validity} onChange={(e) => set("license_validity", e.target.value)} />
+          </div>
+          <div className="space-y-1">
+            <label className="text-xs font-medium">Login email</label>
+            <input className={inputCls} value={form.contact_email} disabled />
+          </div>
+          <div className="sm:col-span-2 space-y-1">
+            <label className="text-xs font-medium">Full address</label>
+            <input className={inputCls} value={form.address} onChange={(e) => set("address", e.target.value)} />
+          </div>
+        </div>
+
+        <div className="flex justify-end gap-2">
+          <Button variant="outline" onClick={onClose} disabled={mutation.isPending}>Cancel</Button>
+          <Button onClick={() => mutation.mutate()} disabled={mutation.isPending}>
+            {mutation.isPending && <RefreshCw className="mr-2 h-3 w-3 animate-spin" />}
+            Save changes
+          </Button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function FirmDetailRow({ firm }: { firm: FirmListItem }) {
   const queryClient = useQueryClient()
   const [showReject, setShowReject] = useState(false)
   const [showApproveConfirm, setShowApproveConfirm] = useState(false)
+  const [showEdit, setShowEdit] = useState(false)
 
   const approveMutation = useMutation({
     mutationFn: async () => api.patch(`/v1/inspector/firms/${firm.node_id}/approve`, {}),
@@ -255,6 +370,7 @@ function FirmDetailRow({ firm }: { firm: FirmListItem }) {
   return (
     <td colSpan={9} className="px-4 pb-4 bg-slate-50">
       {showReject && <RejectModal nodeId={firm.node_id} tradeName={firm.trade_name} onClose={() => setShowReject(false)} />}
+      {showEdit && <FirmEditModal firm={firm} onClose={() => setShowEdit(false)} />}
       {showApproveConfirm && (
         <ConfirmDialog
           title={`Approve ${firm.trade_name}?`}
@@ -274,10 +390,26 @@ function FirmDetailRow({ firm }: { firm: FirmListItem }) {
 
         <div className="space-y-1.5">
           <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Documents</p>
-          <div className="flex gap-4">
+          <div className="flex flex-wrap gap-4">
             <DocLink label="Drug License" s3Key={firm.drug_license_doc} />
             <DocLink label="GST Certificate" s3Key={firm.gst_cert_doc} />
+            {firm.additional_licenses.map((license) => (
+              <DocLink key={license.license_id} label={`${license.title}: ${license.license_no}`} s3Key={license.doc_s3_key} />
+            ))}
           </div>
+        </div>
+
+        <div className="space-y-1.5">
+          <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Premise photos</p>
+          {firm.premise_photos.length ? (
+            <div className="flex flex-wrap gap-4">
+              {firm.premise_photos.map((photo, idx) => (
+                <DocLink key={photo.photo_id} label={photo.caption || `Premise photo ${idx + 1}`} s3Key={photo.s3_key} />
+              ))}
+            </div>
+          ) : (
+            <p className="text-xs text-muted-foreground">No premise photos uploaded</p>
+          )}
         </div>
 
         <Separator />
@@ -296,8 +428,12 @@ function FirmDetailRow({ firm }: { firm: FirmListItem }) {
           <Field label="Email" value={firm.contact_email} />
         </div>
 
-        {isPending && (
-          <div className="flex gap-2 pt-1">
+        <div className="flex flex-wrap gap-2 pt-1">
+          <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setShowEdit(true)}>
+            <Pencil className="h-3 w-3 mr-1" /> Edit
+          </Button>
+          {isPending && (
+            <>
             <Button size="sm" className="bg-green-700 hover:bg-green-800 text-white h-7 text-xs"
               onClick={() => setShowApproveConfirm(true)}>
               <CheckCircle2 className="h-3 w-3 mr-1" /> Approve
@@ -306,8 +442,9 @@ function FirmDetailRow({ firm }: { firm: FirmListItem }) {
               onClick={() => setShowReject(true)}>
               <XCircle className="h-3 w-3 mr-1" /> Reject
             </Button>
-          </div>
-        )}
+            </>
+          )}
+        </div>
 
         <p className="text-xs text-muted-foreground">
           Applied {new Date(firm.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })}

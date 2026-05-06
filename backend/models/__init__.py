@@ -11,6 +11,7 @@ from .enums import (
 )
 from .node_registry import NodeRegistry
 from .firm_license import FirmLicense
+from .firm_premise_photo import FirmPremisePhoto
 from .product_master import ProductMaster
 from .batch_registry import BatchRegistry
 from .transaction_log import TransactionLog
@@ -30,6 +31,7 @@ __all__ = [
     "GstinVerificationStatusEnum",
     "NodeRegistry",
     "FirmLicense",
+    "FirmPremisePhoto",
     "ProductMaster",
     "BatchRegistry",
     "TransactionLog",

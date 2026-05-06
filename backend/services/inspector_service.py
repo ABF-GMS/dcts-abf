@@ -16,11 +16,18 @@ from models.enums import (
     NodeTypeEnum,
 )
 from models.batch_registry import BatchRegistry
+from models.firm_license import FirmLicense
+from models.firm_premise_photo import FirmPremisePhoto
 from models.node_registry import NodeRegistry
 from models.product_master import ProductMaster
 from models.stock_ledger import StockLedger
 from models.transaction_log import TransactionLog
-from schemas.firms import InspectorCreateFirmRequest, InspectorCreateFirmResponse
+from schemas.firms import (
+    FirmPremisePhotoInput,
+    InspectorCreateFirmRequest,
+    InspectorCreateFirmResponse,
+    InspectorUpdateFirmRequest,
+)
 from schemas.inspector import (
     ApproveRequest,
     FirmListItem,
@@ -54,6 +61,20 @@ FIRM_LIST_SORT_COLUMNS = {
 }
 
 
+def _new_premise_photo_rows(
+    node_id: str, items: list[FirmPremisePhotoInput]
+) -> list[FirmPremisePhoto]:
+    return [
+        FirmPremisePhoto(
+            photo_id=str(ulid.new()),
+            node_id=node_id,
+            s3_key=item.s3_key,
+            caption=item.caption,
+        )
+        for item in items
+    ]
+
+
 class InspectorService:
     def __init__(self, db: AsyncSession, cognito: CognitoService) -> None:
         self._db = db
@@ -82,7 +103,10 @@ class InspectorService:
         sort_expression = desc(sort_column) if sort_dir == "desc" else asc(sort_column)
 
         q = (
-            q.options(selectinload(NodeRegistry.additional_licenses))
+            q.options(
+                selectinload(NodeRegistry.additional_licenses),
+                selectinload(NodeRegistry.premise_photos),
+            )
             .order_by(sort_expression, NodeRegistry.node_id.asc())
             .offset((page - 1) * page_size)
             .limit(page_size)
@@ -231,6 +255,8 @@ class InspectorService:
 
         for row in _new_license_rows(node_id, payload.additional_licenses):
             self._db.add(row)
+        for row in _new_premise_photo_rows(node_id, payload.premise_photos):
+            self._db.add(row)
 
         temp = generate_temp_password()
         cognito_sub = self._cognito.admin_create_user(
@@ -273,6 +299,98 @@ class InspectorService:
             cognito_username=str(payload.contact_email),
             initial_password=payload.initial_password,
         )
+
+    async def update_firm(
+        self,
+        node_id: str,
+        payload: InspectorUpdateFirmRequest,
+        inspector: NodeRegistry,
+        ip_address: str,
+    ) -> FirmListItem:
+        node = await self._get_firm(node_id, with_children=True)
+
+        if str(payload.contact_email).lower() != node.contact_email.lower():
+            raise ValueError("Login email cannot be changed in direct inspector edit")
+
+        old_value = {
+            "node_type": node.node_type.value,
+            "status": node.status.value,
+            "trade_name": node.trade_name,
+            "legal_name": node.legal_name,
+            "license_no": node.license_no,
+            "license_authority": node.license_authority,
+            "license_validity": node.license_validity.isoformat(),
+            "cin": node.cin,
+            "gstin": node.gstin,
+            "address": node.address,
+            "district": node.district,
+            "pincode": node.pincode,
+            "police_station": node.police_station,
+            "contact_name": node.contact_name,
+            "contact_phone": node.contact_phone,
+            "drug_license_doc": node.drug_license_doc,
+            "gst_cert_doc": node.gst_cert_doc,
+            "additional_licenses": [
+                {"title": row.title, "license_no": row.license_no, "doc_s3_key": row.doc_s3_key}
+                for row in node.additional_licenses
+            ],
+            "premise_photos": [row.s3_key for row in node.premise_photos],
+        }
+
+        for column in [
+            ("license_no", payload.license_no),
+        ] + ([("cin", payload.cin)] if payload.cin else []):
+            name, value = column
+            result = await self._db.execute(
+                select(NodeRegistry).where(
+                    getattr(NodeRegistry, name) == value,
+                    NodeRegistry.node_id != node_id,
+                )
+            )
+            if result.scalar_one_or_none():
+                raise ValueError(f"A firm with this {name} is already registered")
+
+        node.node_type = payload.node_type
+        node.trade_name = payload.trade_name
+        node.legal_name = payload.legal_name
+        node.license_no = payload.license_no
+        node.license_authority = payload.license_authority
+        node.license_validity = payload.license_validity
+        node.cin = payload.cin
+        node.gstin = payload.gstin
+        node.address = payload.address
+        node.district = payload.district
+        node.pincode = payload.pincode
+        node.police_station = payload.police_station
+        node.contact_name = payload.contact_name
+        node.contact_phone = payload.contact_phone
+        node.drug_license_doc = payload.drug_license_doc
+        node.gst_cert_doc = payload.gst_cert_doc
+        self._db.add(node)
+
+        for row in node.additional_licenses:
+            await self._db.delete(row)
+        for row in node.premise_photos:
+            await self._db.delete(row)
+        await self._db.flush()
+        for row in _new_license_rows(node_id, payload.additional_licenses):
+            self._db.add(row)
+        for row in _new_premise_photo_rows(node_id, payload.premise_photos):
+            self._db.add(row)
+        await self._db.flush()
+
+        await self._write_audit(
+            entity_type="node_registry",
+            entity_id=node_id,
+            action=AuditActionEnum.UPDATE,
+            actor_id=inspector.node_id,
+            old_value=old_value,
+            new_value={"action": "inspector_edit"},
+            ip_address=ip_address,
+        )
+
+        updated = await self._get_firm(node_id, with_children=True)
+        return FirmListItem.model_validate(updated)
 
     # ── Formulations ─────────────────────────────────────────────────────────
 
@@ -370,13 +488,17 @@ class InspectorService:
 
     # ── Helpers ───────────────────────────────────────────────────────────────
 
-    async def _get_firm(self, node_id: str) -> NodeRegistry:
-        result = await self._db.execute(
-            select(NodeRegistry).where(
-                NodeRegistry.node_id == node_id,
-                NodeRegistry.node_type.in_([NodeTypeEnum.MANUFACTURER, NodeTypeEnum.CF_AGENT]),
-            )
+    async def _get_firm(self, node_id: str, with_children: bool = False) -> NodeRegistry:
+        q = select(NodeRegistry).where(
+            NodeRegistry.node_id == node_id,
+            NodeRegistry.node_type.in_([NodeTypeEnum.MANUFACTURER, NodeTypeEnum.CF_AGENT]),
         )
+        if with_children:
+            q = q.options(
+                selectinload(NodeRegistry.additional_licenses),
+                selectinload(NodeRegistry.premise_photos),
+            )
+        result = await self._db.execute(q)
         node = result.scalar_one_or_none()
         if not node:
             raise LookupError(f"Firm not found: {node_id}")

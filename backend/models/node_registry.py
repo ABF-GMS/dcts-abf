@@ -133,3 +133,9 @@ class NodeRegistry(Base, TimestampMixin):
         cascade="all, delete-orphan",
         lazy="select",
     )
+    premise_photos: Mapped[list["FirmPremisePhoto"]] = relationship(
+        "FirmPremisePhoto",
+        back_populates="node",
+        cascade="all, delete-orphan",
+        lazy="select",
+    )

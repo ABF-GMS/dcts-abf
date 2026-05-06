@@ -17,10 +17,15 @@ from core.deps import require_roles
 from models.enums import NodeStatusEnum, NodeTypeEnum
 from models.node_registry import NodeRegistry
 from schemas.common import ApiResponse
-from schemas.firms import InspectorCreateFirmRequest, InspectorCreateFirmResponse
+from schemas.firms import (
+    InspectorCreateFirmRequest,
+    InspectorCreateFirmResponse,
+    InspectorUpdateFirmRequest,
+)
 from schemas.inspector import (
     ApproveRequest,
     FirmListResponse,
+    FirmListItem,
     FormulationCreate,
     FormulationItem,
     FormulationListResponse,
@@ -71,6 +76,36 @@ async def list_firms(
         sort_by=sort_by,
         sort_dir=sort_dir,
     )
+    return ApiResponse.ok(result)
+
+
+@router.put(
+    "/firms/{node_id}",
+    response_model=ApiResponse[FirmListItem],
+    summary="Inspector edits a firm profile directly",
+)
+async def update_firm(
+    node_id: str,
+    body: InspectorUpdateFirmRequest,
+    request: Request,
+    inspector: NodeRegistry = _inspector_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    svc = InspectorService(db=db, cognito=get_cognito_service())
+    ip = request.client.host if request.client else "unknown"
+    try:
+        result = await svc.update_firm(
+            node_id=node_id,
+            payload=body,
+            inspector=inspector,
+            ip_address=ip,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail={"code": "FIRM_NOT_FOUND", "message": str(exc)})
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail={"code": "FIRM_UPDATE_CONFLICT", "message": str(exc)})
     return ApiResponse.ok(result)
 
 

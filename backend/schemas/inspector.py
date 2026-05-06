@@ -10,7 +10,7 @@ from models.enums import (
     NodeTypeEnum,
     ScheduleClassEnum,
 )
-from schemas.firms import FirmLicenseResponse
+from schemas.firms import FirmLicenseResponse, FirmPremisePhotoResponse
 
 
 class FirmListItem(BaseModel):
@@ -40,6 +40,7 @@ class FirmListItem(BaseModel):
     drug_license_verification_status: DocVerificationStatusEnum
     gst_cert_verification_status: DocVerificationStatusEnum
     additional_licenses: list[FirmLicenseResponse] = []
+    premise_photos: list[FirmPremisePhotoResponse] = []
     rejection_reason: str | None
     created_at: datetime
     approved_at: Optional[datetime] = None
