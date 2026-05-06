@@ -6,11 +6,25 @@ from datetime import UTC, datetime
 import ulid
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from models.audit_log import AuditLog
-from models.enums import AuditActionEnum, NodeStatusEnum, NodeTypeEnum
+from models.enums import (
+    AuditActionEnum,
+    DocVerificationStatusEnum,
+    GstinVerificationStatusEnum,
+    NodeStatusEnum,
+    NodeTypeEnum,
+)
+from models.firm_license import FirmLicense
 from models.node_registry import NodeRegistry
-from schemas.firms import FirmRegisterRequest, FirmRegisterResponse, FirmReapplyRequest, FirmReapplyResponse
+from schemas.firms import (
+    FirmLicenseInput,
+    FirmReapplyRequest,
+    FirmReapplyResponse,
+    FirmRegisterRequest,
+    FirmRegisterResponse,
+)
 from services.cognito_service import CognitoService
 
 logger = logging.getLogger(__name__)
@@ -38,6 +52,24 @@ def generate_temp_password(length: int = 12) -> str:
             return pwd
 
 
+def _new_license_rows(
+    node_id: str, items: list[FirmLicenseInput]
+) -> list[FirmLicense]:
+    return [
+        FirmLicense(
+            license_id=str(ulid.new()),
+            node_id=node_id,
+            title=item.title,
+            license_no=item.license_no,
+            license_authority=item.license_authority,
+            license_validity=item.license_validity,
+            doc_s3_key=item.doc_s3_key,
+            verification_status=DocVerificationStatusEnum.PENDING,
+        )
+        for item in items
+    ]
+
+
 class FirmService:
     def __init__(self, db: AsyncSession, cognito: CognitoService) -> None:
         self._db = db
@@ -62,7 +94,7 @@ class FirmService:
             license_no=payload.license_no,
             license_authority=payload.license_authority,
             license_validity=payload.license_validity,
-            xln_id=payload.xln_id,
+            cin=payload.cin,
             gstin=payload.gstin,
             trade_name=payload.trade_name,
             legal_name=payload.legal_name,
@@ -76,9 +108,15 @@ class FirmService:
             contact_email=str(payload.contact_email),
             drug_license_doc=payload.drug_license_doc,
             gst_cert_doc=payload.gst_cert_doc,
+            gstin_verification_status=GstinVerificationStatusEnum.PENDING,
+            drug_license_verification_status=DocVerificationStatusEnum.PENDING,
+            gst_cert_verification_status=DocVerificationStatusEnum.PENDING,
         )
         self._db.add(node)
         await self._db.flush()
+
+        for row in _new_license_rows(node_id, payload.additional_licenses):
+            self._db.add(row)
 
         # admin_create_user needs a throwaway credential; the permanent
         # password is set immediately after using payload.password.
@@ -141,8 +179,8 @@ class FirmService:
 
         # Uniqueness checks — exclude the firm's own node_id
         checks = [("license_no", payload.license_no)]
-        if payload.xln_id:
-            checks.append(("xln_id", payload.xln_id))
+        if payload.cin:
+            checks.append(("cin", payload.cin))
         for column, value in checks:
             result = await self._db.execute(
                 select(NodeRegistry).where(
@@ -160,7 +198,7 @@ class FirmService:
         node.license_no = payload.license_no
         node.license_authority = payload.license_authority
         node.license_validity = payload.license_validity
-        node.xln_id = payload.xln_id
+        node.cin = payload.cin
         node.gstin = payload.gstin
         node.address = payload.address
         node.district = payload.district
@@ -172,7 +210,22 @@ class FirmService:
         node.gst_cert_doc = payload.gst_cert_doc
         node.status = NodeStatusEnum.PENDING
         node.rejection_reason = None
+        # Reset verification — fresh data needs a fresh check
+        node.gstin_verification_status = GstinVerificationStatusEnum.PENDING
+        node.gstin_verification_notes = None
+        node.drug_license_verification_status = DocVerificationStatusEnum.PENDING
+        node.gst_cert_verification_status = DocVerificationStatusEnum.PENDING
         self._db.add(node)
+
+        # Replace additional licenses wholesale — simpler than diffing
+        existing = await self._db.execute(
+            select(FirmLicense).where(FirmLicense.node_id == node.node_id)
+        )
+        for row in existing.scalars().all():
+            await self._db.delete(row)
+        await self._db.flush()
+        for row in _new_license_rows(node.node_id, payload.additional_licenses):
+            self._db.add(row)
 
         audit = AuditLog(
             log_id=str(ulid.new()),
@@ -195,13 +248,22 @@ class FirmService:
             message="Reapplication submitted. Your updated application is pending Inspector review.",
         )
 
+    async def get_with_licenses(self, node_id: str) -> NodeRegistry | None:
+        """Load a firm with its additional_licenses eagerly populated."""
+        result = await self._db.execute(
+            select(NodeRegistry)
+            .where(NodeRegistry.node_id == node_id)
+            .options(selectinload(NodeRegistry.additional_licenses))
+        )
+        return result.scalar_one_or_none()
+
     async def _assert_unique(self, payload: FirmRegisterRequest) -> None:
         checks = [
             ("license_no", payload.license_no),
             ("contact_email", str(payload.contact_email)),
         ]
-        if payload.xln_id:
-            checks.append(("xln_id", payload.xln_id))
+        if payload.cin:
+            checks.append(("cin", payload.cin))
 
         for column, value in checks:
             result = await self._db.execute(

@@ -6,8 +6,11 @@ from .enums import (
     TxnTypeEnum,
     TxnStatusEnum,
     AuditActionEnum,
+    DocVerificationStatusEnum,
+    GstinVerificationStatusEnum,
 )
 from .node_registry import NodeRegistry
+from .firm_license import FirmLicense
 from .product_master import ProductMaster
 from .batch_registry import BatchRegistry
 from .transaction_log import TransactionLog
@@ -23,7 +26,10 @@ __all__ = [
     "TxnTypeEnum",
     "TxnStatusEnum",
     "AuditActionEnum",
+    "DocVerificationStatusEnum",
+    "GstinVerificationStatusEnum",
     "NodeRegistry",
+    "FirmLicense",
     "ProductMaster",
     "BatchRegistry",
     "TransactionLog",

@@ -296,7 +296,7 @@ function FirmRow({ firm }: { firm: FirmListItem }) {
                   ? new Date(firm.license_validity).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })
                   : null} />
                 <Field label="GSTIN" value={firm.gstin} />
-                {firm.xln_id && <Field label="XLN ID" value={firm.xln_id} />}
+                {firm.cin && <Field label="CIN" value={firm.cin} />}
               </div>
             </div>
 

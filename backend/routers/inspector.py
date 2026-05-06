@@ -8,7 +8,7 @@ POST /v1/inspector/firms                 Create & auto-approve a firm (Option B)
 """
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.database import get_db
@@ -27,6 +27,7 @@ from schemas.inspector import (
 from services.cognito_service import get_cognito_service
 from services.inspector_service import InspectorService
 from services.s3_service import get_s3_service
+from services.verification_runner import run_verifications
 
 router = APIRouter(prefix="/inspector", tags=["Inspector"])
 logger = logging.getLogger(__name__)
@@ -114,6 +115,7 @@ async def reject_firm(
 async def create_firm(
     body: InspectorCreateFirmRequest,
     request: Request,
+    background: BackgroundTasks,
     inspector: NodeRegistry = _inspector_dep,
     db: AsyncSession = Depends(get_db),
 ):
@@ -128,6 +130,7 @@ async def create_firm(
         logger.exception("Inspector firm creation failed")
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                             detail={"code": "REGISTRATION_ERROR", "message": str(exc)})
+    background.add_task(run_verifications, result.node_id)
     return ApiResponse.ok(result)
 
 

@@ -27,7 +27,13 @@ const schema = z.object({
   license_no: z.string().min(3, "Required"),
   license_authority: z.string().min(2, "Required"),
   license_validity: z.string().min(1, "Required"),
-  xln_id: z.string().optional(),
+  cin: z
+    .string()
+    .toUpperCase()
+    .regex(
+      /^[LU][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}$/,
+      "Invalid CIN. Expected 21 chars, e.g. U17110MH2020PTC123456",
+    ),
   gstin: z.string().regex(/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/, "Invalid GSTIN"),
   address: z.string().min(5, "Required"),
   district: z.string().min(2, "Required"),
@@ -37,10 +43,7 @@ const schema = z.object({
   contact_phone: z.string().regex(/^[6-9][0-9]{9}$/, "Invalid mobile number"),
   contact_email: z.string().email("Invalid email"),
   initial_password: z.string().min(8, "Min 8 characters").regex(/[A-Z]/, "Needs uppercase").regex(/[0-9]/, "Needs digit"),
-}).refine(
-  (d) => d.node_type !== "CF_AGENT" || (d.xln_id && d.xln_id.length >= 3),
-  { message: "XLN ID is required for C&F Agent", path: ["xln_id"] }
-)
+})
 
 type FormValues = z.infer<typeof schema>
 
@@ -138,12 +141,10 @@ export default function InspectorRegisterPage() {
   const [docErrors, setDocErrors] = useState({ drug: false, gst: false })
   const [success, setSuccess] = useState<{ ufid: string; email: string; password: string } | null>(null)
 
-  const { register, handleSubmit, watch, formState: { errors } } = useForm<FormValues>({
+  const { register, handleSubmit, formState: { errors } } = useForm<FormValues>({
     resolver: zodResolver(schema),
     defaultValues: { node_type: "MANUFACTURER" },
   })
-
-  const nodeType = watch("node_type")
 
   const onSubmit = async (values: FormValues) => {
     const missingDrug = !drugFile
@@ -246,13 +247,20 @@ export default function InspectorRegisterPage() {
                 <Input id="license_validity" type="date" {...register("license_validity")} />
                 {fe.license_validity && <p className="text-xs text-destructive">{fe.license_validity.message}</p>}
               </div>
-              {nodeType === "CF_AGENT" && (
-                <div className="space-y-1.5">
-                  <Label htmlFor="xln_id">XLN ID *</Label>
-                  <Input id="xln_id" placeholder="XLN123456" {...register("xln_id")} />
-                  {fe.xln_id && <p className="text-xs text-destructive">{fe.xln_id.message}</p>}
-                </div>
-              )}
+              <div className="space-y-1.5">
+                <Label htmlFor="cin">CIN *</Label>
+                <Input
+                  id="cin"
+                  placeholder="U17110MH2020PTC123456"
+                  maxLength={21}
+                  style={{ textTransform: "uppercase" }}
+                  {...register("cin")}
+                />
+                <p className="text-xs text-muted-foreground">
+                  21-char Company Identification Number
+                </p>
+                {fe.cin && <p className="text-xs text-destructive">{fe.cin.message}</p>}
+              </div>
             </CardContent>
           </Card>
 

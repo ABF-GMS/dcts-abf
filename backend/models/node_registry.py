@@ -5,7 +5,12 @@ from sqlalchemy import Date, DateTime, Enum as SAEnum, ForeignKey, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .base import Base, TimestampMixin
-from .enums import NodeStatusEnum, NodeTypeEnum
+from .enums import (
+    DocVerificationStatusEnum,
+    GstinVerificationStatusEnum,
+    NodeStatusEnum,
+    NodeTypeEnum,
+)
 
 
 class NodeRegistry(Base, TimestampMixin):
@@ -38,8 +43,32 @@ class NodeRegistry(Base, TimestampMixin):
     license_no: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
     license_authority: Mapped[str] = mapped_column(String(100), nullable=False)
     license_validity: Mapped[date] = mapped_column(Date, nullable=False)
-    xln_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    # CIN — 21-char Company Identification Number from MCA.
+    # Required for MANUFACTURER / WHOLESALER / CF_AGENT (always companies).
+    # Optional for RETAILER / HOSPITAL (can be LLPs / proprietorships).
+    cin: Mapped[Optional[str]] = mapped_column(String(21), nullable=True)
     gstin: Mapped[str] = mapped_column(String(15), nullable=False)
+
+    # ── Verification status (filled async after registration) ────────────────
+    gstin_verification_status: Mapped[GstinVerificationStatusEnum] = mapped_column(
+        SAEnum(GstinVerificationStatusEnum, name="gstin_verification_status_enum"),
+        nullable=False,
+        default=GstinVerificationStatusEnum.PENDING,
+        server_default=GstinVerificationStatusEnum.PENDING.value,
+    )
+    gstin_verification_notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    drug_license_verification_status: Mapped[DocVerificationStatusEnum] = mapped_column(
+        SAEnum(DocVerificationStatusEnum, name="doc_verification_status_enum"),
+        nullable=False,
+        default=DocVerificationStatusEnum.PENDING,
+        server_default=DocVerificationStatusEnum.PENDING.value,
+    )
+    gst_cert_verification_status: Mapped[DocVerificationStatusEnum] = mapped_column(
+        SAEnum(DocVerificationStatusEnum, name="doc_verification_status_enum"),
+        nullable=False,
+        default=DocVerificationStatusEnum.PENDING,
+        server_default=DocVerificationStatusEnum.PENDING.value,
+    )
 
     # ── Firm identity ─────────────────────────────────────────
     trade_name: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -97,4 +126,10 @@ class NodeRegistry(Base, TimestampMixin):
     )
     stock_ledger: Mapped[list["StockLedger"]] = relationship(
         "StockLedger", back_populates="node", lazy="select"
+    )
+    additional_licenses: Mapped[list["FirmLicense"]] = relationship(
+        "FirmLicense",
+        back_populates="node",
+        cascade="all, delete-orphan",
+        lazy="select",
     )

@@ -1,14 +1,53 @@
 import re
 from datetime import date, datetime
-from typing import Annotated
 
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
-from models.enums import NodeStatusEnum, NodeTypeEnum
+from models.enums import (
+    DocVerificationStatusEnum,
+    GstinVerificationStatusEnum,
+    NodeStatusEnum,
+    NodeTypeEnum,
+)
 
 PHONE_RE = re.compile(r"^[6-9][0-9]{9}$")
 GSTIN_RE = re.compile(r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$")
 PINCODE_RE = re.compile(r"^[1-9][0-9]{5}$")
+# CIN format: [L/U][5-digit industry][2-letter state][4-digit year][3-letter type][6-digit serial]
+# e.g. U17110MH2020PTC123456
+CIN_RE = re.compile(r"^[LU][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}$")
+
+# Node types that are always companies → CIN required
+CIN_REQUIRED_TYPES = {
+    NodeTypeEnum.MANUFACTURER,
+    NodeTypeEnum.WHOLESALER,
+    NodeTypeEnum.CF_AGENT,
+}
+
+
+# ── Additional licenses ──────────────────────────────────────────────────────
+
+class FirmLicenseInput(BaseModel):
+    """A single additional license entry submitted during registration / reapply."""
+    title: str = Field(min_length=2, max_length=150,
+                       description="What this license is for, e.g. FSSAI, Narcotics")
+    license_no: str = Field(min_length=2, max_length=100)
+    license_authority: str | None = Field(default=None, max_length=150)
+    license_validity: date | None = None
+    doc_s3_key: str = Field(description="S3 key of the uploaded proof document")
+
+
+class FirmLicenseResponse(BaseModel):
+    license_id: str
+    title: str
+    license_no: str
+    license_authority: str | None
+    license_validity: date | None
+    doc_s3_key: str
+    verification_status: DocVerificationStatusEnum
+    verification_notes: str | None
+
+    model_config = {"from_attributes": True}
 
 
 # ── Shared base ───────────────────────────────────────────────────────────────
@@ -28,7 +67,12 @@ class FirmBaseRequest(BaseModel):
     )
     license_validity: date = Field(description="Expiry date of the drug license")
 
-    xln_id: str | None = Field(default=None, max_length=100)
+    cin: str | None = Field(
+        default=None,
+        max_length=21,
+        description="21-char Company Identification Number (MCA). Required for "
+                    "Manufacturer / Wholesaler / C&F Agent.",
+    )
     gstin: str = Field(min_length=15, max_length=15)
 
     address: str = Field(min_length=10, max_length=500)
@@ -42,6 +86,11 @@ class FirmBaseRequest(BaseModel):
 
     drug_license_doc: str = Field(description="S3 key of uploaded drug license")
     gst_cert_doc: str = Field(description="S3 key of uploaded GST certificate")
+
+    additional_licenses: list[FirmLicenseInput] = Field(
+        default_factory=list,
+        description="Additional licenses (FSSAI, Narcotics, etc.) with title + proof",
+    )
 
     @field_validator("node_type")
     @classmethod
@@ -74,10 +123,25 @@ class FirmBaseRequest(BaseModel):
             raise ValueError("Invalid 6-digit PIN code")
         return v
 
+    @field_validator("cin")
+    @classmethod
+    def validate_cin_format(cls, v: str | None) -> str | None:
+        if v is None or v == "":
+            return None
+        v = v.upper()
+        if not CIN_RE.match(v):
+            raise ValueError(
+                "Invalid CIN. Expected 21 chars, e.g. U17110MH2020PTC123456"
+            )
+        return v
+
     @model_validator(mode="after")
-    def cf_agent_requires_xln_id(self) -> "FirmBaseRequest":
-        if self.node_type == NodeTypeEnum.CF_AGENT and not self.xln_id:
-            raise ValueError("xln_id is required for C&F Agent registration")
+    def cin_required_for_companies(self) -> "FirmBaseRequest":
+        if self.node_type in CIN_REQUIRED_TYPES and not self.cin:
+            raise ValueError(
+                f"CIN is required for {self.node_type.value}. "
+                "Retailers and Hospitals may leave it empty."
+            )
         return self
 
 
@@ -152,7 +216,7 @@ class FirmProfileResponse(BaseModel):
     license_no: str
     license_authority: str
     license_validity: date
-    xln_id: str | None
+    cin: str | None
     gstin: str
 
     address: str
@@ -167,6 +231,13 @@ class FirmProfileResponse(BaseModel):
 
     drug_license_doc: str | None
     gst_cert_doc: str | None
+
+    gstin_verification_status: GstinVerificationStatusEnum
+    gstin_verification_notes: str | None
+    drug_license_verification_status: DocVerificationStatusEnum
+    gst_cert_verification_status: DocVerificationStatusEnum
+
+    additional_licenses: list[FirmLicenseResponse] = []
 
     rejection_reason: str | None
 
@@ -198,7 +269,7 @@ class FirmReapplyResponse(BaseModel):
 class PresignedUrlRequest(BaseModel):
     filename: str = Field(max_length=255)
     content_type: str
-    doc_type: str = Field(pattern="^(drug_license|gst_cert)$")
+    doc_type: str = Field(pattern="^(drug_license|gst_cert|additional_license)$")
 
 
 class PresignedUrlResponse(BaseModel):
