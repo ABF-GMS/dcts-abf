@@ -7,6 +7,7 @@ PATCH /v1/inspector/firms/{id}/reject    Reject a firm with a reason
 POST /v1/inspector/firms                 Create & auto-approve a firm (Option B)
 """
 import logging
+from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,6 +21,10 @@ from schemas.firms import InspectorCreateFirmRequest, InspectorCreateFirmRespons
 from schemas.inspector import (
     ApproveRequest,
     FirmListResponse,
+    FormulationCreate,
+    FormulationItem,
+    FormulationListResponse,
+    FormulationUpdate,
     InspectorApproveResponse,
     InspectorRejectResponse,
     RejectRequest,
@@ -44,11 +49,28 @@ async def list_firms(
     status_filter: NodeStatusEnum | None = Query(default=None, alias="status"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
+    sort_by: Literal[
+        "trade_name",
+        "node_type",
+        "license_no",
+        "gstin",
+        "district",
+        "ufid",
+        "status",
+        "created_at",
+    ] = Query(default="created_at"),
+    sort_dir: Literal["asc", "desc"] = Query(default="desc"),
     inspector: NodeRegistry = _inspector_dep,
     db: AsyncSession = Depends(get_db),
 ):
     svc = InspectorService(db=db, cognito=get_cognito_service())
-    result = await svc.list_firms(status=status_filter, page=page, page_size=page_size)
+    result = await svc.list_firms(
+        status=status_filter,
+        page=page,
+        page_size=page_size,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+    )
     return ApiResponse.ok(result)
 
 
@@ -132,6 +154,91 @@ async def create_firm(
                             detail={"code": "REGISTRATION_ERROR", "message": str(exc)})
     background.add_task(run_verifications, result.node_id)
     return ApiResponse.ok(result)
+
+
+@router.get(
+    "/formulations",
+    response_model=ApiResponse[FormulationListResponse],
+    summary="List all 21 notified molecules",
+)
+async def list_formulations(
+    inspector: NodeRegistry = _inspector_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    svc = InspectorService(db=db, cognito=get_cognito_service())
+    result = await svc.list_formulations()
+    return ApiResponse.ok(result)
+
+
+@router.post(
+    "/formulations",
+    response_model=ApiResponse[FormulationItem],
+    status_code=status.HTTP_201_CREATED,
+    summary="Add a new formulation to the product master",
+)
+async def create_formulation(
+    body: FormulationCreate,
+    request: Request,
+    inspector: NodeRegistry = _inspector_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    svc = InspectorService(db=db, cognito=get_cognito_service())
+    ip = request.client.host if request.client else "unknown"
+    try:
+        result = await svc.create_formulation(payload=body, inspector=inspector, ip_address=ip)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail={"code": "DRUG_CODE_EXISTS", "message": str(exc)})
+    return ApiResponse.ok(result)
+
+
+@router.put(
+    "/formulations/{drug_code}",
+    response_model=ApiResponse[FormulationItem],
+    summary="Update a formulation",
+)
+async def update_formulation(
+    drug_code: str,
+    body: FormulationUpdate,
+    request: Request,
+    inspector: NodeRegistry = _inspector_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    svc = InspectorService(db=db, cognito=get_cognito_service())
+    ip = request.client.host if request.client else "unknown"
+    try:
+        result = await svc.update_formulation(drug_code=drug_code, payload=body, inspector=inspector, ip_address=ip)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail={"code": "FORMULATION_NOT_FOUND", "message": str(exc)})
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail={"code": "FORMULATION_CONFLICT", "message": str(exc)})
+    return ApiResponse.ok(result)
+
+
+@router.delete(
+    "/formulations/{drug_code}",
+    response_model=ApiResponse[dict],
+    summary="Delete a formulation from the product master",
+)
+async def delete_formulation(
+    drug_code: str,
+    request: Request,
+    inspector: NodeRegistry = _inspector_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    svc = InspectorService(db=db, cognito=get_cognito_service())
+    ip = request.client.host if request.client else "unknown"
+    try:
+        await svc.delete_formulation(drug_code=drug_code, inspector=inspector, ip_address=ip)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail={"code": "FORMULATION_NOT_FOUND", "message": str(exc)})
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail={"code": "FORMULATION_CONFLICT", "message": str(exc)})
+    return ApiResponse.ok({"deleted": drug_code})
 
 
 @router.get(

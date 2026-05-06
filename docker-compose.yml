@@ -81,6 +81,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    volumes:
+      - ./backend:/app
     command: uv run alembic upgrade head
     # One-shot — don't restart after migration completes
     restart: "no"

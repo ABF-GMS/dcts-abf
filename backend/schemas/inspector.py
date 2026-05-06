@@ -8,6 +8,7 @@ from models.enums import (
     GstinVerificationStatusEnum,
     NodeStatusEnum,
     NodeTypeEnum,
+    ScheduleClassEnum,
 )
 from schemas.firms import FirmLicenseResponse
 
@@ -72,3 +73,46 @@ class InspectorRejectResponse(BaseModel):
     node_id: str
     status: NodeStatusEnum
     message: str
+
+
+# ── Formulations ──────────────────────────────────────────────────────────────
+
+class FormulationItem(BaseModel):
+    drug_code: str
+    generic_name: str
+    brand_name: str | None
+    formulation: str
+    strength: str
+    pack_size: str | None
+    schedule_class: ScheduleClassEnum
+    controlled_flag: bool
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class FormulationListResponse(BaseModel):
+    items: list[FormulationItem]
+    total: int
+
+
+class FormulationCreate(BaseModel):
+    drug_code: str
+    generic_name: str
+    brand_name: str | None = None
+    formulation: str
+    strength: str
+    pack_size: str | None = None
+    schedule_class: ScheduleClassEnum
+    controlled_flag: bool = True
+
+
+class FormulationUpdate(BaseModel):
+    generic_name: str | None = None
+    brand_name: str | None = None
+    formulation: str | None = None
+    strength: str | None = None
+    pack_size: str | None = None
+    schedule_class: ScheduleClassEnum | None = None
+    controlled_flag: bool | None = None

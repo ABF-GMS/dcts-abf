@@ -2,7 +2,8 @@ import logging
 from datetime import UTC, datetime
 
 import ulid
-from sqlalchemy import func, select
+from sqlalchemy import asc, desc, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -14,12 +15,20 @@ from models.enums import (
     NodeStatusEnum,
     NodeTypeEnum,
 )
+from models.batch_registry import BatchRegistry
 from models.node_registry import NodeRegistry
+from models.product_master import ProductMaster
+from models.stock_ledger import StockLedger
+from models.transaction_log import TransactionLog
 from schemas.firms import InspectorCreateFirmRequest, InspectorCreateFirmResponse
 from schemas.inspector import (
     ApproveRequest,
     FirmListItem,
     FirmListResponse,
+    FormulationCreate,
+    FormulationItem,
+    FormulationListResponse,
+    FormulationUpdate,
     InspectorApproveResponse,
     InspectorRejectResponse,
     RejectRequest,
@@ -32,6 +41,17 @@ from services.firm_service import (
 )
 
 logger = logging.getLogger(__name__)
+
+FIRM_LIST_SORT_COLUMNS = {
+    "trade_name": NodeRegistry.trade_name,
+    "node_type": NodeRegistry.node_type,
+    "license_no": NodeRegistry.license_no,
+    "gstin": NodeRegistry.gstin,
+    "district": NodeRegistry.district,
+    "ufid": NodeRegistry.ufid,
+    "status": NodeRegistry.status,
+    "created_at": NodeRegistry.created_at,
+}
 
 
 class InspectorService:
@@ -46,6 +66,8 @@ class InspectorService:
         status: NodeStatusEnum | None,
         page: int,
         page_size: int,
+        sort_by: str,
+        sort_dir: str,
     ) -> FirmListResponse:
         q = select(NodeRegistry).where(
             NodeRegistry.node_type.in_([NodeTypeEnum.MANUFACTURER, NodeTypeEnum.CF_AGENT])
@@ -56,9 +78,12 @@ class InspectorService:
         count_q = select(func.count()).select_from(q.subquery())
         total = (await self._db.execute(count_q)).scalar_one()
 
+        sort_column = FIRM_LIST_SORT_COLUMNS.get(sort_by, NodeRegistry.created_at)
+        sort_expression = desc(sort_column) if sort_dir == "desc" else asc(sort_column)
+
         q = (
             q.options(selectinload(NodeRegistry.additional_licenses))
-            .order_by(NodeRegistry.created_at.desc())
+            .order_by(sort_expression, NodeRegistry.node_id.asc())
             .offset((page - 1) * page_size)
             .limit(page_size)
         )
@@ -95,7 +120,8 @@ class InspectorService:
         self._db.add(node)
 
         await self._write_audit(
-            node_id=node_id,
+            entity_type="node_registry",
+            entity_id=node_id,
             action=AuditActionEnum.APPROVE,
             actor_id=inspector.node_id,
             old_value={"status": NodeStatusEnum.PENDING.value},
@@ -131,7 +157,8 @@ class InspectorService:
         self._db.add(node)
 
         await self._write_audit(
-            node_id=node_id,
+            entity_type="node_registry",
+            entity_id=node_id,
             action=AuditActionEnum.REJECT,
             actor_id=inspector.node_id,
             old_value={"status": NodeStatusEnum.PENDING.value},
@@ -221,7 +248,8 @@ class InspectorService:
         self._db.add(node)
 
         await self._write_audit(
-            node_id=node_id,
+            entity_type="node_registry",
+            entity_id=node_id,
             action=AuditActionEnum.CREATE,
             actor_id=inspector.node_id,
             old_value=None,
@@ -246,6 +274,100 @@ class InspectorService:
             initial_password=payload.initial_password,
         )
 
+    # ── Formulations ─────────────────────────────────────────────────────────
+
+    async def list_formulations(self) -> FormulationListResponse:
+        result = await self._db.execute(select(ProductMaster).order_by(ProductMaster.drug_code))
+        rows = result.scalars().all()
+        return FormulationListResponse(
+            items=[FormulationItem.model_validate(r) for r in rows],
+            total=len(rows),
+        )
+
+    async def create_formulation(
+        self, payload: FormulationCreate, inspector: NodeRegistry, ip_address: str
+    ) -> FormulationItem:
+        existing = await self._db.get(ProductMaster, payload.drug_code)
+        if existing:
+            raise ValueError(f"Drug code {payload.drug_code} already exists")
+        product = ProductMaster(**payload.model_dump())
+        self._db.add(product)
+        await self._db.flush()
+        await self._db.refresh(product)
+        snapshot = FormulationItem.model_validate(product).model_dump(mode="json")
+        await self._write_audit(
+            entity_type="product_master",
+            entity_id=payload.drug_code,
+            action=AuditActionEnum.CREATE,
+            actor_id=inspector.node_id,
+            old_value=None,
+            new_value=snapshot,
+            ip_address=ip_address,
+        )
+        return FormulationItem.model_validate(product)
+
+    async def update_formulation(
+        self, drug_code: str, payload: FormulationUpdate, inspector: NodeRegistry, ip_address: str
+    ) -> FormulationItem:
+        product = await self._db.get(ProductMaster, drug_code)
+        if not product:
+            raise LookupError(f"Formulation not found: {drug_code}")
+        old = FormulationItem.model_validate(product).model_dump(mode="json")
+        for field, value in payload.model_dump(exclude_none=True).items():
+            setattr(product, field, value)
+        self._db.add(product)
+        await self._db.flush()
+        await self._db.refresh(product)
+        updated = FormulationItem.model_validate(product).model_dump(mode="json")
+        await self._write_audit(
+            entity_type="product_master",
+            entity_id=drug_code,
+            action=AuditActionEnum.UPDATE,
+            actor_id=inspector.node_id,
+            old_value=old,
+            new_value=updated,
+            ip_address=ip_address,
+        )
+        return FormulationItem.model_validate(product)
+
+    async def delete_formulation(
+        self, drug_code: str, inspector: NodeRegistry, ip_address: str
+    ) -> None:
+        product = await self._db.get(ProductMaster, drug_code)
+        if not product:
+            raise LookupError(f"Formulation not found: {drug_code}")
+        references = []
+        for table, label in [
+            (BatchRegistry, "batch records"),
+            (StockLedger, "stock ledger rows"),
+            (TransactionLog, "transactions"),
+        ]:
+            result = await self._db.execute(
+                select(func.count()).select_from(table).where(table.drug_code == drug_code)
+            )
+            if result.scalar_one():
+                references.append(label)
+        if references:
+            raise ValueError(
+                f"Formulation {drug_code} is in use by {', '.join(references)} and cannot be deleted"
+            )
+
+        snapshot = FormulationItem.model_validate(product).model_dump(mode="json")
+        await self._db.delete(product)
+        try:
+            await self._db.flush()
+        except IntegrityError as exc:
+            raise ValueError(f"Formulation {drug_code} is still referenced and cannot be deleted") from exc
+        await self._write_audit(
+            entity_type="product_master",
+            entity_id=drug_code,
+            action=AuditActionEnum.UPDATE,
+            actor_id=inspector.node_id,
+            old_value=snapshot,
+            new_value={"deleted": True},
+            ip_address=ip_address,
+        )
+
     # ── Helpers ───────────────────────────────────────────────────────────────
 
     async def _get_firm(self, node_id: str) -> NodeRegistry:
@@ -262,7 +384,8 @@ class InspectorService:
 
     async def _write_audit(
         self,
-        node_id: str,
+        entity_type: str,
+        entity_id: str,
         action: AuditActionEnum,
         actor_id: str,
         old_value: dict | None,
@@ -273,8 +396,8 @@ class InspectorService:
             log_id=str(ulid.new()),
             node_id=actor_id,
             action=action,
-            entity_type="node_registry",
-            entity_id=node_id,
+            entity_type=entity_type,
+            entity_id=entity_id,
             old_value=old_value,
             new_value=new_value,
             ip_address=ip_address,

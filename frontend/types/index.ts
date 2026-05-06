@@ -1,5 +1,5 @@
 export type NodeType = "MANUFACTURER" | "CF_AGENT" | "INSPECTOR"
-export type NodeStatus = "PENDING" | "APPROVED" | "REJECTED"
+export type NodeStatus = "PENDING" | "APPROVED" | "REJECTED" | "SUSPENDED"
 
 export type DocVerificationStatus =
   | "PENDING"
@@ -96,6 +96,26 @@ export interface FirmListResponse {
   total: number
   page: number
   page_size: number
+}
+
+export type ScheduleClass = "H" | "H1" | "X"
+
+export interface Formulation {
+  drug_code: string
+  generic_name: string
+  brand_name: string | null
+  formulation: string
+  strength: string
+  pack_size: string | null
+  schedule_class: ScheduleClass
+  controlled_flag: boolean
+  created_at: string
+  updated_at: string
+}
+
+export interface FormulationListResponse {
+  items: Formulation[]
+  total: number
 }
 
 export interface AuthTokens {

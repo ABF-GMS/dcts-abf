@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { Fragment, useMemo, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
@@ -8,16 +8,73 @@ import { toast } from "sonner"
 import {
   Shield, LogOut, Plus, CheckCircle2, XCircle, Clock,
   RefreshCw, AlertCircle, FileText, ChevronDown, ChevronUp,
-  ExternalLink, ChevronLeft, ChevronRight,
+  ExternalLink, ChevronLeft, ChevronRight, ChevronsUpDown,
+  Pencil, Trash2,
 } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import { Card, CardContent } from "@/components/ui/card"
 import { Separator } from "@/components/ui/separator"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { useAuthStore } from "@/store/auth"
-import { api, apiGet } from "@/lib/api"
-import type { FirmListItem, FirmListResponse, NodeStatus } from "@/types"
+import { api, apiGet, apiPost, apiPut } from "@/lib/api"
+import type {
+  FirmListItem, FirmListResponse, NodeStatus,
+  Formulation, FormulationListResponse, ScheduleClass,
+} from "@/types"
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+
+type SortDir = "asc" | "desc"
+
+function useSortable<T>(data: T[]) {
+  const [key, setKey] = useState<keyof T | null>(null)
+  const [dir, setDir] = useState<SortDir>("asc")
+
+  const toggle = (k: keyof T) => {
+    if (key === k) setDir((d) => (d === "asc" ? "desc" : "asc"))
+    else { setKey(k); setDir("asc") }
+  }
+
+  const sorted = useMemo(() => {
+    if (!key) return data
+    return [...data].sort((a, b) => {
+      const av = a[key] ?? ""
+      const bv = b[key] ?? ""
+      if (av < bv) return dir === "asc" ? -1 : 1
+      if (av > bv) return dir === "asc" ? 1 : -1
+      return 0
+    })
+  }, [data, key, dir])
+
+  return { sorted, toggle, sortKey: key, sortDir: dir }
+}
+
+function SortTh<T>({
+  label, field, sortKey, sortDir, onSort, className,
+}: {
+  label: string
+  field: keyof T
+  sortKey: keyof T | null
+  sortDir: SortDir
+  onSort: (k: keyof T) => void
+  className?: string
+}) {
+  const active = sortKey === field
+  return (
+    <th
+      className={`px-3 py-2.5 text-left text-xs font-medium text-muted-foreground uppercase tracking-wide cursor-pointer select-none whitespace-nowrap group ${className ?? ""}`}
+      onClick={() => onSort(field)}
+    >
+      <span className="flex items-center gap-1">
+        {label}
+        {active
+          ? (sortDir === "asc" ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />)
+          : <ChevronsUpDown className="h-3 w-3 opacity-0 group-hover:opacity-50" />}
+      </span>
+    </th>
+  )
+}
 
 // ─── Status badge ─────────────────────────────────────────────────────────────
 
@@ -32,11 +89,22 @@ function StatusBadge({ status }: { status: NodeStatus }) {
       <XCircle className="h-3 w-3" /> Rejected
     </Badge>
   )
+  if (status === "SUSPENDED") return (
+    <Badge variant="outline" className="border-amber-300 bg-amber-50 text-amber-800 gap-1 shrink-0">
+      <AlertCircle className="h-3 w-3" /> Suspended
+    </Badge>
+  )
   return (
     <Badge variant="secondary" className="gap-1 shrink-0">
       <Clock className="h-3 w-3" /> Pending
     </Badge>
   )
+}
+
+function ScheduleBadge({ cls }: { cls: ScheduleClass }) {
+  if (cls === "X") return <Badge className="bg-red-100 text-red-800 hover:bg-red-100">X</Badge>
+  if (cls === "H1") return <Badge className="bg-orange-100 text-orange-800 hover:bg-orange-100">H1</Badge>
+  return <Badge variant="outline">H</Badge>
 }
 
 // ─── Document link ────────────────────────────────────────────────────────────
@@ -57,23 +125,16 @@ function DocLink({ label, s3Key }: { label: string; s3Key: string | null }) {
     }
   }
 
-  if (!s3Key) {
-    return (
-      <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-        <XCircle className="h-3.5 w-3.5" /> {label} — not uploaded
-      </div>
-    )
-  }
+  if (!s3Key) return (
+    <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+      <XCircle className="h-3.5 w-3.5" /> {label} — not uploaded
+    </div>
+  )
 
   return (
-    <button
-      onClick={open}
-      disabled={loading}
-      className="flex items-center gap-1.5 text-xs text-blue-700 hover:underline disabled:opacity-50"
-    >
-      {loading
-        ? <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-        : <FileText className="h-3.5 w-3.5" />}
+    <button onClick={open} disabled={loading}
+      className="flex items-center gap-1.5 text-xs text-blue-700 hover:underline disabled:opacity-50">
+      {loading ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <FileText className="h-3.5 w-3.5" />}
       {label}
       <ExternalLink className="h-3 w-3 opacity-60" />
     </button>
@@ -83,21 +144,11 @@ function DocLink({ label, s3Key }: { label: string; s3Key: string | null }) {
 // ─── Confirm dialog ───────────────────────────────────────────────────────────
 
 function ConfirmDialog({
-  title,
-  description,
-  confirmLabel,
-  confirmVariant = "default",
-  loading,
-  onConfirm,
-  onClose,
+  title, description, confirmLabel, confirmVariant = "default", loading, onConfirm, onClose,
 }: {
-  title: string
-  description: string
-  confirmLabel: string
-  confirmVariant?: "default" | "destructive"
-  loading: boolean
-  onConfirm: () => void
-  onClose: () => void
+  title: string; description: string; confirmLabel: string
+  confirmVariant?: "default" | "destructive"; loading: boolean
+  onConfirm: () => void; onClose: () => void
 }) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4">
@@ -135,19 +186,16 @@ function RejectModal({ nodeId, tradeName, onClose }: { nodeId: string; tradeName
     onError: (err: Error) => { toast.error(err.message); setConfirming(false) },
   })
 
-  if (confirming) {
-    return (
-      <ConfirmDialog
-        title={`Reject ${tradeName}?`}
-        description={`Reason: "${reason}". This action cannot be undone.`}
-        confirmLabel="Yes, reject"
-        confirmVariant="destructive"
-        loading={mutation.isPending}
-        onConfirm={() => mutation.mutate()}
-        onClose={() => setConfirming(false)}
-      />
-    )
-  }
+  if (confirming) return (
+    <ConfirmDialog
+      title={`Reject ${tradeName}?`}
+      description={`Reason: "${reason}". This action cannot be undone.`}
+      confirmLabel="Yes, reject" confirmVariant="destructive"
+      loading={mutation.isPending}
+      onConfirm={() => mutation.mutate()}
+      onClose={() => setConfirming(false)}
+    />
+  )
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4">
@@ -160,19 +208,14 @@ function RejectModal({ nodeId, tradeName, onClose }: { nodeId: string; tradeName
           <label className="text-sm font-medium">Reason for rejection *</label>
           <textarea
             className="w-full min-h-[100px] rounded-md border border-input bg-background px-3 py-2 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-ring"
-            placeholder="Explain why the registration is being rejected. This will be shown to the firm."
+            placeholder="Explain why the registration is being rejected."
             value={reason}
             onChange={(e) => setReason(e.target.value)}
           />
-          <p className="text-xs text-muted-foreground">This reason will be visible to the firm on their dashboard.</p>
         </div>
         <div className="flex gap-2 justify-end">
           <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button
-            variant="destructive"
-            disabled={!reason.trim()}
-            onClick={() => setConfirming(true)}
-          >
+          <Button variant="destructive" disabled={!reason.trim()} onClick={() => setConfirming(true)}>
             Continue
           </Button>
         </div>
@@ -181,7 +224,7 @@ function RejectModal({ nodeId, tradeName, onClose }: { nodeId: string; tradeName
   )
 }
 
-// ─── Field ────────────────────────────────────────────────────────────────────
+// ─── Firm detail drawer ───────────────────────────────────────────────────────
 
 function Field({ label, value }: { label: string; value?: string | null }) {
   return (
@@ -192,11 +235,8 @@ function Field({ label, value }: { label: string; value?: string | null }) {
   )
 }
 
-// ─── Firm row ─────────────────────────────────────────────────────────────────
-
-function FirmRow({ firm }: { firm: FirmListItem }) {
+function FirmDetailRow({ firm }: { firm: FirmListItem }) {
   const queryClient = useQueryClient()
-  const [expanded, setExpanded] = useState(false)
   const [showReject, setShowReject] = useState(false)
   const [showApproveConfirm, setShowApproveConfirm] = useState(false)
 
@@ -213,10 +253,8 @@ function FirmRow({ firm }: { firm: FirmListItem }) {
   const isPending = firm.status === "PENDING"
 
   return (
-    <>
-      {showReject && (
-        <RejectModal nodeId={firm.node_id} tradeName={firm.trade_name} onClose={() => setShowReject(false)} />
-      )}
+    <td colSpan={9} className="px-4 pb-4 bg-slate-50">
+      {showReject && <RejectModal nodeId={firm.node_id} tradeName={firm.trade_name} onClose={() => setShowReject(false)} />}
       {showApproveConfirm && (
         <ConfirmDialog
           title={`Approve ${firm.trade_name}?`}
@@ -227,156 +265,464 @@ function FirmRow({ firm }: { firm: FirmListItem }) {
           onClose={() => setShowApproveConfirm(false)}
         />
       )}
-
-      <div className="p-4 space-y-3">
-        {/* Header row */}
-        <div className="flex items-start gap-3">
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <p className="font-medium text-sm">{firm.trade_name}</p>
-              <StatusBadge status={firm.status} />
-            </div>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              {firm.node_type === "MANUFACTURER" ? "Manufacturer" : "C&F Agent"} · {firm.license_no} · {firm.district}
-            </p>
-            {firm.ufid && <p className="text-xs font-mono text-muted-foreground">UFID: {firm.ufid}</p>}
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            {isPending && (
-              <>
-                <Button size="sm" className="bg-green-700 hover:bg-green-800 text-white h-7 text-xs"
-                  onClick={() => setShowApproveConfirm(true)}>
-                  <CheckCircle2 className="h-3 w-3 mr-1" /> Approve
-                </Button>
-                <Button size="sm" variant="destructive" className="h-7 text-xs"
-                  onClick={() => setShowReject(true)}>
-                  <XCircle className="h-3 w-3 mr-1" /> Reject
-                </Button>
-              </>
-            )}
-            <button onClick={() => setExpanded((v) => !v)}
-              className="text-muted-foreground hover:text-foreground p-1">
-              {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-            </button>
-          </div>
-        </div>
-
-        {/* Rejection reason */}
+      <div className="space-y-4 pt-3">
         {firm.rejection_reason && (
           <div className="rounded-md bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700">
             <span className="font-medium">Rejection reason: </span>{firm.rejection_reason}
           </div>
         )}
 
-        {/* Expanded details */}
-        {expanded && (
-          <div className="space-y-4 pt-1">
-            <Separator />
+        <div className="space-y-1.5">
+          <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Documents</p>
+          <div className="flex gap-4">
+            <DocLink label="Drug License" s3Key={firm.drug_license_doc} />
+            <DocLink label="GST Certificate" s3Key={firm.gst_cert_doc} />
+          </div>
+        </div>
 
-            {/* Documents */}
-            <div className="space-y-1.5">
-              <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Documents</p>
-              <div className="flex gap-4">
-                <DocLink label="Drug License" s3Key={firm.drug_license_doc} />
-                <DocLink label="GST Certificate" s3Key={firm.gst_cert_doc} />
-              </div>
-            </div>
+        <Separator />
 
-            <Separator />
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-3">
+          <Field label="Legal name" value={firm.legal_name} />
+          <Field label="License authority" value={firm.license_authority} />
+          <Field label="License expiry" value={firm.license_validity
+            ? new Date(firm.license_validity).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })
+            : null} />
+          {firm.cin && <Field label="CIN" value={firm.cin} />}
+          <Field label="Full address" value={firm.address} />
+          <Field label="Pincode" value={firm.pincode} />
+          {firm.police_station && <Field label="Police station" value={firm.police_station} />}
+          <Field label="Contact" value={`${firm.contact_name} · ${firm.contact_phone}`} />
+          <Field label="Email" value={firm.contact_email} />
+        </div>
 
-            {/* Firm details */}
-            <div className="space-y-1.5">
-              <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Firm details</p>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-3">
-                <Field label="Trade name" value={firm.trade_name} />
-                <Field label="Legal name" value={firm.legal_name} />
-                <Field label="License no." value={firm.license_no} />
-                <Field label="License authority" value={firm.license_authority} />
-                <Field label="License expiry" value={firm.license_validity
-                  ? new Date(firm.license_validity).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })
-                  : null} />
-                <Field label="GSTIN" value={firm.gstin} />
-                {firm.cin && <Field label="CIN" value={firm.cin} />}
-              </div>
-            </div>
-
-            <Separator />
-
-            {/* Address */}
-            <div className="space-y-1.5">
-              <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Address</p>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-3">
-                <Field label="Full address" value={firm.address} />
-                <Field label="District" value={firm.district} />
-                <Field label="State" value={firm.state} />
-                <Field label="Pincode" value={firm.pincode} />
-                {firm.police_station && <Field label="Police station" value={firm.police_station} />}
-              </div>
-            </div>
-
-            <Separator />
-
-            {/* Contact */}
-            <div className="space-y-1.5">
-              <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Contact</p>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-3">
-                <Field label="Name" value={firm.contact_name} />
-                <Field label="Phone" value={firm.contact_phone} />
-                <Field label="Email" value={firm.contact_email} />
-              </div>
-            </div>
-
-            <div className="text-xs text-muted-foreground">
-              Applied on {new Date(firm.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })}
-              {firm.approved_at && ` · Approved on ${new Date(firm.approved_at).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })}`}
-            </div>
+        {isPending && (
+          <div className="flex gap-2 pt-1">
+            <Button size="sm" className="bg-green-700 hover:bg-green-800 text-white h-7 text-xs"
+              onClick={() => setShowApproveConfirm(true)}>
+              <CheckCircle2 className="h-3 w-3 mr-1" /> Approve
+            </Button>
+            <Button size="sm" variant="destructive" className="h-7 text-xs"
+              onClick={() => setShowReject(true)}>
+              <XCircle className="h-3 w-3 mr-1" /> Reject
+            </Button>
           </div>
         )}
+
+        <p className="text-xs text-muted-foreground">
+          Applied {new Date(firm.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })}
+          {firm.approved_at && ` · Approved ${new Date(firm.approved_at).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })}`}
+        </p>
       </div>
-    </>
+    </td>
   )
 }
 
-// ─── Tabs ─────────────────────────────────────────────────────────────────────
+// ─── Firms table ──────────────────────────────────────────────────────────────
 
-type Tab = "ALL" | NodeStatus
-
-const TABS: { label: string; value: Tab }[] = [
+type FirmTab = "ALL" | NodeStatus
+const STATUS_FILTERS: { label: string; value: FirmTab }[] = [
   { label: "All", value: "ALL" },
   { label: "Pending", value: "PENDING" },
   { label: "Approved", value: "APPROVED" },
   { label: "Rejected", value: "REJECTED" },
+  { label: "Suspended", value: "SUSPENDED" },
 ]
-
-// ─── Page ─────────────────────────────────────────────────────────────────────
-
 const PAGE_SIZE = 20
 
-export default function InspectorPage() {
-  const router = useRouter()
-  const { signOut } = useAuthStore()
-  const [tab, setTab] = useState<Tab>("PENDING")
+function FirmsTable() {
+  const [statusFilter, setStatusFilter] = useState<FirmTab>("ALL")
   const [page, setPage] = useState(1)
+  const [expandedId, setExpandedId] = useState<string | null>(null)
+  const [sortKey, setSortKey] = useState<keyof FirmListItem>("created_at")
+  const [sortDir, setSortDir] = useState<SortDir>("desc")
 
-  const changeTab = (t: Tab) => { setTab(t); setPage(1) }
+  const changeStatusFilter = (status: FirmTab) => { setStatusFilter(status); setPage(1); setExpandedId(null) }
+  const changeSort = (key: keyof FirmListItem) => {
+    setPage(1)
+    setExpandedId(null)
+    if (sortKey === key) {
+      setSortDir((dir) => (dir === "asc" ? "desc" : "asc"))
+    } else {
+      setSortKey(key)
+      setSortDir("asc")
+    }
+  }
 
   const { data, isLoading } = useQuery<FirmListResponse>({
-    queryKey: ["inspector-firms", tab, page],
+    queryKey: ["inspector-firms", statusFilter, page, sortKey, sortDir],
     queryFn: () => {
-      const params = new URLSearchParams({ page: String(page), page_size: String(PAGE_SIZE) })
-      if (tab !== "ALL") params.set("status", tab)
+      const params = new URLSearchParams({
+        page: String(page),
+        page_size: String(PAGE_SIZE),
+        sort_by: String(sortKey),
+        sort_dir: sortDir,
+      })
+      if (statusFilter !== "ALL") params.set("status", statusFilter)
       return apiGet(`/v1/inspector/firms?${params}`)
     },
   })
 
+  const firms = data?.items ?? []
   const totalPages = data ? Math.ceil(data.total / PAGE_SIZE) : 1
+  const startItem = data && data.total > 0 ? (data.page - 1) * data.page_size + 1 : 0
+  const endItem = data ? Math.min(data.page * data.page_size, data.total) : 0
+
+  const thProps = { sortKey, sortDir, onSort: changeSort } as const
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <p className="text-sm font-medium">Phase 1 firms</p>
+          <p className="text-xs text-muted-foreground">Manufacturers and C&F agents</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="text-sm text-muted-foreground">Status</span>
+          <Select value={statusFilter} onValueChange={(value) => changeStatusFilter(value as FirmTab)}>
+            <SelectTrigger className="h-9 w-[150px]">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {STATUS_FILTERS.map((status) => (
+                <SelectItem key={status.value} value={status.value}>{status.label}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+
+      <div className="rounded-lg border bg-white overflow-hidden">
+        {isLoading ? (
+          <div className="flex items-center justify-center py-16">
+            <RefreshCw className="h-5 w-5 animate-spin text-muted-foreground" />
+          </div>
+        ) : !firms.length ? (
+          <div className="flex flex-col items-center justify-center py-16 text-muted-foreground gap-2">
+            <CheckCircle2 className="h-8 w-8 opacity-30" />
+            <p className="text-sm">No {statusFilter === "ALL" ? "" : statusFilter.toLowerCase()} registrations</p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="border-b bg-slate-50">
+                <tr>
+                  <SortTh<FirmListItem> label="Trade Name" field="trade_name" {...thProps} />
+                  <SortTh<FirmListItem> label="Type" field="node_type" {...thProps} />
+                  <SortTh<FirmListItem> label="License No." field="license_no" {...thProps} />
+                  <SortTh<FirmListItem> label="GSTIN" field="gstin" {...thProps} />
+                  <SortTh<FirmListItem> label="District" field="district" {...thProps} />
+                  <SortTh<FirmListItem> label="UFID" field="ufid" {...thProps} />
+                  <SortTh<FirmListItem> label="Status" field="status" {...thProps} />
+                  <SortTh<FirmListItem> label="Applied On" field="created_at" {...thProps} />
+                  <th className="px-3 py-2.5 w-8" />
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {firms.map((firm) => (
+                  <Fragment key={firm.node_id}>
+                    <tr
+                      className="hover:bg-slate-50 cursor-pointer"
+                      onClick={() => setExpandedId(expandedId === firm.node_id ? null : firm.node_id)}
+                    >
+                      <td className="px-3 py-3 font-medium">{firm.trade_name}</td>
+                      <td className="px-3 py-3 text-muted-foreground">
+                        {firm.node_type === "MANUFACTURER" ? "Manufacturer" : "C&F Agent"}
+                      </td>
+                      <td className="px-3 py-3 font-mono text-xs">{firm.license_no}</td>
+                      <td className="px-3 py-3 font-mono text-xs">{firm.gstin}</td>
+                      <td className="px-3 py-3">{firm.district}</td>
+                      <td className="px-3 py-3 font-mono text-xs text-muted-foreground">{firm.ufid ?? "—"}</td>
+                      <td className="px-3 py-3"><StatusBadge status={firm.status} /></td>
+                      <td className="px-3 py-3 text-muted-foreground text-xs whitespace-nowrap">
+                        {new Date(firm.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+                      </td>
+                      <td className="px-3 py-3 text-muted-foreground">
+                        {expandedId === firm.node_id
+                          ? <ChevronUp className="h-4 w-4" />
+                          : <ChevronDown className="h-4 w-4" />}
+                      </td>
+                    </tr>
+                    {expandedId === firm.node_id && (
+                      <tr>
+                        <FirmDetailRow firm={firm} />
+                      </tr>
+                    )}
+                  </Fragment>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {data && (
+        <div className="flex items-center justify-between">
+          <p className="text-sm text-muted-foreground">
+            {data.total > 0
+              ? `Showing ${startItem}-${endItem} of ${data.total} firms`
+              : "No firms"}
+          </p>
+          <div className="flex gap-1">
+            <Button variant="outline" size="sm" disabled={page <= 1 || isLoading} onClick={() => setPage((p) => p - 1)}>
+              <ChevronLeft className="h-4 w-4" /> Prev
+            </Button>
+            <Button variant="outline" size="sm" disabled={page >= totalPages || isLoading} onClick={() => setPage((p) => p + 1)}>
+              Next <ChevronRight className="h-4 w-4" />
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ─── Formulation modal ────────────────────────────────────────────────────────
+
+const SCHEDULE_OPTIONS: ScheduleClass[] = ["H", "H1", "X"]
+
+function FormulationModal({
+  initial,
+  onClose,
+}: {
+  initial?: Formulation
+  onClose: () => void
+}) {
+  const queryClient = useQueryClient()
+  const isEdit = !!initial
+  const [form, setForm] = useState({
+    drug_code: initial?.drug_code ?? "",
+    generic_name: initial?.generic_name ?? "",
+    brand_name: initial?.brand_name ?? "",
+    formulation: initial?.formulation ?? "",
+    strength: initial?.strength ?? "",
+    pack_size: initial?.pack_size ?? "",
+    schedule_class: initial?.schedule_class ?? ("H" as ScheduleClass),
+    controlled_flag: initial?.controlled_flag ?? true,
+  })
+
+  const set = (k: string, v: string | boolean) => setForm((f) => ({ ...f, [k]: v }))
+
+  const mutation = useMutation({
+    mutationFn: async () => {
+      const body = {
+        ...form,
+        brand_name: form.brand_name || null,
+        pack_size: form.pack_size || null,
+      }
+      if (isEdit) {
+        const { drug_code, ...rest } = body
+        void drug_code
+        return apiPut(`/v1/inspector/formulations/${initial!.drug_code}`, rest)
+      }
+      return apiPost("/v1/inspector/formulations", body)
+    },
+    onSuccess: () => {
+      toast.success(isEdit ? "Formulation updated" : "Formulation added")
+      queryClient.invalidateQueries({ queryKey: ["formulations"] })
+      onClose()
+    },
+    onError: (err: Error) => toast.error(err.message),
+  })
+
+  const inputCls = "w-full rounded-md border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4">
+      <div className="bg-white rounded-xl shadow-xl w-full max-w-lg p-6 space-y-4">
+        <p className="font-semibold">{isEdit ? "Edit formulation" : "Add formulation"}</p>
+
+        <div className="grid grid-cols-2 gap-3">
+          <div className="space-y-1">
+            <label className="text-xs font-medium">Drug code *</label>
+            <input className={inputCls} placeholder="MOL-022" value={form.drug_code}
+              onChange={(e) => set("drug_code", e.target.value)} disabled={isEdit} />
+          </div>
+          <div className="space-y-1">
+            <label className="text-xs font-medium">Schedule *</label>
+            <select className={inputCls} value={form.schedule_class}
+              onChange={(e) => set("schedule_class", e.target.value)}>
+              {SCHEDULE_OPTIONS.map((s) => <option key={s} value={s}>{s}</option>)}
+            </select>
+          </div>
+          <div className="col-span-2 space-y-1">
+            <label className="text-xs font-medium">Generic name *</label>
+            <input className={inputCls} placeholder="e.g. Pregabalin" value={form.generic_name}
+              onChange={(e) => set("generic_name", e.target.value)} />
+          </div>
+          <div className="col-span-2 space-y-1">
+            <label className="text-xs font-medium">Brand name</label>
+            <input className={inputCls} placeholder="Optional" value={form.brand_name}
+              onChange={(e) => set("brand_name", e.target.value)} />
+          </div>
+          <div className="space-y-1">
+            <label className="text-xs font-medium">Formulation *</label>
+            <input className={inputCls} placeholder="Tablet / Injection" value={form.formulation}
+              onChange={(e) => set("formulation", e.target.value)} />
+          </div>
+          <div className="space-y-1">
+            <label className="text-xs font-medium">Strength *</label>
+            <input className={inputCls} placeholder="300 mg" value={form.strength}
+              onChange={(e) => set("strength", e.target.value)} />
+          </div>
+          <div className="space-y-1">
+            <label className="text-xs font-medium">Pack size</label>
+            <input className={inputCls} placeholder="10s" value={form.pack_size}
+              onChange={(e) => set("pack_size", e.target.value)} />
+          </div>
+          <div className="flex items-center gap-2 pt-4">
+            <input type="checkbox" id="controlled" checked={form.controlled_flag}
+              onChange={(e) => set("controlled_flag", e.target.checked)}
+              className="h-4 w-4 rounded border-input" />
+            <label htmlFor="controlled" className="text-sm">Controlled substance</label>
+          </div>
+        </div>
+
+        <div className="flex gap-2 justify-end pt-2">
+          <Button variant="outline" onClick={onClose} disabled={mutation.isPending}>Cancel</Button>
+          <Button onClick={() => mutation.mutate()} disabled={mutation.isPending ||
+            !form.drug_code || !form.generic_name || !form.formulation || !form.strength}>
+            {mutation.isPending && <RefreshCw className="mr-2 h-3 w-3 animate-spin" />}
+            {isEdit ? "Save changes" : "Add formulation"}
+          </Button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ─── Formulations table ───────────────────────────────────────────────────────
+
+function FormulationsTable() {
+  const queryClient = useQueryClient()
+  const [editTarget, setEditTarget] = useState<Formulation | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<Formulation | null>(null)
+  const [showAdd, setShowAdd] = useState(false)
+
+  const { data, isLoading } = useQuery<FormulationListResponse>({
+    queryKey: ["formulations"],
+    queryFn: () => apiGet("/v1/inspector/formulations"),
+  })
+
+  const { sorted, toggle, sortKey, sortDir } = useSortable<Formulation>(data?.items ?? [])
+
+  const deleteMutation = useMutation({
+    mutationFn: async (drug_code: string) => {
+      await api.delete(`/v1/inspector/formulations/${drug_code}`)
+    },
+    onSuccess: () => {
+      toast.success("Formulation deleted")
+      queryClient.invalidateQueries({ queryKey: ["formulations"] })
+      setDeleteTarget(null)
+    },
+    onError: (err: Error) => toast.error(err.message),
+  })
+
+  const thProps = { sortKey, sortDir, onSort: toggle } as const
+
+  return (
+    <div className="space-y-4">
+      {(editTarget || showAdd) && (
+        <FormulationModal
+          initial={editTarget ?? undefined}
+          onClose={() => { setEditTarget(null); setShowAdd(false) }}
+        />
+      )}
+      {deleteTarget && (
+        <ConfirmDialog
+          title={`Delete ${deleteTarget.generic_name}?`}
+          description="This will remove the formulation from the product master. Existing batch records are unaffected."
+          confirmLabel="Delete" confirmVariant="destructive"
+          loading={deleteMutation.isPending}
+          onConfirm={() => deleteMutation.mutate(deleteTarget.drug_code)}
+          onClose={() => setDeleteTarget(null)}
+        />
+      )}
+
+      <div className="flex justify-end">
+        <Button size="sm" onClick={() => setShowAdd(true)}>
+          <Plus className="h-4 w-4 mr-1.5" /> Add formulation
+        </Button>
+      </div>
+
+      <div className="rounded-lg border bg-white overflow-hidden">
+        {isLoading ? (
+          <div className="flex items-center justify-center py-16">
+            <RefreshCw className="h-5 w-5 animate-spin text-muted-foreground" />
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="border-b bg-slate-50">
+                <tr>
+                  <SortTh<Formulation> label="Code" field="drug_code" {...thProps} />
+                  <SortTh<Formulation> label="Generic Name" field="generic_name" {...thProps} />
+                  <SortTh<Formulation> label="Formulation" field="formulation" {...thProps} />
+                  <SortTh<Formulation> label="Strength" field="strength" {...thProps} />
+                  <SortTh<Formulation> label="Pack Size" field="pack_size" {...thProps} />
+                  <SortTh<Formulation> label="Schedule" field="schedule_class" {...thProps} />
+                  <th className="px-3 py-2.5 text-left text-xs font-medium text-muted-foreground uppercase tracking-wide">Controlled</th>
+                  <th className="px-3 py-2.5 w-20" />
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {sorted.map((f) => (
+                  <tr key={f.drug_code} className="hover:bg-slate-50">
+                    <td className="px-3 py-2.5 font-mono text-xs text-muted-foreground">{f.drug_code}</td>
+                    <td className="px-3 py-2.5 font-medium">{f.generic_name}</td>
+                    <td className="px-3 py-2.5 text-muted-foreground">{f.formulation}</td>
+                    <td className="px-3 py-2.5">{f.strength}</td>
+                    <td className="px-3 py-2.5 text-muted-foreground">{f.pack_size ?? "—"}</td>
+                    <td className="px-3 py-2.5"><ScheduleBadge cls={f.schedule_class} /></td>
+                    <td className="px-3 py-2.5">
+                      {f.controlled_flag
+                        ? <CheckCircle2 className="h-4 w-4 text-green-600" />
+                        : <XCircle className="h-4 w-4 text-muted-foreground" />}
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <div className="flex gap-1 justify-end">
+                        <button
+                          onClick={() => setEditTarget(f)}
+                          className="p-1.5 rounded hover:bg-slate-100 text-muted-foreground hover:text-foreground"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          onClick={() => setDeleteTarget(f)}
+                          className="p-1.5 rounded hover:bg-red-50 text-muted-foreground hover:text-red-600"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      <p className="text-xs text-muted-foreground">{data?.total ?? 0} formulations in product master</p>
+    </div>
+  )
+}
+
+// ─── Page ─────────────────────────────────────────────────────────────────────
+
+type PageTab = "firms" | "formulations"
+
+export default function InspectorPage() {
+  const router = useRouter()
+  const { signOut } = useAuthStore()
+  const [pageTab, setPageTab] = useState<PageTab>("firms")
 
   const handleSignOut = () => { signOut(); router.replace("/sign-in") }
 
   return (
     <div className="min-h-screen bg-slate-50">
       <header className="sticky top-0 z-10 border-b bg-white/80 backdrop-blur">
-        <div className="max-w-5xl mx-auto px-4 h-14 flex items-center justify-between">
+        <div className="max-w-6xl mx-auto px-4 h-14 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <div className="w-7 h-7 rounded-lg bg-slate-900 flex items-center justify-center">
               <Shield className="w-3.5 h-3.5 text-white" />
@@ -396,17 +742,21 @@ export default function InspectorPage() {
         </div>
       </header>
 
-      <main className="max-w-5xl mx-auto px-4 py-8 space-y-6">
+      <main className="max-w-6xl mx-auto px-4 py-8 space-y-6">
         <div>
-          <h1 className="text-xl font-bold">Firm registrations</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">Review applications and act on them</p>
+          <h1 className="text-xl font-bold">Inspector Dashboard</h1>
+          <p className="text-sm text-muted-foreground mt-0.5">Manage firm registrations and notified molecules</p>
         </div>
 
+        {/* Page-level tabs */}
         <div className="flex gap-1 border-b">
-          {TABS.map((t) => (
-            <button key={t.value} onClick={() => changeTab(t.value)}
+          {([
+            { value: "firms", label: "Firm Registrations" },
+            { value: "formulations", label: "Formulations" },
+          ] as { value: PageTab; label: string }[]).map((t) => (
+            <button key={t.value} onClick={() => setPageTab(t.value)}
               className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
-                tab === t.value
+                pageTab === t.value
                   ? "border-slate-900 text-slate-900"
                   : "border-transparent text-muted-foreground hover:text-foreground"
               }`}>
@@ -415,48 +765,7 @@ export default function InspectorPage() {
           ))}
         </div>
 
-        <Card>
-          {isLoading ? (
-            <div className="flex items-center justify-center py-16">
-              <RefreshCw className="h-5 w-5 animate-spin text-muted-foreground" />
-            </div>
-          ) : !data?.items.length ? (
-            <div className="flex flex-col items-center justify-center py-16 text-muted-foreground gap-2">
-              <CheckCircle2 className="h-8 w-8 opacity-30" />
-              <p className="text-sm">No {tab === "ALL" ? "" : tab.toLowerCase()} registrations</p>
-            </div>
-          ) : (
-            <div className="divide-y">
-              {data.items.map((firm) => <FirmRow key={firm.node_id} firm={firm} />)}
-            </div>
-          )}
-        </Card>
-
-        {data && totalPages > 1 && (
-          <div className="flex items-center justify-between">
-            <p className="text-sm text-muted-foreground">
-              Page {page} of {totalPages} · {data.total} total
-            </p>
-            <div className="flex items-center gap-1">
-              <Button
-                variant="outline" size="sm"
-                disabled={page <= 1 || isLoading}
-                onClick={() => setPage((p) => p - 1)}
-              >
-                <ChevronLeft className="h-4 w-4" />
-                Prev
-              </Button>
-              <Button
-                variant="outline" size="sm"
-                disabled={page >= totalPages || isLoading}
-                onClick={() => setPage((p) => p + 1)}
-              >
-                Next
-                <ChevronRight className="h-4 w-4" />
-              </Button>
-            </div>
-          </div>
-        )}
+        {pageTab === "firms" ? <FirmsTable /> : <FormulationsTable />}
       </main>
     </div>
   )

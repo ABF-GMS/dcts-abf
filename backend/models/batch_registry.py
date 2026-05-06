@@ -31,7 +31,7 @@ class BatchRegistry(Base, TimestampMixin):
             name="chk_batch_dates"
         ),
         # One manufacturer cannot register same batch_no for same drug twice
-        UniqueConstraint("node_id", "drug_code", "batch_no", name="uq_batch_no_per_drug"),
+        UniqueConstraint("manufacturer_id", "batch_no", name="uq_batch_manufacturer_batchno"),
     )
 
     batch_id: Mapped[str] = mapped_column(
@@ -39,7 +39,7 @@ class BatchRegistry(Base, TimestampMixin):
     )
 
     # Which manufacturer created this batch
-    node_id: Mapped[str] = mapped_column(
+    manufacturer_id: Mapped[str] = mapped_column(
         String(50),
         ForeignKey("node_registry.node_id", ondelete="RESTRICT"),
         nullable=False,
