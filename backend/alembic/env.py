@@ -23,6 +23,7 @@ from models import (                          # noqa: E402, F401 — ensure all 
     ProductMaster,
     StockLedger,
     TransactionLog,
+    TransactionAcknowledgement,
 )
 
 settings = get_settings()

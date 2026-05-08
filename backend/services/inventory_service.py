@@ -1,0 +1,968 @@
+"""
+Inventory service — the core of the two-phase escrow flow.
+
+Locking discipline (the single most important rule in this file):
+
+    Every method that mutates the stock_ledger must acquire a row-level
+    write lock on every ledger row it intends to read-then-write, with
+    SELECT ... FOR UPDATE, BEFORE doing any qty arithmetic. The lock is
+    held until the enclosing DB transaction commits.
+
+    Without this, two concurrent dispatches of the same batch can both
+    read qty_in_hand = 100, both write qty_in_hand - 50, and the ledger
+    silently gains a non-existent 50 units. The CHECK (qty_in_hand >= 0)
+    is a safety net for negative-stock bugs, not a substitute for locking.
+
+    To avoid deadlocks we always lock ledger rows in a deterministic
+    order: ascending (node_id, batch_id) tuple.
+"""
+import logging
+from datetime import UTC, date, datetime
+from typing import Iterable, Optional
+
+import ulid
+from fastapi import HTTPException, Request, status
+from sqlalchemy import and_, func, or_, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from models.audit_log import AuditLog
+from models.batch_registry import BatchRegistry
+from models.enums import (
+    AckReasonCodeEnum,
+    AuditActionEnum,
+    NodeStatusEnum,
+    NodeTypeEnum,
+    ReturnReasonCodeEnum,
+    TxnStatusEnum,
+    TxnTypeEnum,
+)
+from models.node_registry import NodeRegistry
+from models.product_master import ProductMaster
+from models.stock_ledger import StockLedger
+from models.transaction_acknowledgement import TransactionAcknowledgement
+from models.transaction_log import TransactionLog
+from schemas.inventory import (
+    AcceptRequest,
+    AcknowledgementResponse,
+    BatchRegisterRequest,
+    BatchResponse,
+    CancelRequest,
+    OutwardDispatchRequest,
+    RejectRequest,
+    ReturnInitiateRequest,
+    StockLedgerEntry,
+    TransactionResponse,
+)
+
+logger = logging.getLogger(__name__)
+
+
+# ── Errors ───────────────────────────────────────────────────────────────────
+
+def _bad(code: str, message: str, *, field: str | None = None,
+         http: int = status.HTTP_400_BAD_REQUEST) -> HTTPException:
+    detail: dict = {"code": code, "message": message}
+    if field:
+        detail["field"] = field
+    return HTTPException(status_code=http, detail=detail)
+
+
+# ── Helpers ──────────────────────────────────────────────────────────────────
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _client_ip(request: Request) -> str:
+    """
+    Best-effort client IP. Falls back to the request socket if no proxy header.
+    INET column rejects empty strings, so guarantee a non-empty value.
+    """
+    if request is None:
+        return "0.0.0.0"
+    fwd = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+    if fwd:
+        return fwd
+    if request.client and request.client.host:
+        return request.client.host
+    return "0.0.0.0"
+
+
+# ── Service ──────────────────────────────────────────────────────────────────
+
+class InventoryService:
+    def __init__(self, db: AsyncSession) -> None:
+        self._db = db
+
+    # ── Batch registration ──────────────────────────────────────────────
+
+    async def register_batch(
+        self,
+        manufacturer: NodeRegistry,
+        payload: BatchRegisterRequest,
+        request: Request,
+    ) -> BatchResponse:
+        """
+        Manufacturer creates a production batch.
+
+        Effect (single DB transaction):
+          - INSERT batch_registry row
+          - INSERT stock_ledger row for (manufacturer, batch) with
+            qty_in_hand = qty_produced
+          - INSERT audit_log entry
+        """
+        if manufacturer.node_type != NodeTypeEnum.MANUFACTURER:
+            raise _bad("ROLE_FORBIDDEN", "Only manufacturers can register batches",
+                       http=status.HTTP_403_FORBIDDEN)
+
+        # Drug must exist in the master list.
+        drug = await self._db.get(ProductMaster, payload.drug_code)
+        if drug is None:
+            raise _bad("UNKNOWN_DRUG", f"drug_code {payload.drug_code} not in product master",
+                       field="drug_code", http=status.HTTP_404_NOT_FOUND)
+
+        batch_id = str(ulid.new())
+        now = _now()
+
+        batch = BatchRegistry(
+            batch_id=batch_id,
+            manufacturer_id=manufacturer.node_id,
+            drug_code=payload.drug_code,
+            batch_no=payload.batch_no,
+            brand_name=payload.brand_name,
+            mfg_date=payload.mfg_date,
+            expiry_date=payload.expiry_date,
+            qty_produced=payload.qty_produced,
+            qty_released=0,
+            qty_destroyed=0,
+        )
+        self._db.add(batch)
+
+        ledger = StockLedger(
+            ledger_id=str(ulid.new()),
+            node_id=manufacturer.node_id,
+            batch_id=batch_id,
+            drug_code=payload.drug_code,
+            qty_in_hand=payload.qty_produced,
+            last_txn_id=None,
+            last_updated=now,
+        )
+        self._db.add(ledger)
+
+        self._db.add(AuditLog(
+            log_id=str(ulid.new()),
+            node_id=manufacturer.node_id,
+            action=AuditActionEnum.CREATE,
+            entity_type="batch_registry",
+            entity_id=batch_id,
+            old_value=None,
+            new_value={
+                "drug_code": payload.drug_code,
+                "batch_no": payload.batch_no,
+                "qty_produced": payload.qty_produced,
+                "mfg_date": payload.mfg_date.isoformat(),
+                "expiry_date": payload.expiry_date.isoformat(),
+            },
+            ip_address=_client_ip(request),
+            user_agent=request.headers.get("user-agent") if request else None,
+            logged_at=now,
+        ))
+
+        try:
+            await self._db.commit()
+        except IntegrityError as exc:
+            await self._db.rollback()
+            # Most likely the (manufacturer, batch_no) unique constraint.
+            raise _bad("DUPLICATE_BATCH",
+                       f"You have already registered a batch with batch_no '{payload.batch_no}'",
+                       field="batch_no", http=status.HTTP_409_CONFLICT) from exc
+
+        await self._db.refresh(batch)
+        return self._to_batch_response(batch, drug, qty_in_hand=payload.qty_produced)
+
+    async def list_batches(self, manufacturer: NodeRegistry) -> list[BatchResponse]:
+        result = await self._db.execute(
+            select(BatchRegistry, ProductMaster, StockLedger)
+            .join(ProductMaster, BatchRegistry.drug_code == ProductMaster.drug_code)
+            .outerjoin(
+                StockLedger,
+                and_(
+                    StockLedger.batch_id == BatchRegistry.batch_id,
+                    StockLedger.node_id == manufacturer.node_id,
+                ),
+            )
+            .where(BatchRegistry.manufacturer_id == manufacturer.node_id)
+            .order_by(BatchRegistry.created_at.desc())
+        )
+        out: list[BatchResponse] = []
+        for batch, drug, ledger in result.all():
+            qty_in_hand = ledger.qty_in_hand if ledger else 0
+            out.append(self._to_batch_response(batch, drug, qty_in_hand))
+        return out
+
+    # ── Outward dispatch (Manufacturer → C&F) ───────────────────────────
+
+    async def dispatch_outward(
+        self,
+        sender: NodeRegistry,
+        payload: OutwardDispatchRequest,
+        request: Request,
+    ) -> TransactionResponse:
+        """
+        Manufacturer ships stock to a C&F agent.
+
+        Two-phase escrow:
+          - On INITIATED: sender's ledger is decremented; receiver is NOT yet
+            credited. The qty sits 'in transit', visible on the txn row only.
+          - The transaction_log row is INITIATED until the receiver acts.
+
+        Effect (single DB transaction, with FOR UPDATE on sender's ledger):
+          - validate sender = MANUFACTURER, recipient = APPROVED CF_AGENT
+          - SELECT FOR UPDATE on (sender, batch) ledger row
+          - check qty_in_hand >= qty
+          - INSERT transaction_log: txn_type=SALE, status=INITIATED
+          - UPDATE sender ledger: qty_in_hand -= qty
+          - UPDATE batch_registry: qty_released += qty
+          - INSERT audit_log
+        """
+        if sender.node_type != NodeTypeEnum.MANUFACTURER:
+            raise _bad("ROLE_FORBIDDEN", "Only manufacturers can dispatch outward",
+                       http=status.HTTP_403_FORBIDDEN)
+
+        receiver = await self._lookup_node_by_ufid(payload.to_ufid)
+        if receiver.node_type != NodeTypeEnum.CF_AGENT:
+            raise _bad("UNSUPPORTED_DESTINATION",
+                       "In this phase manufacturers can only dispatch to a C&F agent",
+                       field="to_ufid")
+        if receiver.status != NodeStatusEnum.APPROVED:
+            raise _bad("FIRM_NOT_APPROVED",
+                       "Destination firm is not approved", field="to_ufid",
+                       http=status.HTTP_403_FORBIDDEN)
+        if receiver.node_id == sender.node_id:
+            raise _bad("SAME_NODE", "Sender and receiver cannot be the same firm",
+                       field="to_ufid")
+
+        batch = await self._load_owned_batch(sender.node_id, payload.batch_id)
+
+        return await self._create_transit_txn(
+            txn_type=TxnTypeEnum.SALE,
+            sender=sender,
+            receiver=receiver,
+            batch=batch,
+            qty=payload.qty,
+            invoice_no=payload.invoice_no,
+            invoice_date=payload.invoice_date,
+            challan_ref=payload.challan_ref,
+            reason_note=payload.reason_note,
+            original_txn_id=None,
+            update_qty_released_delta=+payload.qty,
+            request=request,
+        )
+
+    # ── Return (C&F → Manufacturer) ─────────────────────────────────────
+
+    async def initiate_return(
+        self,
+        sender: NodeRegistry,
+        payload: ReturnInitiateRequest,
+        request: Request,
+    ) -> TransactionResponse:
+        """
+        C&F sends stock back to the manufacturer (full or partial).
+
+        Two-phase: on INITIATED, the C&F's ledger is decremented and the
+        manufacturer is NOT yet credited. Manufacturer accepts/rejects
+        downstream.
+
+        On INITIATED we DO NOT touch batch_registry.qty_released — the
+        goods have left the C&F but have not yet returned to the manufacturer.
+        qty_released is only adjusted when the return is CONFIRMED by the
+        manufacturer (then -= qty), keeping the invariant
+        qty_released = qty_produced - qty_in_hand(mfr) - qty_destroyed.
+        """
+        if sender.node_type != NodeTypeEnum.CF_AGENT:
+            raise _bad("ROLE_FORBIDDEN", "Only C&F agents can return stock in this phase",
+                       http=status.HTTP_403_FORBIDDEN)
+
+        receiver = await self._lookup_node_by_ufid(payload.to_ufid)
+        if receiver.node_type != NodeTypeEnum.MANUFACTURER:
+            raise _bad("UNSUPPORTED_DESTINATION",
+                       "Returns must be sent to a manufacturer in this phase",
+                       field="to_ufid")
+        if receiver.status != NodeStatusEnum.APPROVED:
+            raise _bad("FIRM_NOT_APPROVED",
+                       "Destination manufacturer is not approved",
+                       field="to_ufid", http=status.HTTP_403_FORBIDDEN)
+
+        batch = await self._load_batch(payload.batch_id)
+        if batch.manufacturer_id != receiver.node_id:
+            raise _bad("WRONG_MANUFACTURER",
+                       "Batch is not owned by the destination manufacturer",
+                       field="to_ufid")
+
+        if payload.original_txn_id is not None:
+            await self._validate_return_reference(
+                original_txn_id=payload.original_txn_id,
+                from_node_id=receiver.node_id,
+                to_node_id=sender.node_id,
+                batch_id=batch.batch_id,
+            )
+
+        # Compose a reason note that captures the structured return-reason code
+        # alongside any free-text the C&F provided. The structured ack
+        # reason-code on the receiver side lives on the acknowledgement row.
+        composed_note = self._compose_return_note(
+            payload.return_reason_code, payload.reason_note
+        )
+
+        return await self._create_transit_txn(
+            txn_type=TxnTypeEnum.RETURN,
+            sender=sender,
+            receiver=receiver,
+            batch=batch,
+            qty=payload.qty,
+            invoice_no=payload.invoice_no,
+            invoice_date=payload.invoice_date,
+            challan_ref=None,
+            reason_note=composed_note,
+            original_txn_id=payload.original_txn_id,
+            update_qty_released_delta=0,  # finalised on CONFIRMED (see ack)
+            request=request,
+        )
+
+    # ── Acknowledgement entry points ────────────────────────────────────
+
+    async def accept(self, txn_id: str, actor: NodeRegistry,
+                     payload: AcceptRequest, request: Request) -> TransactionResponse:
+        return await self._acknowledge(
+            txn_id=txn_id, actor=actor,
+            new_status=TxnStatusEnum.CONFIRMED,
+            reason_code=None, note=payload.note,
+            request=request,
+        )
+
+    async def reject(self, txn_id: str, actor: NodeRegistry,
+                     payload: RejectRequest, request: Request) -> TransactionResponse:
+        return await self._acknowledge(
+            txn_id=txn_id, actor=actor,
+            new_status=TxnStatusEnum.REJECTED,
+            reason_code=payload.reason_code, note=payload.note,
+            request=request,
+        )
+
+    async def cancel(self, txn_id: str, actor: NodeRegistry,
+                     payload: CancelRequest, request: Request) -> TransactionResponse:
+        return await self._acknowledge(
+            txn_id=txn_id, actor=actor,
+            new_status=TxnStatusEnum.CANCELLED,
+            reason_code=payload.reason_code, note=payload.note,
+            request=request,
+        )
+
+    # ── Listing / reads ─────────────────────────────────────────────────
+
+    async def list_transactions(
+        self,
+        node: NodeRegistry,
+        *,
+        direction: Optional[str] = None,    # 'inbound' | 'outbound' | None
+        txn_type: Optional[TxnTypeEnum] = None,
+        status_filter: Optional[TxnStatusEnum] = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[TransactionResponse]:
+        is_inspector_or_admin = node.node_type in (NodeTypeEnum.INSPECTOR, NodeTypeEnum.ADMIN)
+
+        stmt = (
+            select(TransactionLog)
+            .options(
+                selectinload(TransactionLog.acknowledgements),
+                selectinload(TransactionLog.from_node),
+                selectinload(TransactionLog.to_node),
+                selectinload(TransactionLog.batch),
+            )
+            .order_by(TransactionLog.logged_at.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+
+        if not is_inspector_or_admin:
+            stmt = stmt.where(or_(
+                TransactionLog.from_node_id == node.node_id,
+                TransactionLog.to_node_id == node.node_id,
+            ))
+
+        if direction == "inbound":
+            stmt = stmt.where(TransactionLog.to_node_id == node.node_id)
+        elif direction == "outbound":
+            stmt = stmt.where(TransactionLog.from_node_id == node.node_id)
+
+        if txn_type is not None:
+            stmt = stmt.where(TransactionLog.txn_type == txn_type)
+        if status_filter is not None:
+            stmt = stmt.where(TransactionLog.status == status_filter)
+
+        result = await self._db.execute(stmt)
+        rows = result.scalars().unique().all()
+
+        # Pre-fetch drug_codes encountered for friendly names
+        drug_codes = {r.drug_code for r in rows}
+        drug_map = await self._drug_name_map(drug_codes) if drug_codes else {}
+
+        return [self._to_txn_response(r, drug_map) for r in rows]
+
+    async def get_stock_ledger(
+        self, node: NodeRegistry, *, target_node_id: Optional[str] = None
+    ) -> list[StockLedgerEntry]:
+        """
+        Return current ledger entries for a node.
+
+        - Firms can only request their own ledger.
+        - Inspectors / admins may pass target_node_id to view another firm.
+        """
+        is_priv = node.node_type in (NodeTypeEnum.INSPECTOR, NodeTypeEnum.ADMIN)
+        if target_node_id and target_node_id != node.node_id and not is_priv:
+            raise _bad("ROLE_FORBIDDEN", "Cannot view another firm's ledger",
+                       http=status.HTTP_403_FORBIDDEN)
+
+        view_node_id = target_node_id or node.node_id
+
+        rows = (
+            await self._db.execute(
+                select(StockLedger, BatchRegistry, ProductMaster)
+                .join(BatchRegistry, StockLedger.batch_id == BatchRegistry.batch_id)
+                .join(ProductMaster, StockLedger.drug_code == ProductMaster.drug_code)
+                .where(StockLedger.node_id == view_node_id)
+                .order_by(BatchRegistry.expiry_date.asc())
+            )
+        ).all()
+
+        # In-transit aggregates per batch (INITIATED only).
+        in_in = await self._initiated_qty_by_batch(
+            node_id=view_node_id, side="to"
+        )
+        in_out = await self._initiated_qty_by_batch(
+            node_id=view_node_id, side="from"
+        )
+
+        today = date.today()
+        return [
+            StockLedgerEntry(
+                ledger_id=led.ledger_id,
+                node_id=led.node_id,
+                batch_id=led.batch_id,
+                batch_no=batch.batch_no,
+                drug_code=led.drug_code,
+                drug_generic_name=drug.generic_name,
+                drug_schedule=drug.schedule_class,
+                expiry_date=batch.expiry_date,
+                qty_in_hand=led.qty_in_hand,
+                qty_in_transit_in=in_in.get(led.batch_id, 0),
+                qty_in_transit_out=in_out.get(led.batch_id, 0),
+                last_updated=led.last_updated,
+                is_expired=batch.expiry_date < today,
+            )
+            for led, batch, drug in rows
+        ]
+
+    # ── Internal: shared two-phase write path ───────────────────────────
+
+    async def _create_transit_txn(
+        self,
+        *,
+        txn_type: TxnTypeEnum,
+        sender: NodeRegistry,
+        receiver: NodeRegistry,
+        batch: BatchRegistry,
+        qty: int,
+        invoice_no: str,
+        invoice_date: date,
+        challan_ref: Optional[str],
+        reason_note: Optional[str],
+        original_txn_id: Optional[str],
+        update_qty_released_delta: int,
+        request: Request,
+    ) -> TransactionResponse:
+        """
+        Single source of truth for INITIATED-state writes (SALE and RETURN).
+
+          1. SELECT ... FOR UPDATE on sender's ledger row.
+          2. Validate stock.
+          3. Decrement sender ledger.
+          4. Adjust batch.qty_released by the requested delta.
+          5. INSERT transaction_log row (status=INITIATED).
+          6. INSERT audit_log.
+          7. Commit.
+        """
+        if qty <= 0:
+            raise _bad("INVALID_QTY", "qty must be positive", field="qty")
+
+        # ── Step 1: lock the sender's ledger row ────────────────────────
+        ledger_row = await self._lock_ledger_row(sender.node_id, batch.batch_id)
+        if ledger_row is None:
+            raise _bad("STOCK_INSUFFICIENT",
+                       "You hold no stock of this batch", field="batch_id")
+
+        if ledger_row.qty_in_hand < qty:
+            raise _bad(
+                "STOCK_INSUFFICIENT",
+                f"Stock on hand ({ledger_row.qty_in_hand}) is less than requested qty ({qty})",
+                field="qty",
+            )
+
+        now = _now()
+        txn_id = str(ulid.new())
+        ip = _client_ip(request)
+        user_agent = request.headers.get("user-agent") if request else None
+
+        # ── Step 2: write the transaction row ───────────────────────────
+        txn = TransactionLog(
+            txn_id=txn_id,
+            from_node_id=sender.node_id,
+            to_node_id=receiver.node_id,
+            batch_id=batch.batch_id,
+            drug_code=batch.drug_code,
+            qty=qty,
+            invoice_no=invoice_no,
+            invoice_date=invoice_date,
+            challan_ref=challan_ref,
+            txn_type=txn_type,
+            status=TxnStatusEnum.INITIATED,
+            original_txn_id=original_txn_id,
+            reason_note=reason_note,
+            logged_by=sender.node_id,
+            logged_at=now,
+            ip_address=ip,
+        )
+        self._db.add(txn)
+
+        # ── Step 3: decrement sender's ledger ───────────────────────────
+        ledger_row.qty_in_hand -= qty
+        ledger_row.last_txn_id = txn_id
+        ledger_row.last_updated = now
+
+        # ── Step 4: adjust batch counters ───────────────────────────────
+        if update_qty_released_delta:
+            batch.qty_released += update_qty_released_delta
+
+        # ── Step 5: audit ───────────────────────────────────────────────
+        self._db.add(AuditLog(
+            log_id=str(ulid.new()),
+            node_id=sender.node_id,
+            action=AuditActionEnum.CREATE,
+            entity_type="transaction_log",
+            entity_id=txn_id,
+            old_value=None,
+            new_value={
+                "txn_type": txn_type.value,
+                "from_node_id": sender.node_id,
+                "to_node_id": receiver.node_id,
+                "batch_id": batch.batch_id,
+                "qty": qty,
+                "invoice_no": invoice_no,
+                "status": TxnStatusEnum.INITIATED.value,
+            },
+            ip_address=ip,
+            user_agent=user_agent,
+            logged_at=now,
+        ))
+
+        try:
+            await self._db.commit()
+        except IntegrityError as exc:
+            await self._db.rollback()
+            msg = str(exc.orig) if exc.orig else str(exc)
+            if "uq_txn_sender_invoice" in msg:
+                raise _bad(
+                    "DUPLICATE_INVOICE",
+                    "An invoice with this number and date already exists for your firm",
+                    field="invoice_no", http=status.HTTP_409_CONFLICT,
+                ) from exc
+            if "chk_stock_non_negative" in msg:
+                raise _bad("STOCK_INSUFFICIENT",
+                           "Stock would go negative — concurrent dispatch detected",
+                           field="qty") from exc
+            if "chk_batch_qty" in msg:
+                raise _bad("RELEASED_EXCEEDS_PRODUCED",
+                           "Released quantity would exceed produced quantity") from exc
+            raise
+
+        return await self._fetch_txn_response(txn_id)
+
+    # ── Internal: acknowledgement (CONFIRMED / REJECTED / CANCELLED) ────
+
+    async def _acknowledge(
+        self,
+        *,
+        txn_id: str,
+        actor: NodeRegistry,
+        new_status: TxnStatusEnum,
+        reason_code: Optional[AckReasonCodeEnum],
+        note: Optional[str],
+        request: Request,
+    ) -> TransactionResponse:
+        """
+        Record a state transition on a transaction.
+
+        Locks the relevant ledger rows, applies the ledger delta the new
+        state implies, INSERTs the acknowledgement row, writes audit_log,
+        and commits — all in one DB transaction.
+
+        We deliberately do NOT update transaction_log.status here. The
+        immutability trigger blocks all UPDATEs on that table; the row
+        stays INITIATED at rest. Effective status is derived on read from
+        the latest acknowledgement row (see _to_txn_response). The ack
+        side-table is the source of truth for state transitions.
+        """
+
+        txn = await self._load_txn_for_ack(txn_id)
+
+        # ── Authorisation by transition ─────────────────────────────────
+        if new_status in (TxnStatusEnum.CONFIRMED, TxnStatusEnum.REJECTED):
+            if actor.node_id != txn.to_node_id:
+                raise _bad(
+                    "ROLE_FORBIDDEN",
+                    "Only the receiver of this transaction may accept or reject it",
+                    http=status.HTTP_403_FORBIDDEN,
+                )
+        elif new_status == TxnStatusEnum.CANCELLED:
+            if actor.node_id != txn.from_node_id:
+                raise _bad(
+                    "ROLE_FORBIDDEN",
+                    "Only the sender of this transaction may cancel it",
+                    http=status.HTTP_403_FORBIDDEN,
+                )
+
+        # ── State guard: ack only when still INITIATED ──────────────────
+        existing_ack = await self._latest_ack(txn_id)
+        if existing_ack is not None:
+            raise _bad(
+                "ALREADY_FINALIZED",
+                f"Transaction is already in terminal state {existing_ack.new_status.value}",
+                http=status.HTTP_409_CONFLICT,
+            )
+
+        # ── Apply ledger deltas ─────────────────────────────────────────
+        # Two-phase escrow: on INITIATED the sender's ledger was already
+        # decremented. The acknowledgement either:
+        #   - CONFIRMED: credits the receiver
+        #   - REJECTED / CANCELLED: re-credits the sender
+        now = _now()
+        ip = _client_ip(request)
+
+        if new_status == TxnStatusEnum.CONFIRMED:
+            await self._credit(
+                node_id=txn.to_node_id, batch_id=txn.batch_id,
+                drug_code=txn.drug_code, qty=txn.qty,
+                last_txn_id=txn.txn_id, when=now,
+            )
+            # On CONFIRMED return: the manufacturer just got the goods back —
+            # qty_released decreases by the returned qty (it's no longer
+            # "released" once it's back in the manufacturer's hands).
+            if txn.txn_type == TxnTypeEnum.RETURN:
+                batch = await self._load_batch(txn.batch_id)
+                batch.qty_released -= txn.qty
+
+        elif new_status in (TxnStatusEnum.REJECTED, TxnStatusEnum.CANCELLED):
+            # Sender's ledger row exists (it was decremented at INITIATED).
+            # Lock + add the qty back.
+            ledger_row = await self._lock_ledger_row(txn.from_node_id, txn.batch_id)
+            if ledger_row is None:  # would be a data integrity bug
+                raise _bad("LEDGER_MISSING",
+                           "Sender ledger row not found while reverting",
+                           http=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            ledger_row.qty_in_hand += txn.qty
+            ledger_row.last_txn_id = txn.txn_id
+            ledger_row.last_updated = now
+            # Reverse the qty_released bump we applied at SALE INITIATED.
+            if txn.txn_type == TxnTypeEnum.SALE:
+                batch = await self._load_batch(txn.batch_id)
+                batch.qty_released -= txn.qty
+
+        # ── Acknowledgement row ─────────────────────────────────────────
+        self._db.add(TransactionAcknowledgement(
+            ack_id=str(ulid.new()),
+            txn_id=txn.txn_id,
+            new_status=new_status,
+            acted_by_node_id=actor.node_id,
+            acted_at=now,
+            reason_code=reason_code,
+            reason_note=note,
+            ip_address=ip,
+        ))
+
+        # ── Audit ───────────────────────────────────────────────────────
+        self._db.add(AuditLog(
+            log_id=str(ulid.new()),
+            node_id=actor.node_id,
+            action=(
+                AuditActionEnum.APPROVE if new_status == TxnStatusEnum.CONFIRMED
+                else AuditActionEnum.REJECT
+            ),
+            entity_type="transaction_log",
+            entity_id=txn.txn_id,
+            old_value={"status": TxnStatusEnum.INITIATED.value},
+            new_value={
+                "status": new_status.value,
+                "reason_code": reason_code.value if reason_code else None,
+            },
+            ip_address=ip,
+            user_agent=request.headers.get("user-agent") if request else None,
+            logged_at=now,
+        ))
+
+        await self._db.commit()
+        return await self._fetch_txn_response(txn.txn_id)
+
+    # ── Internal helpers ────────────────────────────────────────────────
+
+    async def _lock_ledger_row(
+        self, node_id: str, batch_id: str
+    ) -> Optional[StockLedger]:
+        """
+        SELECT ... FOR UPDATE on a ledger row. Returns None if no row exists
+        for this (node, batch) pair.
+        """
+        result = await self._db.execute(
+            select(StockLedger)
+            .where(
+                StockLedger.node_id == node_id,
+                StockLedger.batch_id == batch_id,
+            )
+            .with_for_update()
+        )
+        return result.scalar_one_or_none()
+
+    async def _credit(
+        self,
+        *,
+        node_id: str, batch_id: str, drug_code: str, qty: int,
+        last_txn_id: str, when: datetime,
+    ) -> None:
+        """
+        Credit a node's ledger by qty. Creates the row if it doesn't exist
+        (the receiver may have never held this batch before).
+
+        Locks the row if it exists.
+        """
+        ledger = await self._lock_ledger_row(node_id, batch_id)
+        if ledger is None:
+            self._db.add(StockLedger(
+                ledger_id=str(ulid.new()),
+                node_id=node_id,
+                batch_id=batch_id,
+                drug_code=drug_code,
+                qty_in_hand=qty,
+                last_txn_id=last_txn_id,
+                last_updated=when,
+            ))
+        else:
+            ledger.qty_in_hand += qty
+            ledger.last_txn_id = last_txn_id
+            ledger.last_updated = when
+
+    async def _load_owned_batch(
+        self, manufacturer_id: str, batch_id: str
+    ) -> BatchRegistry:
+        batch = await self._db.get(BatchRegistry, batch_id)
+        if batch is None:
+            raise _bad("BATCH_NOT_FOUND", f"No batch with id {batch_id}",
+                       field="batch_id", http=status.HTTP_404_NOT_FOUND)
+        if batch.manufacturer_id != manufacturer_id:
+            raise _bad("BATCH_NOT_OWNED",
+                       "This batch was not created by your firm",
+                       field="batch_id", http=status.HTTP_403_FORBIDDEN)
+        return batch
+
+    async def _load_batch(self, batch_id: str) -> BatchRegistry:
+        batch = await self._db.get(BatchRegistry, batch_id)
+        if batch is None:
+            raise _bad("BATCH_NOT_FOUND", f"No batch with id {batch_id}",
+                       field="batch_id", http=status.HTTP_404_NOT_FOUND)
+        return batch
+
+    async def _load_txn_for_ack(self, txn_id: str) -> TransactionLog:
+        txn = await self._db.get(TransactionLog, txn_id)
+        if txn is None:
+            raise _bad("TXN_NOT_FOUND", f"No transaction with id {txn_id}",
+                       http=status.HTTP_404_NOT_FOUND)
+        return txn
+
+    async def _latest_ack(
+        self, txn_id: str
+    ) -> Optional[TransactionAcknowledgement]:
+        """Return the existing terminal acknowledgement for a txn, if any."""
+        result = await self._db.execute(
+            select(TransactionAcknowledgement)
+            .where(TransactionAcknowledgement.txn_id == txn_id)
+            .order_by(TransactionAcknowledgement.acted_at.desc())
+            .limit(1)
+        )
+        return result.scalar_one_or_none()
+
+    async def _lookup_node_by_ufid(self, ufid: str) -> NodeRegistry:
+        result = await self._db.execute(
+            select(NodeRegistry).where(NodeRegistry.ufid == ufid)
+        )
+        node = result.scalar_one_or_none()
+        if node is None:
+            raise _bad("UNREGISTERED_FIRM",
+                       f"No firm with UFID {ufid}", field="to_ufid",
+                       http=status.HTTP_404_NOT_FOUND)
+        return node
+
+    async def _validate_return_reference(
+        self,
+        *,
+        original_txn_id: str,
+        from_node_id: str,
+        to_node_id: str,
+        batch_id: str,
+    ) -> None:
+        """If a return references an outward txn, verify it lines up."""
+        ref = await self._db.get(TransactionLog, original_txn_id)
+        if ref is None or ref.txn_type != TxnTypeEnum.SALE:
+            raise _bad("INVALID_REFERENCE",
+                       "original_txn_id does not point to a SALE",
+                       field="original_txn_id")
+        if (ref.from_node_id != from_node_id
+                or ref.to_node_id != to_node_id
+                or ref.batch_id != batch_id):
+            raise _bad("REFERENCE_MISMATCH",
+                       "Reference txn nodes/batch do not match this return",
+                       field="original_txn_id")
+
+    async def _fetch_txn_response(self, txn_id: str) -> TransactionResponse:
+        """
+        Re-query a transaction with all relationships eager-loaded so we can
+        build a TransactionResponse without triggering async lazy-loads.
+        """
+        result = await self._db.execute(
+            select(TransactionLog)
+            .options(
+                selectinload(TransactionLog.acknowledgements),
+                selectinload(TransactionLog.from_node),
+                selectinload(TransactionLog.to_node),
+                selectinload(TransactionLog.batch),
+            )
+            .where(TransactionLog.txn_id == txn_id)
+        )
+        txn = result.scalar_one()
+        drug_map = await self._drug_name_map({txn.drug_code})
+        return self._to_txn_response(txn, drug_map)
+
+    async def _drug_name_map(self, drug_codes: Iterable[str]) -> dict[str, ProductMaster]:
+        codes = list(drug_codes)
+        if not codes:
+            return {}
+        rows = (
+            await self._db.execute(
+                select(ProductMaster).where(ProductMaster.drug_code.in_(codes))
+            )
+        ).scalars().all()
+        return {p.drug_code: p for p in rows}
+
+    async def _initiated_qty_by_batch(
+        self, *, node_id: str, side: str
+    ) -> dict[str, int]:
+        """
+        Sum of INITIATED qty per batch for either inbound (side='to') or
+        outbound (side='from') transactions for this node.
+
+        Used to render in-transit columns on the stock ledger view. Only
+        rows with NO terminal acknowledgement are counted.
+        """
+        col = (
+            TransactionLog.to_node_id if side == "to"
+            else TransactionLog.from_node_id
+        )
+        # Outer join the ack table; INITIATED == ack row absent.
+        stmt = (
+            select(TransactionLog.batch_id, func.sum(TransactionLog.qty))
+            .outerjoin(
+                TransactionAcknowledgement,
+                TransactionAcknowledgement.txn_id == TransactionLog.txn_id,
+            )
+            .where(
+                col == node_id,
+                TransactionAcknowledgement.ack_id.is_(None),
+            )
+            .group_by(TransactionLog.batch_id)
+        )
+        rows = (await self._db.execute(stmt)).all()
+        return {batch_id: int(qty) for batch_id, qty in rows}
+
+    @staticmethod
+    def _compose_return_note(
+        code: ReturnReasonCodeEnum, free_note: Optional[str]
+    ) -> str:
+        head = f"[RETURN_REASON:{code.value}]"
+        return f"{head} {free_note}" if free_note else head
+
+    # ── Response shaping ────────────────────────────────────────────────
+
+    @staticmethod
+    def _to_batch_response(
+        batch: BatchRegistry,
+        drug: ProductMaster,
+        qty_in_hand: int,
+    ) -> BatchResponse:
+        return BatchResponse(
+            batch_id=batch.batch_id,
+            manufacturer_id=batch.manufacturer_id,
+            drug_code=batch.drug_code,
+            drug_generic_name=drug.generic_name if drug else None,
+            drug_schedule=drug.schedule_class if drug else None,
+            batch_no=batch.batch_no,
+            brand_name=batch.brand_name,
+            mfg_date=batch.mfg_date,
+            expiry_date=batch.expiry_date,
+            qty_produced=batch.qty_produced,
+            qty_released=batch.qty_released,
+            qty_destroyed=batch.qty_destroyed,
+            qty_in_hand=qty_in_hand,
+            is_expired=batch.expiry_date < date.today(),
+            created_at=batch.created_at,
+        )
+
+    @staticmethod
+    def _to_txn_response(
+        txn: TransactionLog,
+        drug_map: dict[str, ProductMaster],
+    ) -> TransactionResponse:
+        # Latest acknowledgement (if any) determines effective status.
+        latest = (
+            sorted(txn.acknowledgements, key=lambda a: a.acted_at)[-1]
+            if txn.acknowledgements else None
+        )
+        effective_status = latest.new_status if latest else TxnStatusEnum.INITIATED
+        drug = drug_map.get(txn.drug_code)
+        return TransactionResponse(
+            txn_id=txn.txn_id,
+            txn_type=txn.txn_type,
+            status=effective_status,
+            from_node_id=txn.from_node_id,
+            from_ufid=txn.from_node.ufid if txn.from_node else None,
+            from_trade_name=txn.from_node.trade_name if txn.from_node else None,
+            to_node_id=txn.to_node_id,
+            to_ufid=txn.to_node.ufid if txn.to_node else None,
+            to_trade_name=txn.to_node.trade_name if txn.to_node else None,
+            batch_id=txn.batch_id,
+            batch_no=txn.batch.batch_no if txn.batch else None,
+            drug_code=txn.drug_code,
+            drug_generic_name=drug.generic_name if drug else None,
+            qty=txn.qty,
+            invoice_no=txn.invoice_no,
+            invoice_date=txn.invoice_date,
+            challan_ref=txn.challan_ref,
+            original_txn_id=txn.original_txn_id,
+            reason_note=txn.reason_note,
+            logged_by=txn.logged_by,
+            logged_at=txn.logged_at,
+            latest_acknowledgement=(
+                AcknowledgementResponse.model_validate(latest)
+                if latest is not None else None
+            ),
+        )

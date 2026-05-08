@@ -34,10 +34,42 @@ class TxnTypeEnum(str, enum.Enum):
 
 
 class TxnStatusEnum(str, enum.Enum):
-    INITIATED   = "INITIATED"   # Sender logged; awaiting receiver confirmation
-    CONFIRMED   = "CONFIRMED"   # Receiver confirmed receipt
-    REJECTED    = "REJECTED"    # Receiver rejected
-    COMPLETED   = "COMPLETED"   # Fully reconciled
+    """
+    Two-phase escrow lifecycle for every drug movement.
+
+    On INITIATED  → sender's stock is decremented; goods in transit; receiver
+                    not yet credited.
+    On CONFIRMED  → receiver accepted; receiver's stock credited.
+    On REJECTED   → receiver refused; sender's stock auto-reverted.
+    On CANCELLED  → sender retracted before receiver acted; sender's stock
+                    auto-reverted.
+    """
+    INITIATED   = "INITIATED"
+    CONFIRMED   = "CONFIRMED"
+    REJECTED    = "REJECTED"
+    CANCELLED   = "CANCELLED"
+
+
+class AckReasonCodeEnum(str, enum.Enum):
+    """Reason codes recorded on REJECTED / CANCELLED acknowledgement rows."""
+    NEVER_RECEIVED      = "NEVER_RECEIVED"      # Receiver: shipment never arrived
+    DAMAGED             = "DAMAGED"             # Goods damaged in transit
+    WRONG_BATCH         = "WRONG_BATCH"         # Mismatch vs invoice
+    WRONG_QTY           = "WRONG_QTY"           # Quantity mismatch
+    EXPIRED             = "EXPIRED"             # Past expiry on arrival
+    DUPLICATE           = "DUPLICATE"           # Duplicate of a prior shipment
+    DATA_ENTRY_ERROR    = "DATA_ENTRY_ERROR"    # Sender: typo / wrong destination
+    OTHER               = "OTHER"
+
+
+class ReturnReasonCodeEnum(str, enum.Enum):
+    """Reason codes for why a downstream node is returning stock upstream."""
+    EXPIRED             = "EXPIRED"
+    DAMAGED             = "DAMAGED"
+    WRONG_SHIPMENT      = "WRONG_SHIPMENT"
+    OVERSTOCK           = "OVERSTOCK"
+    QUALITY_ISSUE       = "QUALITY_ISSUE"
+    OTHER               = "OTHER"
 
 
 class AuditActionEnum(str, enum.Enum):

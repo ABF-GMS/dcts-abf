@@ -1,0 +1,139 @@
+import { apiGet, apiPost } from "@/lib/api"
+import type {
+  AckReasonCode,
+  BatchSummary,
+  FirmLookupSummary,
+  InventoryTransaction,
+  ReturnReasonCode,
+  StockLedgerRow,
+  TxnStatus,
+  TxnType,
+} from "@/types"
+
+// ─── Batches ──────────────────────────────────────────────────────────────
+
+export interface BatchRegisterPayload {
+  drug_code: string
+  batch_no: string
+  brand_name?: string | null
+  mfg_date: string
+  expiry_date: string
+  qty_produced: number
+}
+
+export const inventoryApi = {
+  // batches
+  listBatches: () => apiGet<BatchSummary[]>("/v1/inventory/batches"),
+  registerBatch: (body: BatchRegisterPayload) =>
+    apiPost<BatchSummary>("/v1/inventory/batches", body),
+
+  // outward dispatch
+  dispatchOutward: (body: {
+    to_ufid: string
+    batch_id: string
+    qty: number
+    invoice_no: string
+    invoice_date: string
+    challan_ref?: string | null
+    reason_note?: string | null
+  }) => apiPost<InventoryTransaction>("/v1/inventory/transactions/outward", body),
+
+  // returns
+  initiateReturn: (body: {
+    to_ufid: string
+    batch_id: string
+    qty: number
+    invoice_no: string
+    invoice_date: string
+    return_reason_code: ReturnReasonCode
+    reason_note?: string | null
+    original_txn_id?: string | null
+  }) => apiPost<InventoryTransaction>("/v1/inventory/transactions/return", body),
+
+  // acknowledgement
+  accept: (txnId: string, body?: { note?: string | null }) =>
+    apiPost<InventoryTransaction>(
+      `/v1/inventory/transactions/${txnId}/accept`,
+      body ?? {},
+    ),
+  reject: (
+    txnId: string,
+    body: { reason_code: AckReasonCode; note?: string | null },
+  ) =>
+    apiPost<InventoryTransaction>(
+      `/v1/inventory/transactions/${txnId}/reject`,
+      body,
+    ),
+  cancel: (
+    txnId: string,
+    body: { reason_code: AckReasonCode; note?: string | null },
+  ) =>
+    apiPost<InventoryTransaction>(
+      `/v1/inventory/transactions/${txnId}/cancel`,
+      body,
+    ),
+
+  // reads
+  listTransactions: (params?: {
+    direction?: "inbound" | "outbound"
+    txn_type?: TxnType
+    status?: TxnStatus
+    limit?: number
+    offset?: number
+  }) => {
+    const qs = new URLSearchParams()
+    if (params?.direction) qs.set("direction", params.direction)
+    if (params?.txn_type) qs.set("txn_type", params.txn_type)
+    if (params?.status) qs.set("status", params.status)
+    if (params?.limit) qs.set("limit", String(params.limit))
+    if (params?.offset) qs.set("offset", String(params.offset))
+    const tail = qs.toString() ? `?${qs}` : ""
+    return apiGet<InventoryTransaction[]>(`/v1/inventory/transactions${tail}`)
+  },
+  getStock: () => apiGet<StockLedgerRow[]>("/v1/inventory/stock"),
+  listProducts: () =>
+    apiGet<
+      {
+        drug_code: string
+        generic_name: string
+        brand_name: string | null
+        formulation: string
+        strength: string
+        pack_size: string | null
+        schedule_class: "H" | "H1" | "X"
+      }[]
+    >("/v1/inventory/products"),
+  lookupFirm: (ufid: string) =>
+    apiGet<FirmLookupSummary>(
+      `/v1/inventory/firms/lookup?ufid=${encodeURIComponent(ufid)}`,
+    ),
+}
+
+// ─── Display helpers ─────────────────────────────────────────────────────
+
+export const ACK_REASON_LABELS: Record<AckReasonCode, string> = {
+  NEVER_RECEIVED: "Shipment never received",
+  DAMAGED: "Damaged in transit",
+  WRONG_BATCH: "Wrong batch / mismatch with invoice",
+  WRONG_QTY: "Quantity mismatch",
+  EXPIRED: "Past expiry on arrival",
+  DUPLICATE: "Duplicate of a prior shipment",
+  DATA_ENTRY_ERROR: "Data entry error / typo",
+  OTHER: "Other",
+}
+
+export const RETURN_REASON_LABELS: Record<ReturnReasonCode, string> = {
+  EXPIRED: "Expired stock",
+  DAMAGED: "Damaged",
+  WRONG_SHIPMENT: "Wrong shipment",
+  OVERSTOCK: "Overstock",
+  QUALITY_ISSUE: "Quality issue",
+  OTHER: "Other",
+}
+
+export const TXN_STATUS_LABELS: Record<TxnStatus, string> = {
+  INITIATED: "In transit",
+  CONFIRMED: "Accepted",
+  REJECTED: "Rejected",
+  CANCELLED: "Cancelled",
+}

@@ -1,0 +1,206 @@
+"""
+Pydantic schemas for the inventory flow:
+  • Batch registration (Manufacturer)
+  • Outward dispatch (Manufacturer → C&F)
+  • Acknowledgement (accept / reject by receiver, cancel by sender)
+  • Returns (C&F → Manufacturer, two-phase)
+  • Stock ledger view
+  • Transaction listing
+"""
+from datetime import date, datetime
+from typing import Optional
+
+from pydantic import BaseModel, Field, model_validator
+
+from models.enums import (
+    AckReasonCodeEnum,
+    NodeTypeEnum,
+    ReturnReasonCodeEnum,
+    ScheduleClassEnum,
+    TxnStatusEnum,
+    TxnTypeEnum,
+)
+
+
+# ── Batch ────────────────────────────────────────────────────────────────────
+
+class BatchRegisterRequest(BaseModel):
+    """Manufacturer creates a new production batch."""
+    drug_code: str = Field(min_length=1, max_length=20)
+    batch_no: str = Field(min_length=1, max_length=100,
+                          description="Manufacturer's internal batch number")
+    brand_name: Optional[str] = Field(default=None, max_length=255)
+    mfg_date: date
+    expiry_date: date
+    qty_produced: int = Field(gt=0, description="Number of individual units (tablets / vials)")
+
+    @model_validator(mode="after")
+    def _expiry_after_mfg(self) -> "BatchRegisterRequest":
+        if self.expiry_date <= self.mfg_date:
+            raise ValueError("expiry_date must be after mfg_date")
+        return self
+
+
+class BatchResponse(BaseModel):
+    batch_id: str
+    manufacturer_id: str
+    drug_code: str
+    drug_generic_name: Optional[str] = None
+    drug_schedule: Optional[ScheduleClassEnum] = None
+    batch_no: str
+    brand_name: Optional[str]
+    mfg_date: date
+    expiry_date: date
+    qty_produced: int
+    qty_released: int
+    qty_destroyed: int
+    qty_in_hand: int = Field(description="Current units still on the manufacturer's ledger")
+    is_expired: bool
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+# ── Outward dispatch ─────────────────────────────────────────────────────────
+
+class OutwardDispatchRequest(BaseModel):
+    """Manufacturer sends a batch (or part of it) to a C&F agent."""
+    to_ufid: str = Field(
+        description="UFID of the destination C&F agent",
+        min_length=3, max_length=50,
+    )
+    batch_id: str = Field(min_length=1, max_length=36)
+    qty: int = Field(gt=0, description="Units to dispatch")
+    invoice_no: str = Field(min_length=1, max_length=100)
+    invoice_date: date
+    challan_ref: Optional[str] = Field(default=None, max_length=100)
+    reason_note: Optional[str] = Field(default=None, max_length=2000)
+
+
+# ── Returns ──────────────────────────────────────────────────────────────────
+
+class ReturnInitiateRequest(BaseModel):
+    """C&F sends stock back to the manufacturer (full or partial)."""
+    to_ufid: str = Field(
+        description="UFID of the manufacturer to return to",
+        min_length=3, max_length=50,
+    )
+    batch_id: str = Field(min_length=1, max_length=36)
+    qty: int = Field(gt=0, description="Units being returned")
+    invoice_no: str = Field(min_length=1, max_length=100,
+                            description="Return-document reference (debit note / return invoice)")
+    invoice_date: date
+    return_reason_code: ReturnReasonCodeEnum
+    reason_note: Optional[str] = Field(default=None, max_length=2000)
+    original_txn_id: Optional[str] = Field(
+        default=None, max_length=36,
+        description="Optional reference to a specific outward txn being returned against",
+    )
+
+
+# ── Acknowledgement (receiver-side: accept / reject; sender-side: cancel) ────
+
+class AcceptRequest(BaseModel):
+    """Receiver confirms they got the goods. No reason needed."""
+    note: Optional[str] = Field(default=None, max_length=2000)
+
+
+class RejectRequest(BaseModel):
+    """Receiver refuses the shipment. Reason code required."""
+    reason_code: AckReasonCodeEnum
+    note: Optional[str] = Field(default=None, max_length=2000)
+
+
+class CancelRequest(BaseModel):
+    """Sender retracts a shipment before the receiver has acted."""
+    reason_code: AckReasonCodeEnum
+    note: Optional[str] = Field(default=None, max_length=2000)
+
+
+# ── Acknowledgement view ─────────────────────────────────────────────────────
+
+class AcknowledgementResponse(BaseModel):
+    ack_id: str
+    txn_id: str
+    new_status: TxnStatusEnum
+    acted_by_node_id: str
+    acted_by_ufid: Optional[str] = None
+    acted_at: datetime
+    reason_code: Optional[AckReasonCodeEnum]
+    reason_note: Optional[str]
+
+    model_config = {"from_attributes": True}
+
+
+# ── Transaction view ─────────────────────────────────────────────────────────
+
+class TransactionResponse(BaseModel):
+    txn_id: str
+    txn_type: TxnTypeEnum
+    status: TxnStatusEnum
+
+    from_node_id: str
+    from_ufid: Optional[str] = None
+    from_trade_name: Optional[str] = None
+
+    to_node_id: str
+    to_ufid: Optional[str] = None
+    to_trade_name: Optional[str] = None
+
+    batch_id: str
+    batch_no: Optional[str] = None
+    drug_code: str
+    drug_generic_name: Optional[str] = None
+
+    qty: int
+    invoice_no: str
+    invoice_date: date
+    challan_ref: Optional[str]
+
+    original_txn_id: Optional[str]
+    reason_note: Optional[str]
+
+    logged_by: str
+    logged_at: datetime
+
+    latest_acknowledgement: Optional[AcknowledgementResponse] = None
+
+    model_config = {"from_attributes": True}
+
+
+# ── Stock ledger view ────────────────────────────────────────────────────────
+
+class StockLedgerEntry(BaseModel):
+    ledger_id: str
+    node_id: str
+    batch_id: str
+    batch_no: str
+    drug_code: str
+    drug_generic_name: str
+    drug_schedule: ScheduleClassEnum
+    expiry_date: date
+    qty_in_hand: int
+    qty_in_transit_in: int = Field(
+        description="Units headed to this node from upstream (INITIATED inbound)",
+    )
+    qty_in_transit_out: int = Field(
+        description="Units this node has dispatched but receiver has not acted (INITIATED outbound)",
+    )
+    last_updated: datetime
+    is_expired: bool
+
+    model_config = {"from_attributes": True}
+
+
+# ── Firm lookup (used by autocomplete on dispatch / return forms) ────────────
+
+class FirmLookupResponse(BaseModel):
+    node_id: str
+    ufid: Optional[str]
+    trade_name: str
+    legal_name: str
+    node_type: NodeTypeEnum
+    district: str
+    state: str
+
+    model_config = {"from_attributes": True}

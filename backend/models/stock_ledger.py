@@ -59,8 +59,13 @@ class StockLedger(Base):
         ForeignKey("transaction_log.txn_id", ondelete="RESTRICT"),
         nullable=True,
     )
+    # Mapped to DB column `updated_at` (created in initial migration). The
+    # attribute is named last_updated for semantic clarity — this column is
+    # written explicitly by the inventory service on every ledger movement,
+    # not an auto-onupdate timestamp.
     last_updated: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False
+        "updated_at",
+        DateTime(timezone=True), nullable=False,
     )
 
     # ── Relationships ────────────────────────────────────────

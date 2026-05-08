@@ -5,6 +5,8 @@ from .enums import (
     ScheduleClassEnum,
     TxnTypeEnum,
     TxnStatusEnum,
+    AckReasonCodeEnum,
+    ReturnReasonCodeEnum,
     AuditActionEnum,
     DocVerificationStatusEnum,
     GstinVerificationStatusEnum,
@@ -15,6 +17,7 @@ from .firm_premise_photo import FirmPremisePhoto
 from .product_master import ProductMaster
 from .batch_registry import BatchRegistry
 from .transaction_log import TransactionLog
+from .transaction_acknowledgement import TransactionAcknowledgement
 from .stock_ledger import StockLedger
 from .audit_log import AuditLog
 
@@ -26,6 +29,8 @@ __all__ = [
     "ScheduleClassEnum",
     "TxnTypeEnum",
     "TxnStatusEnum",
+    "AckReasonCodeEnum",
+    "ReturnReasonCodeEnum",
     "AuditActionEnum",
     "DocVerificationStatusEnum",
     "GstinVerificationStatusEnum",
@@ -35,6 +40,7 @@ __all__ = [
     "ProductMaster",
     "BatchRegistry",
     "TransactionLog",
+    "TransactionAcknowledgement",
     "StockLedger",
     "AuditLog",
 ]

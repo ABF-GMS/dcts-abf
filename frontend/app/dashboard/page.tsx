@@ -4,7 +4,7 @@ import { useEffect } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useQuery } from "@tanstack/react-query"
-import { Clock, CheckCircle2, XCircle, LogOut, Shield, RefreshCw } from "lucide-react"
+import { Clock, CheckCircle2, XCircle, LogOut, Shield, RefreshCw, Boxes } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -195,6 +195,30 @@ export default function DashboardPage() {
 
         {/* Status banner */}
         <StatusBanner status={profile.status} rejectionReason={profile.rejection_reason} />
+
+        {/* Inventory entry point — only when approved */}
+        {profile.status === "APPROVED" && (
+          <Card>
+            <CardContent className="p-5 flex items-center justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-lg bg-slate-900 flex items-center justify-center shrink-0">
+                  <Boxes className="w-4 h-4 text-white" />
+                </div>
+                <div>
+                  <p className="font-medium text-sm">Inventory</p>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    {profile.node_type === "MANUFACTURER"
+                      ? "Register batches, dispatch to C&F agents, and track stock."
+                      : "Receive shipments, return stock, and track holdings."}
+                  </p>
+                </div>
+              </div>
+              <Link href="/dashboard/inventory">
+                <Button size="sm">Open</Button>
+              </Link>
+            </CardContent>
+          </Card>
+        )}
 
         {/* Firm details */}
         <Card>

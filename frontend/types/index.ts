@@ -132,3 +132,106 @@ export interface AuthTokens {
   token_type: string
   expires_in: number
 }
+
+// ─── Inventory ─────────────────────────────────────────────────────────────
+
+export type TxnType = "SALE" | "TRANSFER" | "RETURN" | "ADJUSTMENT"
+export type TxnStatus = "INITIATED" | "CONFIRMED" | "REJECTED" | "CANCELLED"
+
+export type AckReasonCode =
+  | "NEVER_RECEIVED"
+  | "DAMAGED"
+  | "WRONG_BATCH"
+  | "WRONG_QTY"
+  | "EXPIRED"
+  | "DUPLICATE"
+  | "DATA_ENTRY_ERROR"
+  | "OTHER"
+
+export type ReturnReasonCode =
+  | "EXPIRED"
+  | "DAMAGED"
+  | "WRONG_SHIPMENT"
+  | "OVERSTOCK"
+  | "QUALITY_ISSUE"
+  | "OTHER"
+
+export interface BatchSummary {
+  batch_id: string
+  manufacturer_id: string
+  drug_code: string
+  drug_generic_name: string | null
+  drug_schedule: ScheduleClass | null
+  batch_no: string
+  brand_name: string | null
+  mfg_date: string
+  expiry_date: string
+  qty_produced: number
+  qty_released: number
+  qty_destroyed: number
+  qty_in_hand: number
+  is_expired: boolean
+  created_at: string
+}
+
+export interface AcknowledgementSummary {
+  ack_id: string
+  txn_id: string
+  new_status: TxnStatus
+  acted_by_node_id: string
+  acted_by_ufid: string | null
+  acted_at: string
+  reason_code: AckReasonCode | null
+  reason_note: string | null
+}
+
+export interface InventoryTransaction {
+  txn_id: string
+  txn_type: TxnType
+  status: TxnStatus
+  from_node_id: string
+  from_ufid: string | null
+  from_trade_name: string | null
+  to_node_id: string
+  to_ufid: string | null
+  to_trade_name: string | null
+  batch_id: string
+  batch_no: string | null
+  drug_code: string
+  drug_generic_name: string | null
+  qty: number
+  invoice_no: string
+  invoice_date: string
+  challan_ref: string | null
+  original_txn_id: string | null
+  reason_note: string | null
+  logged_by: string
+  logged_at: string
+  latest_acknowledgement: AcknowledgementSummary | null
+}
+
+export interface StockLedgerRow {
+  ledger_id: string
+  node_id: string
+  batch_id: string
+  batch_no: string
+  drug_code: string
+  drug_generic_name: string
+  drug_schedule: ScheduleClass
+  expiry_date: string
+  qty_in_hand: number
+  qty_in_transit_in: number
+  qty_in_transit_out: number
+  last_updated: string
+  is_expired: boolean
+}
+
+export interface FirmLookupSummary {
+  node_id: string
+  ufid: string | null
+  trade_name: string
+  legal_name: string
+  node_type: NodeType
+  district: string
+  state: string
+}
