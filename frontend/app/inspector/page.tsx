@@ -19,7 +19,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useAuthStore } from "@/store/auth"
 import { api, apiGet, apiPost, apiPut } from "@/lib/api"
 import type {
-  FirmListItem, FirmListResponse, NodeStatus, NodeType,
+  FirmListItem, FirmListResponse, GstinVerificationStatus, NodeStatus, NodeType,
   Formulation, FormulationListResponse, ScheduleClass,
 } from "@/types"
 
@@ -105,6 +105,46 @@ function ScheduleBadge({ cls }: { cls: ScheduleClass }) {
   if (cls === "X") return <Badge className="bg-red-100 text-red-800 hover:bg-red-100">X</Badge>
   if (cls === "H1") return <Badge className="bg-orange-100 text-orange-800 hover:bg-orange-100">H1</Badge>
   return <Badge variant="outline">H</Badge>
+}
+
+// ─── GSTIN verification badge ─────────────────────────────────────────────────
+
+function GstinVerificationBadge({ verificationStatus, notes }: {
+  verificationStatus: GstinVerificationStatus
+  notes: string | null
+}) {
+  const title = notes ?? verificationStatus
+  if (verificationStatus === "VERIFIED") return (
+    <span title={title} className="inline-flex items-center gap-1 text-xs font-medium text-green-700">
+      <CheckCircle2 className="h-3.5 w-3.5" /> Verified
+    </span>
+  )
+  if (verificationStatus === "MISMATCH") return (
+    <span title={title} className="inline-flex items-center gap-1 text-xs font-medium text-amber-700">
+      <AlertCircle className="h-3.5 w-3.5" /> Name mismatch
+    </span>
+  )
+  if (verificationStatus === "INACTIVE") return (
+    <span title={title} className="inline-flex items-center gap-1 text-xs font-medium text-red-700">
+      <XCircle className="h-3.5 w-3.5" /> Inactive
+    </span>
+  )
+  if (verificationStatus === "NOT_FOUND") return (
+    <span title={title} className="inline-flex items-center gap-1 text-xs font-medium text-red-700">
+      <XCircle className="h-3.5 w-3.5" /> Not found
+    </span>
+  )
+  if (verificationStatus === "UNAVAILABLE") return (
+    <span title={title} className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground">
+      <AlertCircle className="h-3.5 w-3.5" /> Unavailable
+    </span>
+  )
+  // PENDING
+  return (
+    <span title={title} className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground">
+      <Clock className="h-3.5 w-3.5" /> Pending
+    </span>
+  )
 }
 
 // ─── Document link ────────────────────────────────────────────────────────────
@@ -365,6 +405,15 @@ function FirmDetailRow({ firm }: { firm: FirmListItem }) {
     onError: (err: Error) => { toast.error(err.message); setShowApproveConfirm(false) },
   })
 
+  const reverifyMutation = useMutation({
+    mutationFn: async () => apiPost(`/v1/inspector/firms/${firm.node_id}/reverify-gstin`, {}),
+    onSuccess: () => {
+      toast.success("GSTIN re-verification complete")
+      queryClient.invalidateQueries({ queryKey: ["inspector-firms"] })
+    },
+    onError: (err: Error) => toast.error(err.message),
+  })
+
   const isPending = firm.status === "PENDING"
 
   return (
@@ -387,6 +436,20 @@ function FirmDetailRow({ firm }: { firm: FirmListItem }) {
             <span className="font-medium">Rejection reason: </span>{firm.rejection_reason}
           </div>
         )}
+
+        <div className="space-y-1.5">
+          <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">GSTIN verification</p>
+          <div className="flex items-center gap-3">
+            <span className="font-mono text-xs">{firm.gstin}</span>
+            <GstinVerificationBadge
+              verificationStatus={firm.gstin_verification_status}
+              notes={firm.gstin_verification_notes}
+            />
+          </div>
+          {firm.gstin_verification_notes && (
+            <p className="text-xs text-muted-foreground">{firm.gstin_verification_notes}</p>
+          )}
+        </div>
 
         <div className="space-y-1.5">
           <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Documents</p>
@@ -431,6 +494,14 @@ function FirmDetailRow({ firm }: { firm: FirmListItem }) {
         <div className="flex flex-wrap gap-2 pt-1">
           <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setShowEdit(true)}>
             <Pencil className="h-3 w-3 mr-1" /> Edit
+          </Button>
+          <Button size="sm" variant="outline" className="h-7 text-xs"
+            disabled={reverifyMutation.isPending}
+            onClick={() => reverifyMutation.mutate()}>
+            {reverifyMutation.isPending
+              ? <RefreshCw className="h-3 w-3 mr-1 animate-spin" />
+              : <RefreshCw className="h-3 w-3 mr-1" />}
+            Re-verify GSTIN
           </Button>
           {isPending && (
             <>

@@ -42,6 +42,7 @@ import {
   RETURN_REASON_LABELS,
   TXN_STATUS_LABELS,
 } from "@/lib/inventory"
+import { uploadTxnDoc } from "@/lib/manufacturer"
 import type {
   AckReasonCode,
   BatchSummary,
@@ -864,10 +865,19 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
     challan_ref: "",
     reason_note: "",
   })
+  const [invoiceFile, setInvoiceFile] = useState<File | null>(null)
+  const [ewayFile, setEwayFile] = useState<File | null>(null)
+  const [uploading, setUploading] = useState(false)
 
   const batches = useQuery<BatchSummary[]>({
     queryKey: ["inventory", "batches"],
     queryFn: () => inventoryApi.listBatches(),
+    enabled: open,
+  })
+
+  const approvedAgents = useQuery({
+    queryKey: ["cf-agents", "approved"],
+    queryFn: () => inventoryApi.listApprovedCfAgents(),
     enabled: open,
   })
 
@@ -878,9 +888,30 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
     retry: false,
   })
 
+  const resetForm = () => {
+    setForm({
+      to_ufid: "",
+      batch_id: "",
+      qty: "",
+      invoice_no: "",
+      invoice_date: new Date().toISOString().slice(0, 10),
+      challan_ref: "",
+      reason_note: "",
+    })
+    setInvoiceFile(null)
+    setEwayFile(null)
+  }
+
   const submit = useMutation({
-    mutationFn: () =>
-      inventoryApi.dispatchOutward({
+    mutationFn: async () => {
+      if (!invoiceFile) throw new Error("Invoice document is required")
+      setUploading(true)
+      const [invoiceKey, ewayKey] = await Promise.all([
+        uploadTxnDoc(invoiceFile, "invoice"),
+        ewayFile ? uploadTxnDoc(ewayFile, "eway_bill") : Promise.resolve(null),
+      ])
+      setUploading(false)
+      return inventoryApi.dispatchOutward({
         to_ufid: form.to_ufid.trim(),
         batch_id: form.batch_id,
         qty: Number(form.qty),
@@ -888,23 +919,21 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
         invoice_date: form.invoice_date,
         challan_ref: form.challan_ref.trim() || null,
         reason_note: form.reason_note.trim() || null,
-      }),
+        invoice_doc_s3_key: invoiceKey,
+        eway_bill_s3_key: ewayKey,
+      })
+    },
     onSuccess: () => {
       toast.success("Dispatch logged — awaiting C&F acknowledgement")
       setOpen(false)
-      setForm({
-        to_ufid: "",
-        batch_id: "",
-        qty: "",
-        invoice_no: "",
-        invoice_date: new Date().toISOString().slice(0, 10),
-        challan_ref: "",
-        reason_note: "",
-      })
+      resetForm()
       qc.invalidateQueries({ queryKey: ["inventory"] })
       refetch()
     },
-    onError: (e) => toast.error(getApiErrorMessage(e)),
+    onError: (e: Error) => {
+      setUploading(false)
+      toast.error(e.message)
+    },
   })
 
   const selectedBatch = batches.data?.find((b) => b.batch_id === form.batch_id)
@@ -914,6 +943,7 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
     Number(form.qty) > 0 &&
     form.invoice_no.trim() &&
     form.invoice_date &&
+    invoiceFile &&
     (selectedBatch ? selectedBatch.qty_in_hand >= Number(form.qty) : true)
 
   if (!open) {
@@ -933,6 +963,25 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
       <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div>
           <Label>Destination C&F (UFID)</Label>
+          {/* Quick-pick from all approved C&F agents in the system */}
+          {(approvedAgents.data?.length ?? 0) > 0 && (
+            <div className="flex flex-wrap gap-1 mb-1.5 mt-1">
+              {approvedAgents.data!.map((a) => (
+                <button
+                  key={a.node_id}
+                  type="button"
+                  onClick={() => setForm({ ...form, to_ufid: a.ufid ?? "" })}
+                  className={`text-xs px-2 py-0.5 rounded border transition-colors ${
+                    form.to_ufid === a.ufid
+                      ? "bg-slate-900 text-white border-slate-900"
+                      : "bg-white text-slate-700 border-slate-300 hover:border-slate-500"
+                  }`}
+                >
+                  {a.trade_name}
+                </button>
+              ))}
+            </div>
+          )}
           <Input
             value={form.to_ufid}
             onChange={(e) => setForm({ ...form, to_ufid: e.target.value })}
@@ -1003,6 +1052,35 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
             onChange={(e) => setForm({ ...form, challan_ref: e.target.value })}
           />
         </div>
+        <div>
+          <Label>
+            Invoice document <span className="text-red-500">*</span>
+          </Label>
+          <input
+            type="file"
+            accept="application/pdf,image/jpeg,image/jpg,image/png"
+            className="mt-1 block w-full text-sm text-muted-foreground file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border file:border-input file:text-sm file:cursor-pointer"
+            onChange={(e) => setInvoiceFile(e.target.files?.[0] ?? null)}
+          />
+          {invoiceFile && (
+            <p className="text-xs text-green-700 mt-1">✓ {invoiceFile.name}</p>
+          )}
+        </div>
+        <div>
+          <Label>E-way bill (optional)</Label>
+          <input
+            type="file"
+            accept="application/pdf,image/jpeg,image/jpg,image/png"
+            className="mt-1 block w-full text-sm text-muted-foreground file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border file:border-input file:text-sm file:cursor-pointer"
+            onChange={(e) => setEwayFile(e.target.files?.[0] ?? null)}
+          />
+          {ewayFile && (
+            <p className="text-xs text-green-700 mt-1">✓ {ewayFile.name}</p>
+          )}
+          <p className="text-xs text-muted-foreground mt-1">
+            Not required for shipments below ₹50,000
+          </p>
+        </div>
         <div className="md:col-span-2">
           <Label>Note (optional)</Label>
           <Textarea
@@ -1011,14 +1089,14 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
           />
         </div>
         <div className="md:col-span-2 flex justify-end gap-2">
-          <Button variant="ghost" onClick={() => setOpen(false)}>
+          <Button variant="ghost" onClick={() => { setOpen(false); resetForm() }} disabled={submit.isPending || uploading}>
             Cancel
           </Button>
           <Button
             onClick={() => submit.mutate()}
-            disabled={!formValid || submit.isPending}
+            disabled={!formValid || submit.isPending || uploading}
           >
-            {submit.isPending ? "Logging…" : "Log dispatch"}
+            {uploading ? "Uploading docs…" : submit.isPending ? "Logging…" : "Log dispatch"}
           </Button>
         </div>
       </CardContent>

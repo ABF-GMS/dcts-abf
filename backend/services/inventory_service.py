@@ -257,6 +257,8 @@ class InventoryService:
             challan_ref=payload.challan_ref,
             reason_note=payload.reason_note,
             original_txn_id=None,
+            invoice_doc_s3_key=payload.invoice_doc_s3_key,
+            eway_bill_s3_key=payload.eway_bill_s3_key,
             update_qty_released_delta=+payload.qty,
             request=request,
         )
@@ -328,6 +330,8 @@ class InventoryService:
             challan_ref=None,
             reason_note=composed_note,
             original_txn_id=payload.original_txn_id,
+            invoice_doc_s3_key=None,
+            eway_bill_s3_key=None,
             update_qty_released_delta=0,  # finalised on CONFIRMED (see ack)
             request=request,
         )
@@ -482,6 +486,8 @@ class InventoryService:
         challan_ref: Optional[str],
         reason_note: Optional[str],
         original_txn_id: Optional[str],
+        invoice_doc_s3_key: Optional[str],
+        eway_bill_s3_key: Optional[str],
         update_qty_released_delta: int,
         request: Request,
     ) -> TransactionResponse:
@@ -528,6 +534,8 @@ class InventoryService:
             invoice_no=invoice_no,
             invoice_date=invoice_date,
             challan_ref=challan_ref,
+            invoice_doc_s3_key=invoice_doc_s3_key,
+            eway_bill_s3_key=eway_bill_s3_key,
             txn_type=txn_type,
             status=TxnStatusEnum.INITIATED,
             original_txn_id=original_txn_id,
@@ -957,6 +965,8 @@ class InventoryService:
             invoice_no=txn.invoice_no,
             invoice_date=txn.invoice_date,
             challan_ref=txn.challan_ref,
+            invoice_doc_s3_key=txn.invoice_doc_s3_key,
+            eway_bill_s3_key=txn.eway_bill_s3_key,
             original_txn_id=txn.original_txn_id,
             reason_note=txn.reason_note,
             logged_by=txn.logged_by,

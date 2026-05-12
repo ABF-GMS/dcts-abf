@@ -30,11 +30,13 @@ from schemas.inspector import (
     FormulationItem,
     FormulationListResponse,
     FormulationUpdate,
+    GstinReverifyResponse,
     InspectorApproveResponse,
     InspectorRejectResponse,
     RejectRequest,
 )
 from services.cognito_service import get_cognito_service
+from services.gstin_service import get_gstin_service
 from services.inspector_service import InspectorService
 from services.s3_service import get_s3_service
 from services.verification_runner import run_verifications
@@ -189,6 +191,53 @@ async def create_firm(
                             detail={"code": "REGISTRATION_ERROR", "message": str(exc)})
     background.add_task(run_verifications, result.node_id)
     return ApiResponse.ok(result)
+
+
+@router.post(
+    "/firms/{node_id}/reverify-gstin",
+    response_model=ApiResponse[GstinReverifyResponse],
+    summary="Re-run GSTIN verification for a firm",
+    description=(
+        "Calls the upstream GSTIN verification service immediately and updates "
+        "the firm's verification status. Returns UNAVAILABLE if the upstream is "
+        "not configured — the inspector can still approve the firm manually."
+    ),
+)
+async def reverify_gstin(
+    node_id: str,
+    inspector: NodeRegistry = _inspector_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    from sqlalchemy import select as sa_select
+    result = await db.execute(
+        sa_select(NodeRegistry).where(NodeRegistry.node_id == node_id)
+    )
+    node = result.scalar_one_or_none()
+    if not node:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "FIRM_NOT_FOUND", "message": f"No firm with id {node_id}"},
+        )
+
+    gstin_svc = get_gstin_service()
+    verification = await gstin_svc.verify(
+        gstin=node.gstin,
+        declared_legal_name=node.legal_name,
+    )
+    node.gstin_verification_status = verification.status
+    node.gstin_verification_notes = verification.notes
+    db.add(node)
+    await db.commit()
+    await db.refresh(node)
+
+    return ApiResponse.ok(
+        GstinReverifyResponse(
+            node_id=node.node_id,
+            gstin=node.gstin,
+            gstin_verification_status=node.gstin_verification_status,
+            gstin_verification_notes=node.gstin_verification_notes,
+        )
+    )
 
 
 @router.get(

@@ -4,7 +4,7 @@ import { useEffect } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useQuery } from "@tanstack/react-query"
-import { Clock, CheckCircle2, XCircle, LogOut, Shield, RefreshCw, Boxes } from "lucide-react"
+import { Clock, CheckCircle2, XCircle, LogOut, Shield, RefreshCw, Boxes, Users } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -215,6 +215,28 @@ export default function DashboardPage() {
               </div>
               <Link href="/dashboard/inventory">
                 <Button size="sm">Open</Button>
+              </Link>
+            </CardContent>
+          </Card>
+        )}
+
+        {/* C&F agents — manufacturer only, only when approved */}
+        {profile.status === "APPROVED" && profile.node_type === "MANUFACTURER" && (
+          <Card>
+            <CardContent className="p-5 flex items-center justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-lg bg-blue-700 flex items-center justify-center shrink-0">
+                  <Users className="w-4 h-4 text-white" />
+                </div>
+                <div>
+                  <p className="font-medium text-sm">C&F Agents</p>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    Register and manage C&F agents under your firm.
+                  </p>
+                </div>
+              </div>
+              <Link href="/dashboard/cf-agents">
+                <Button size="sm" variant="outline">Manage</Button>
               </Link>
             </CardContent>
           </Card>

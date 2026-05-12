@@ -117,3 +117,10 @@ class FormulationUpdate(BaseModel):
     pack_size: str | None = None
     schedule_class: ScheduleClassEnum | None = None
     controlled_flag: bool | None = None
+
+
+class GstinReverifyResponse(BaseModel):
+    node_id: str
+    gstin: str
+    gstin_verification_status: GstinVerificationStatusEnum
+    gstin_verification_notes: str | None

@@ -7,11 +7,12 @@ POST /v1/firms/documents/upload-url      Get a presigned S3 PUT URL for document
 """
 import logging
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.database import get_db
 from core.deps import get_current_node
+from models.enums import GstinVerificationStatusEnum
 from models.node_registry import NodeRegistry
 from schemas.common import ApiResponse
 from schemas.firms import (
@@ -20,11 +21,13 @@ from schemas.firms import (
     FirmRegisterResponse,
     FirmReapplyRequest,
     FirmReapplyResponse,
+    GstinCheckResponse,
     PresignedUrlRequest,
     PresignedUrlResponse,
 )
 from services.cognito_service import get_cognito_service
 from services.firm_service import FirmService
+from services.gstin_service import get_gstin_service
 from services.s3_service import get_s3_service
 from services.verification_runner import run_verifications
 
@@ -190,3 +193,28 @@ async def get_document_view_url(
             detail={"code": "VIEW_URL_ERROR", "message": str(exc)},
         ) from exc
     return ApiResponse.ok({"url": view_url, "expires_in": 300})
+
+
+@router.get(
+    "/gstin-check",
+    response_model=ApiResponse[GstinCheckResponse],
+    summary="Inline GSTIN verification (no auth required)",
+    description=(
+        "Called from the registration form to give real-time feedback. "
+        "Returns UNAVAILABLE if the upstream GSP is not configured — never blocks the form."
+    ),
+)
+async def gstin_check(
+    gstin: str = Query(min_length=15, max_length=15),
+    legal_name: str = Query(min_length=1),
+):
+    svc = get_gstin_service()
+    result = await svc.verify(gstin=gstin, declared_legal_name=legal_name)
+    registered_name = result.legal_name or result.trade_name
+    return ApiResponse.ok(
+        GstinCheckResponse(
+            status=result.status,
+            registered_name=registered_name,
+            notes=result.notes,
+        )
+    )

@@ -36,6 +36,8 @@ export const inventoryApi = {
     invoice_date: string
     challan_ref?: string | null
     reason_note?: string | null
+    invoice_doc_s3_key: string
+    eway_bill_s3_key?: string | null
   }) => apiPost<InventoryTransaction>("/v1/inventory/transactions/outward", body),
 
   // returns
@@ -107,6 +109,9 @@ export const inventoryApi = {
     apiGet<FirmLookupSummary>(
       `/v1/inventory/firms/lookup?ufid=${encodeURIComponent(ufid)}`,
     ),
+
+  listApprovedCfAgents: () =>
+    apiGet<FirmLookupSummary[]>("/v1/inventory/cf-agents"),
 }
 
 // ─── Display helpers ─────────────────────────────────────────────────────

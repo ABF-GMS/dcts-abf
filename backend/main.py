@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 
 from core.cognito import get_verifier
 from core.config import get_settings
-from routers import auth, firms, inspector, inventory
+from routers import auth, firms, inspector, inventory, manufacturer
 
 settings = get_settings()
 
@@ -154,10 +154,11 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
 
 PREFIX = settings.api_v1_prefix   # "/v1"
 
-app.include_router(auth.router,      prefix=PREFIX)
-app.include_router(firms.router,     prefix=PREFIX)
-app.include_router(inspector.router, prefix=PREFIX)
-app.include_router(inventory.router, prefix=PREFIX)
+app.include_router(auth.router,         prefix=PREFIX)
+app.include_router(firms.router,        prefix=PREFIX)
+app.include_router(inspector.router,    prefix=PREFIX)
+app.include_router(inventory.router,    prefix=PREFIX)
+app.include_router(manufacturer.router, prefix=PREFIX)
 
 
 # ── Health check ──────────────────────────────────────────────────────────────

@@ -92,6 +92,14 @@ class NodeRegistry(Base, TimestampMixin):
     drug_license_doc: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     gst_cert_doc: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
+    # ── Created-by (manufacturer-initiated C&F agent creation) ───
+    # NULL for self-registered and inspector-created firms.
+    created_by_node_id: Mapped[Optional[str]] = mapped_column(
+        String(50),
+        ForeignKey("node_registry.node_id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
     # ── Approval trail ────────────────────────────────────────
     approved_by: Mapped[Optional[str]] = mapped_column(
         String(50),
@@ -108,6 +116,17 @@ class NodeRegistry(Base, TimestampMixin):
         "NodeRegistry",
         foreign_keys=[approved_by],
         remote_side="NodeRegistry.node_id",
+    )
+    creator: Mapped[Optional["NodeRegistry"]] = relationship(
+        "NodeRegistry",
+        foreign_keys=[created_by_node_id],
+        remote_side="NodeRegistry.node_id",
+        back_populates="created_cf_agents",
+    )
+    created_cf_agents: Mapped[list["NodeRegistry"]] = relationship(
+        "NodeRegistry",
+        foreign_keys="NodeRegistry.created_by_node_id",
+        back_populates="creator",
     )
     batches: Mapped[list["BatchRegistry"]] = relationship(
         "BatchRegistry", back_populates="manufacturer", lazy="select"

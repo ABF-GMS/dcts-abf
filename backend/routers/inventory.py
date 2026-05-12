@@ -24,16 +24,18 @@ Reads:
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.database import get_db
 from core.deps import get_current_node, require_approved
-from models.enums import NodeTypeEnum, TxnStatusEnum, TxnTypeEnum
+from models.enums import NodeStatusEnum, NodeTypeEnum, TxnStatusEnum, TxnTypeEnum
 from models.node_registry import NodeRegistry
 from models.product_master import ProductMaster
 from schemas.common import ApiResponse
+from schemas.firms import PresignedUrlResponse
 from schemas.inventory import (
     AcceptRequest,
     BatchRegisterRequest,
@@ -47,6 +49,7 @@ from schemas.inventory import (
     TransactionResponse,
 )
 from services.inventory_service import InventoryService
+from services.s3_service import get_s3_service
 
 router = APIRouter(prefix="/inventory", tags=["Inventory"])
 logger = logging.getLogger(__name__)
@@ -102,6 +105,54 @@ async def create_outward(
     svc = InventoryService(db)
     result = await svc.dispatch_outward(node, body, request)
     return ApiResponse.ok(result)
+
+
+# ── Transaction document upload URL ─────────────────────────────────────────
+
+class TxnDocUploadRequest(BaseModel):
+    filename: str
+    content_type: str
+    doc_type: str  # validated below: "invoice" or "eway_bill"
+
+
+@router.post(
+    "/transactions/upload-url",
+    response_model=ApiResponse[PresignedUrlResponse],
+    summary="Get a presigned S3 URL for uploading an invoice or e-way bill",
+    description=(
+        "Returns a presigned PUT URL so the frontend can upload a transaction "
+        "document directly to S3. doc_type must be 'invoice' or 'eway_bill'. "
+        "Upload the file, then pass the s3_key in the dispatch request body."
+    ),
+)
+async def get_txn_doc_upload_url(
+    body: TxnDocUploadRequest,
+    _: NodeRegistry = Depends(require_approved),
+):
+    if body.doc_type not in ("invoice", "eway_bill"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "INVALID_DOC_TYPE",
+                    "message": "doc_type must be 'invoice' or 'eway_bill'"},
+        )
+    s3 = get_s3_service()
+    try:
+        upload_url, s3_key = s3.generate_presigned_upload_url(
+            doc_type=body.doc_type,
+            filename=body.filename,
+            content_type=body.content_type,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "INVALID_FILE_TYPE", "message": str(exc)},
+        ) from exc
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"code": "UPLOAD_URL_ERROR", "message": str(exc)},
+        ) from exc
+    return ApiResponse.ok(PresignedUrlResponse(upload_url=upload_url, s3_key=s3_key, expires_in=900))
 
 
 # ── Returns ──────────────────────────────────────────────────────────────────
@@ -245,6 +296,27 @@ async def list_products(
         }
         for p in rows
     ])
+
+
+@router.get(
+    "/cf-agents",
+    response_model=ApiResponse[list[FirmLookupResponse]],
+    summary="List all approved C&F agents (for dispatch destination picker)",
+)
+async def list_cf_agents(
+    db: AsyncSession = Depends(get_db),
+    _: NodeRegistry = Depends(require_approved),
+):
+    result = await db.execute(
+        select(NodeRegistry)
+        .where(
+            NodeRegistry.node_type == NodeTypeEnum.CF_AGENT,
+            NodeRegistry.status == NodeStatusEnum.APPROVED,
+        )
+        .order_by(NodeRegistry.trade_name.asc())
+    )
+    agents = result.scalars().all()
+    return ApiResponse.ok([FirmLookupResponse.model_validate(a) for a in agents])
 
 
 @router.get(

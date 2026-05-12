@@ -301,3 +301,11 @@ class PresignedUrlResponse(BaseModel):
     upload_url: str
     s3_key: str
     expires_in: int
+
+
+# ── GSTIN inline check ────────────────────────────────────────────────────────
+
+class GstinCheckResponse(BaseModel):
+    status: GstinVerificationStatusEnum
+    registered_name: str | None
+    notes: str | None

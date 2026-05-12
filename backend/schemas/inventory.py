@@ -76,6 +76,14 @@ class OutwardDispatchRequest(BaseModel):
     challan_ref: Optional[str] = Field(default=None, max_length=100)
     reason_note: Optional[str] = Field(default=None, max_length=2000)
 
+    invoice_doc_s3_key: str = Field(
+        description="S3 key of the uploaded invoice PDF (required)"
+    )
+    eway_bill_s3_key: Optional[str] = Field(
+        default=None,
+        description="S3 key of the uploaded e-way bill PDF (optional for sub-₹50k shipments)",
+    )
+
 
 # ── Returns ──────────────────────────────────────────────────────────────────
 
@@ -156,6 +164,8 @@ class TransactionResponse(BaseModel):
     invoice_no: str
     invoice_date: date
     challan_ref: Optional[str]
+    invoice_doc_s3_key: Optional[str] = None
+    eway_bill_s3_key: Optional[str] = None
 
     original_txn_id: Optional[str]
     reason_note: Optional[str]

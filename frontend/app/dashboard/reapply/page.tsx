@@ -10,7 +10,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import axios from "axios"
 import {
-  Loader2, Shield, Upload, Check, ChevronLeft, RefreshCw, Plus, Trash2,
+  Loader2, Shield, Upload, Check, CheckCircle2, XCircle, AlertCircle,
+  ChevronLeft, RefreshCw, Plus, Trash2,
 } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
@@ -21,7 +22,7 @@ import { Badge } from "@/components/ui/badge"
 import { Separator } from "@/components/ui/separator"
 import { useAuthStore } from "@/store/auth"
 import { api, apiGet, apiPut } from "@/lib/api"
-import type { FirmProfile } from "@/types"
+import type { FirmProfile, GstinVerificationStatus } from "@/types"
 
 const CIN_REGEX = /^[LU][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}$/
 
@@ -78,6 +79,62 @@ async function uploadDoc(
   const { upload_url, s3_key } = res.data.data
   await axios.put(upload_url, file, { headers: { "Content-Type": file.type } })
   return s3_key
+}
+
+// ─── GSTIN inline check ───────────────────────────────────────────────────────
+
+const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/
+
+type GstinCheckState =
+  | { state: "idle" }
+  | { state: "checking" }
+  | { state: "done"; status: GstinVerificationStatus; registeredName: string | null; notes: string | null }
+
+async function checkGstin(gstin: string, legalName: string): Promise<GstinCheckState> {
+  try {
+    const params = new URLSearchParams({ gstin, legal_name: legalName })
+    const data = await apiGet<{ status: GstinVerificationStatus; registered_name: string | null; notes: string | null }>(
+      `/v1/firms/gstin-check?${params}`
+    )
+    return { state: "done", status: data.status, registeredName: data.registered_name, notes: data.notes }
+  } catch {
+    return { state: "done", status: "UNAVAILABLE", registeredName: null, notes: null }
+  }
+}
+
+function GstinStatusHint({ check }: { check: GstinCheckState }) {
+  if (check.state === "idle") return null
+  if (check.state === "checking") return (
+    <p className="text-xs text-muted-foreground flex items-center gap-1">
+      <Loader2 className="h-3 w-3 animate-spin" /> Verifying GSTIN…
+    </p>
+  )
+  const { status, registeredName, notes } = check
+  if (status === "VERIFIED") return (
+    <p className="text-xs text-green-700 flex items-center gap-1">
+      <CheckCircle2 className="h-3.5 w-3.5" />
+      {registeredName ? `Verified — ${registeredName}` : "GSTIN verified"}
+    </p>
+  )
+  if (status === "MISMATCH") return (
+    <p className="text-xs text-amber-700 flex items-center gap-1">
+      <AlertCircle className="h-3.5 w-3.5" />
+      Name mismatch — portal shows &quot;{registeredName}&quot;. Check your legal name.
+    </p>
+  )
+  if (status === "INACTIVE") return (
+    <p className="text-xs text-destructive flex items-center gap-1">
+      <XCircle className="h-3.5 w-3.5" />
+      {notes ?? "GSTIN is not active on GST portal"}
+    </p>
+  )
+  if (status === "NOT_FOUND") return (
+    <p className="text-xs text-destructive flex items-center gap-1">
+      <XCircle className="h-3.5 w-3.5" />
+      GSTIN not found on GST portal
+    </p>
+  )
+  return null
 }
 
 // ─── File picker ──────────────────────────────────────────────────────────────
@@ -149,6 +206,7 @@ export default function ReapplyPage() {
   const [drugLicenseFile, setDrugLicenseFile] = useState<File | null>(null)
   const [gstCertFile, setGstCertFile] = useState<File | null>(null)
   const [docErrors, setDocErrors] = useState({ drugLicense: false, gstCert: false })
+  const [gstinCheck, setGstinCheck] = useState<GstinCheckState>({ state: "idle" })
 
   // Per-license: replacement file (null = keep existing key on the row)
   const [licenseFiles, setLicenseFiles] = useState<(File | null)[]>([])
@@ -168,6 +226,7 @@ export default function ReapplyPage() {
     handleSubmit,
     reset,
     control,
+    getValues,
     formState: { errors },
   } = useForm<FormValues>({
     resolver: zodResolver(baseSchema),
@@ -389,8 +448,25 @@ export default function ReapplyPage() {
 
                 <div className="space-y-1.5">
                   <Label htmlFor="gstin">GSTIN *</Label>
-                  <Input id="gstin" maxLength={15} {...register("gstin")} />
-                  {formErrors.gstin && <p className="text-xs text-destructive">{formErrors.gstin.message}</p>}
+                  <Input
+                    id="gstin"
+                    maxLength={15}
+                    style={{ textTransform: "uppercase" }}
+                    {...register("gstin", {
+                      onBlur: async (e) => {
+                        const gstin = e.target.value.trim().toUpperCase()
+                        const legalName = getValues("legal_name").trim()
+                        if (!GSTIN_REGEX.test(gstin) || !legalName) return
+                        setGstinCheck({ state: "checking" })
+                        const result = await checkGstin(gstin, legalName)
+                        setGstinCheck(result)
+                      },
+                    })}
+                  />
+                  {formErrors.gstin
+                    ? <p className="text-xs text-destructive">{formErrors.gstin.message}</p>
+                    : <GstinStatusHint check={gstinCheck} />
+                  }
                 </div>
               </CardContent>
             </Card>
