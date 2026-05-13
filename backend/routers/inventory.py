@@ -41,6 +41,10 @@ from schemas.inventory import (
     BatchRegisterRequest,
     BatchResponse,
     CancelRequest,
+    DestructionDocSubmitRequest,
+    DestructionRequestCreate,
+    DestructionRequestResponse,
+    DestructionReviewRequest,
     FirmLookupResponse,
     OutwardDispatchRequest,
     RejectRequest,
@@ -48,6 +52,7 @@ from schemas.inventory import (
     StockLedgerEntry,
     TransactionResponse,
 )
+from models.enums import DestructionStatusEnum
 from services.inventory_service import InventoryService
 from services.s3_service import get_s3_service
 
@@ -120,16 +125,17 @@ class TxnDocUploadRequest(BaseModel):
     response_model=ApiResponse[PresignedUrlResponse],
     summary="Get a presigned S3 URL for uploading an invoice or e-way bill",
     description=(
-        "Returns a presigned PUT URL so the frontend can upload a transaction "
-        "document directly to S3. doc_type must be 'invoice' or 'eway_bill'. "
-        "Upload the file, then pass the s3_key in the dispatch request body."
+        "Returns a presigned PUT URL so the frontend can upload a document "
+        "directly to S3. doc_type must be 'invoice', 'eway_bill', or "
+        "'destruction_cert'. Upload the file, then pass the s3_key in the "
+        "relevant request body."
     ),
 )
 async def get_txn_doc_upload_url(
     body: TxnDocUploadRequest,
     _: NodeRegistry = Depends(require_approved),
 ):
-    if body.doc_type not in ("invoice", "eway_bill"):
+    if body.doc_type not in ("invoice", "eway_bill", "destruction_cert"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={"code": "INVALID_DOC_TYPE",
@@ -341,3 +347,81 @@ async def firm_lookup(
                     "message": f"No firm with UFID {ufid}"},
         )
     return ApiResponse.ok(FirmLookupResponse.model_validate(target))
+
+
+# ── Stock destruction (manufacturer) ─────────────────────────────────────────
+
+@router.post(
+    "/destruction-requests",
+    response_model=ApiResponse[DestructionRequestResponse],
+    status_code=status.HTTP_201_CREATED,
+    summary="Request destruction of expired/damaged stock",
+)
+async def create_destruction_request(
+    body: DestructionRequestCreate,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    node: NodeRegistry = Depends(require_approved),
+):
+    ip = request.client.host if request.client else "unknown"
+    svc = InventoryService(db=db)
+    result = await svc.request_destruction(payload=body, node=node, ip_address=ip)
+    await db.commit()
+    return ApiResponse.ok(result)
+
+
+@router.get(
+    "/destruction-requests",
+    response_model=ApiResponse[list[DestructionRequestResponse]],
+    summary="List own destruction requests",
+)
+async def list_destruction_requests(
+    status_filter: DestructionStatusEnum | None = Query(default=None, alias="status"),
+    db: AsyncSession = Depends(get_db),
+    node: NodeRegistry = Depends(require_approved),
+):
+    svc = InventoryService(db=db)
+    result = await svc.list_destruction_requests(node, status_filter=status_filter)
+    return ApiResponse.ok(result)
+
+
+@router.patch(
+    "/destruction-requests/{destruction_id}/cancel",
+    response_model=ApiResponse[DestructionRequestResponse],
+    summary="Cancel a PENDING destruction request (manufacturer only)",
+)
+async def cancel_destruction_request(
+    destruction_id: str,
+    db: AsyncSession = Depends(get_db),
+    node: NodeRegistry = Depends(require_approved),
+):
+    svc = InventoryService(db=db)
+    result = await svc.cancel_destruction(destruction_id=destruction_id, node=node)
+    await db.commit()
+    return ApiResponse.ok(result)
+
+
+@router.post(
+    "/destruction-requests/{destruction_id}/doc",
+    response_model=ApiResponse[DestructionRequestResponse],
+    summary="Submit destruction certificate after Phase 1 approval",
+    description=(
+        "Manufacturer uploads the destruction certificate S3 key after the inspector "
+        "approves the intent (APPROVED → DOC_PENDING). Also accepts re-upload when "
+        "the inspector has rejected the certificate (DOC_REJECTED → DOC_PENDING)."
+    ),
+)
+async def submit_destruction_doc(
+    destruction_id: str,
+    body: DestructionDocSubmitRequest,
+    db: AsyncSession = Depends(get_db),
+    node: NodeRegistry = Depends(require_approved),
+):
+    svc = InventoryService(db=db)
+    result = await svc.submit_destruction_doc(
+        destruction_id=destruction_id,
+        doc_s3_key=body.doc_s3_key,
+        node=node,
+    )
+    await db.commit()
+    return ApiResponse.ok(result)

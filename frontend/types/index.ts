@@ -261,3 +261,38 @@ export interface FirmLookupSummary {
   district: string
   state: string
 }
+
+// ─── Stock destruction ──────────────────────────────────────────────────────
+
+export type DestructionStatus =
+  | "PENDING"      // Awaiting Phase 1 inspector decision
+  | "APPROVED"     // Phase 1 approved — manufacturer must upload cert
+  | "REJECTED"     // Phase 1 rejected — terminal
+  | "CANCELLED"    // Manufacturer cancelled while PENDING — terminal
+  | "DOC_PENDING"  // Cert uploaded — awaiting Phase 2 inspector decision
+  | "COMPLETED"    // Phase 2 approved — stock written off
+  | "DOC_REJECTED" // Phase 2 rejected — manufacturer re-uploads
+
+export interface DestructionRequest {
+  destruction_id: string
+  node_id: string
+  batch_id: string
+  batch_no: string | null
+  drug_generic_name: string | null
+  drug_code: string | null
+  qty_to_destroy: number
+  reason: string
+  status: DestructionStatus
+  requested_at: string
+  // Phase 1 review
+  phase1_reviewed_by: string | null
+  phase1_reviewed_at: string | null
+  phase1_review_notes: string | null
+  // Destruction certificate
+  doc_s3_key: string | null
+  doc_submitted_at: string | null
+  // Phase 2 review
+  phase2_reviewed_by: string | null
+  phase2_reviewed_at: string | null
+  phase2_review_notes: string | null
+}

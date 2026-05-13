@@ -51,6 +51,17 @@ export async function uploadTxnDoc(
   return res.s3_key
 }
 
+export async function uploadDestructionCert(file: File): Promise<string> {
+  const res = await apiPost<PresignedUrlData>(
+    "/v1/inventory/transactions/upload-url",
+    { doc_type: "destruction_cert", filename: file.name, content_type: file.type },
+  )
+  await axios.put(res.upload_url, file, {
+    headers: { "Content-Type": file.type },
+  })
+  return res.s3_key
+}
+
 export async function uploadFirmDoc(
   file: File,
   docType: "drug_license" | "gst_cert",

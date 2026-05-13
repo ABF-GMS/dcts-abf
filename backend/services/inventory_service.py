@@ -32,12 +32,14 @@ from models.batch_registry import BatchRegistry
 from models.enums import (
     AckReasonCodeEnum,
     AuditActionEnum,
+    DestructionStatusEnum,
     NodeStatusEnum,
     NodeTypeEnum,
     ReturnReasonCodeEnum,
     TxnStatusEnum,
     TxnTypeEnum,
 )
+from models.stock_destruction import StockDestruction
 from models.node_registry import NodeRegistry
 from models.product_master import ProductMaster
 from models.stock_ledger import StockLedger
@@ -49,6 +51,8 @@ from schemas.inventory import (
     BatchRegisterRequest,
     BatchResponse,
     CancelRequest,
+    DestructionRequestCreate,
+    DestructionRequestResponse,
     OutwardDispatchRequest,
     RejectRequest,
     ReturnInitiateRequest,
@@ -245,6 +249,31 @@ class InventoryService:
                        field="to_ufid")
 
         batch = await self._load_owned_batch(sender.node_id, payload.batch_id)
+
+        # ── Guard: expired batch must not be dispatched ───────────────────
+        if batch.expiry_date < date.today():
+            raise _bad(
+                "BATCH_EXPIRED",
+                "This batch has expired and cannot be dispatched. "
+                "Submit a destruction request instead.",
+                field="batch_id",
+            )
+
+        # ── Guard: active destruction request blocks dispatch ─────────────
+        active_dr_count_row = await self.db.execute(
+            select(func.count(StockDestruction.destruction_id)).where(
+                StockDestruction.batch_id == batch.batch_id,
+                StockDestruction.node_id == sender.node_id,
+                StockDestruction.status.in_(self._ACTIVE_DESTRUCTION_STATUSES),
+            )
+        )
+        if (active_dr_count_row.scalar() or 0) > 0:
+            raise _bad(
+                "ACTIVE_DESTRUCTION_REQUEST",
+                "This batch has an active destruction request. "
+                "Cancel or complete the destruction request before dispatching.",
+                field="batch_id",
+            )
 
         return await self._create_transit_txn(
             txn_type=TxnTypeEnum.SALE,
@@ -975,4 +1004,298 @@ class InventoryService:
                 AcknowledgementResponse.model_validate(latest)
                 if latest is not None else None
             ),
+        )
+
+    # ── Destruction requests (two-phase) ────────────────────────────────────
+
+    # Active statuses = in-flight requests that have not yet decremented stock.
+    # Used to sum reserved qty when validating new requests.
+    _ACTIVE_DESTRUCTION_STATUSES = (
+        DestructionStatusEnum.PENDING,
+        DestructionStatusEnum.APPROVED,
+        DestructionStatusEnum.DOC_PENDING,
+        DestructionStatusEnum.DOC_REJECTED,
+    )
+
+    async def request_destruction(
+        self,
+        payload: DestructionRequestCreate,
+        node: NodeRegistry,
+        ip_address: str,
+    ) -> DestructionRequestResponse:
+        """Phase 0: manufacturer submits a destruction intent request."""
+        batch = await self._load_owned_batch(node.node_id, payload.batch_id)
+        drug = await self._db.get(ProductMaster, batch.drug_code)
+
+        ledger = await self._lock_ledger_row(node.node_id, payload.batch_id)
+        qty_in_hand = ledger.qty_in_hand if ledger else 0
+
+        # Sum qty already reserved in active (in-flight) destruction requests
+        reserved_result = await self._db.execute(
+            select(func.coalesce(func.sum(StockDestruction.qty_to_destroy), 0)).where(
+                StockDestruction.node_id == node.node_id,
+                StockDestruction.batch_id == payload.batch_id,
+                StockDestruction.status.in_(self._ACTIVE_DESTRUCTION_STATUSES),
+            )
+        )
+        already_reserved = reserved_result.scalar() or 0
+        available = qty_in_hand - already_reserved
+
+        if payload.qty_to_destroy > available:
+            raise _bad(
+                "INSUFFICIENT_STOCK",
+                f"{qty_in_hand} units in hand, {already_reserved} already reserved "
+                f"in active requests — only {available} available for new request",
+            )
+
+        dr = StockDestruction(
+            destruction_id=str(ulid.new()),
+            node_id=node.node_id,
+            batch_id=payload.batch_id,
+            qty_to_destroy=payload.qty_to_destroy,
+            reason=payload.reason,
+            status=DestructionStatusEnum.PENDING,
+            requested_at=_now(),
+            ip_address=ip_address,
+        )
+        self._db.add(dr)
+        await self._db.flush()
+        return self._to_destruction_response(dr, batch, drug)
+
+    async def cancel_destruction(
+        self,
+        destruction_id: str,
+        node: NodeRegistry,
+    ) -> DestructionRequestResponse:
+        """Manufacturer cancels a PENDING request before inspector acts."""
+        dr = await self._get_destruction(destruction_id)
+        if dr.node_id != node.node_id:
+            raise _bad("FORBIDDEN", "This is not your destruction request",
+                       http=status.HTTP_403_FORBIDDEN)
+        if dr.status != DestructionStatusEnum.PENDING:
+            raise _bad(
+                "INVALID_STATE",
+                f"Cannot cancel a request in {dr.status.value} state — "
+                "only PENDING requests can be cancelled",
+                http=status.HTTP_409_CONFLICT,
+            )
+        batch = await self._load_batch(dr.batch_id)
+        drug = await self._db.get(ProductMaster, batch.drug_code)
+        dr.status = DestructionStatusEnum.CANCELLED
+        self._db.add(dr)
+        await self._db.flush()
+        return self._to_destruction_response(dr, batch, drug)
+
+    async def list_destruction_requests(
+        self,
+        node: NodeRegistry,
+        *,
+        status_filter: Optional[DestructionStatusEnum] = None,
+    ) -> list[DestructionRequestResponse]:
+        """Inspector sees all; manufacturer sees own."""
+        is_priv = node.node_type in (NodeTypeEnum.INSPECTOR, NodeTypeEnum.ADMIN)
+        q = (
+            select(StockDestruction, BatchRegistry, ProductMaster)
+            .join(BatchRegistry, StockDestruction.batch_id == BatchRegistry.batch_id)
+            .join(ProductMaster, BatchRegistry.drug_code == ProductMaster.drug_code)
+        )
+        if not is_priv:
+            q = q.where(StockDestruction.node_id == node.node_id)
+        if status_filter:
+            q = q.where(StockDestruction.status == status_filter)
+        q = q.order_by(StockDestruction.requested_at.desc())
+        rows = (await self._db.execute(q)).all()
+        return [self._to_destruction_response(dr, batch, drug) for dr, batch, drug in rows]
+
+    # ── Phase 1: Inspector approves / rejects intent ──────────────────────
+
+    async def approve_destruction_phase1(
+        self,
+        destruction_id: str,
+        inspector: NodeRegistry,
+        notes: Optional[str],
+    ) -> DestructionRequestResponse:
+        """Inspector approves Phase 1. Stock is NOT yet decremented — just locked."""
+        dr = await self._get_destruction(destruction_id, expected=DestructionStatusEnum.PENDING)
+        batch = await self._load_batch(dr.batch_id)
+        drug = await self._db.get(ProductMaster, batch.drug_code)
+
+        dr.status = DestructionStatusEnum.APPROVED
+        dr.phase1_reviewed_by = inspector.node_id
+        dr.phase1_reviewed_at = _now()
+        dr.phase1_review_notes = notes
+        self._db.add(dr)
+        await self._db.flush()
+        return self._to_destruction_response(dr, batch, drug)
+
+    async def reject_destruction_phase1(
+        self,
+        destruction_id: str,
+        inspector: NodeRegistry,
+        notes: Optional[str],
+    ) -> DestructionRequestResponse:
+        """Inspector rejects Phase 1. Terminal — request closed."""
+        dr = await self._get_destruction(destruction_id, expected=DestructionStatusEnum.PENDING)
+        batch = await self._load_batch(dr.batch_id)
+        drug = await self._db.get(ProductMaster, batch.drug_code)
+
+        dr.status = DestructionStatusEnum.REJECTED
+        dr.phase1_reviewed_by = inspector.node_id
+        dr.phase1_reviewed_at = _now()
+        dr.phase1_review_notes = notes
+        self._db.add(dr)
+        await self._db.flush()
+        return self._to_destruction_response(dr, batch, drug)
+
+    # ── Destruction certificate upload ────────────────────────────────────
+
+    async def submit_destruction_doc(
+        self,
+        destruction_id: str,
+        doc_s3_key: str,
+        node: NodeRegistry,
+    ) -> DestructionRequestResponse:
+        """Manufacturer uploads destruction certificate after Phase 1 approval.
+        Also used to re-upload after DOC_REJECTED."""
+        dr = await self._get_destruction(destruction_id)
+        if dr.node_id != node.node_id:
+            raise _bad("FORBIDDEN", "This is not your destruction request",
+                       http=status.HTTP_403_FORBIDDEN)
+        if dr.status not in (DestructionStatusEnum.APPROVED, DestructionStatusEnum.DOC_REJECTED):
+            raise _bad(
+                "INVALID_STATE",
+                f"Cannot submit document in {dr.status.value} state — "
+                "only APPROVED or DOC_REJECTED requests accept a document",
+                http=status.HTTP_409_CONFLICT,
+            )
+        batch = await self._load_batch(dr.batch_id)
+        drug = await self._db.get(ProductMaster, batch.drug_code)
+
+        dr.doc_s3_key = doc_s3_key
+        dr.doc_submitted_at = _now()
+        dr.status = DestructionStatusEnum.DOC_PENDING
+        self._db.add(dr)
+        await self._db.flush()
+        return self._to_destruction_response(dr, batch, drug)
+
+    # ── Phase 2: Inspector approves / rejects destruction certificate ─────
+
+    async def approve_destruction_phase2(
+        self,
+        destruction_id: str,
+        inspector: NodeRegistry,
+        notes: Optional[str],
+    ) -> DestructionRequestResponse:
+        """Inspector approves certificate. Stock is written off here."""
+        dr = await self._get_destruction(destruction_id, expected=DestructionStatusEnum.DOC_PENDING)
+
+        # Must be same inspector who did Phase 1
+        if dr.phase1_reviewed_by != inspector.node_id:
+            raise _bad(
+                "WRONG_INSPECTOR",
+                "Phase 2 must be reviewed by the same inspector who approved Phase 1",
+                http=status.HTTP_403_FORBIDDEN,
+            )
+
+        batch = await self._load_batch(dr.batch_id)
+        drug = await self._db.get(ProductMaster, batch.drug_code)
+
+        # Lock ledger and write off stock
+        ledger = await self._lock_ledger_row(dr.node_id, dr.batch_id)
+        if ledger is None or ledger.qty_in_hand < dr.qty_to_destroy:
+            available = ledger.qty_in_hand if ledger else 0
+            raise _bad(
+                "INSUFFICIENT_STOCK",
+                f"Only {available} units in hand at time of final approval",
+            )
+        ledger.qty_in_hand -= dr.qty_to_destroy
+        ledger.last_updated = _now()
+        batch.qty_destroyed += dr.qty_to_destroy
+
+        dr.status = DestructionStatusEnum.COMPLETED
+        dr.phase2_reviewed_by = inspector.node_id
+        dr.phase2_reviewed_at = _now()
+        dr.phase2_review_notes = notes
+        self._db.add(ledger)
+        self._db.add(batch)
+        self._db.add(dr)
+        await self._db.flush()
+        return self._to_destruction_response(dr, batch, drug)
+
+    async def reject_destruction_phase2(
+        self,
+        destruction_id: str,
+        inspector: NodeRegistry,
+        notes: Optional[str],
+    ) -> DestructionRequestResponse:
+        """Inspector rejects certificate. Non-terminal — manufacturer re-uploads."""
+        dr = await self._get_destruction(destruction_id, expected=DestructionStatusEnum.DOC_PENDING)
+
+        if dr.phase1_reviewed_by != inspector.node_id:
+            raise _bad(
+                "WRONG_INSPECTOR",
+                "Phase 2 must be reviewed by the same inspector who approved Phase 1",
+                http=status.HTTP_403_FORBIDDEN,
+            )
+
+        batch = await self._load_batch(dr.batch_id)
+        drug = await self._db.get(ProductMaster, batch.drug_code)
+
+        dr.status = DestructionStatusEnum.DOC_REJECTED
+        dr.phase2_reviewed_by = inspector.node_id
+        dr.phase2_reviewed_at = _now()
+        dr.phase2_review_notes = notes
+        self._db.add(dr)
+        await self._db.flush()
+        return self._to_destruction_response(dr, batch, drug)
+
+    # ── Destruction helpers ───────────────────────────────────────────────
+
+    async def _get_destruction(
+        self,
+        destruction_id: str,
+        *,
+        expected: Optional[DestructionStatusEnum] = None,
+    ) -> StockDestruction:
+        dr = (await self._db.execute(
+            select(StockDestruction).where(
+                StockDestruction.destruction_id == destruction_id
+            )
+        )).scalar_one_or_none()
+        if not dr:
+            raise _bad("NOT_FOUND", f"Destruction request {destruction_id} not found",
+                       http=status.HTTP_404_NOT_FOUND)
+        if expected is not None and dr.status != expected:
+            raise _bad(
+                "INVALID_STATE",
+                f"Expected status {expected.value} but request is {dr.status.value}",
+                http=status.HTTP_409_CONFLICT,
+            )
+        return dr
+
+    @staticmethod
+    def _to_destruction_response(
+        dr: StockDestruction,
+        batch: BatchRegistry,
+        drug: Optional[ProductMaster],
+    ) -> DestructionRequestResponse:
+        return DestructionRequestResponse(
+            destruction_id=dr.destruction_id,
+            node_id=dr.node_id,
+            batch_id=dr.batch_id,
+            batch_no=batch.batch_no,
+            drug_generic_name=drug.generic_name if drug else None,
+            drug_code=batch.drug_code,
+            qty_to_destroy=dr.qty_to_destroy,
+            reason=dr.reason,
+            status=dr.status,
+            requested_at=dr.requested_at,
+            phase1_reviewed_by=dr.phase1_reviewed_by,
+            phase1_reviewed_at=dr.phase1_reviewed_at,
+            phase1_review_notes=dr.phase1_review_notes,
+            doc_s3_key=dr.doc_s3_key,
+            doc_submitted_at=dr.doc_submitted_at,
+            phase2_reviewed_by=dr.phase2_reviewed_by,
+            phase2_reviewed_at=dr.phase2_reviewed_at,
+            phase2_review_notes=dr.phase2_review_notes,
         )

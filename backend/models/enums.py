@@ -97,3 +97,13 @@ class GstinVerificationStatusEnum(str, enum.Enum):
     INACTIVE    = "INACTIVE"     # GSTIN exists but is cancelled/suspended
     NOT_FOUND   = "NOT_FOUND"    # GSTIN does not exist on portal
     UNAVAILABLE = "UNAVAILABLE"  # Upstream service unreachable
+
+
+class DestructionStatusEnum(str, enum.Enum):
+    PENDING      = "PENDING"      # Phase 1 — awaiting inspector approval
+    APPROVED     = "APPROVED"     # Phase 1 ✅ — manufacturer must upload destruction cert
+    REJECTED     = "REJECTED"     # Phase 1 ❌ — terminal
+    CANCELLED    = "CANCELLED"    # Manufacturer cancelled while PENDING — terminal
+    DOC_PENDING  = "DOC_PENDING"  # Cert uploaded, awaiting Phase 2 inspector review
+    COMPLETED    = "COMPLETED"    # Phase 2 ✅ — stock written off
+    DOC_REJECTED = "DOC_REJECTED" # Phase 2 ❌ — manufacturer re-uploads (non-terminal)

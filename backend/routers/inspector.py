@@ -22,6 +22,7 @@ from schemas.firms import (
     InspectorCreateFirmResponse,
     InspectorUpdateFirmRequest,
 )
+from models.enums import DestructionStatusEnum
 from schemas.inspector import (
     ApproveRequest,
     FirmListResponse,
@@ -35,6 +36,8 @@ from schemas.inspector import (
     InspectorRejectResponse,
     RejectRequest,
 )
+from schemas.inventory import DestructionRequestResponse, DestructionReviewRequest
+from services.inventory_service import InventoryService
 from services.cognito_service import get_cognito_service
 from services.gstin_service import get_gstin_service
 from services.inspector_service import InspectorService
@@ -343,3 +346,104 @@ async def get_document_view_url(
             detail={"code": "VIEW_URL_ERROR", "message": str(exc)},
         ) from exc
     return ApiResponse.ok({"url": view_url, "expires_in": 300})
+
+
+# ── Destruction requests (inspector review) ───────────────────────────────────
+
+@router.get(
+    "/destruction-requests",
+    response_model=ApiResponse[list[DestructionRequestResponse]],
+    summary="List all destruction requests",
+)
+async def list_destruction_requests(
+    status_filter: DestructionStatusEnum | None = Query(default=None, alias="status"),
+    inspector: NodeRegistry = _inspector_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    svc = InventoryService(db=db)
+    result = await svc.list_destruction_requests(inspector, status_filter=status_filter)
+    return ApiResponse.ok(result)
+
+
+@router.patch(
+    "/destruction-requests/{destruction_id}/approve",
+    response_model=ApiResponse[DestructionRequestResponse],
+    summary="Phase 1 — approve destruction intent (PENDING → APPROVED)",
+)
+async def approve_destruction_phase1(
+    destruction_id: str,
+    body: DestructionReviewRequest,
+    inspector: NodeRegistry = _inspector_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    svc = InventoryService(db=db)
+    result = await svc.approve_destruction_phase1(
+        destruction_id=destruction_id,
+        inspector=inspector,
+        notes=body.notes,
+    )
+    await db.commit()
+    return ApiResponse.ok(result)
+
+
+@router.patch(
+    "/destruction-requests/{destruction_id}/reject",
+    response_model=ApiResponse[DestructionRequestResponse],
+    summary="Phase 1 — reject destruction intent (PENDING → REJECTED, terminal)",
+)
+async def reject_destruction_phase1(
+    destruction_id: str,
+    body: DestructionReviewRequest,
+    inspector: NodeRegistry = _inspector_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    svc = InventoryService(db=db)
+    result = await svc.reject_destruction_phase1(
+        destruction_id=destruction_id,
+        inspector=inspector,
+        notes=body.notes,
+    )
+    await db.commit()
+    return ApiResponse.ok(result)
+
+
+@router.patch(
+    "/destruction-requests/{destruction_id}/approve-phase2",
+    response_model=ApiResponse[DestructionRequestResponse],
+    summary="Phase 2 — approve destruction certificate (DOC_PENDING → COMPLETED, stock written off)",
+)
+async def approve_destruction_phase2(
+    destruction_id: str,
+    body: DestructionReviewRequest,
+    inspector: NodeRegistry = _inspector_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    svc = InventoryService(db=db)
+    result = await svc.approve_destruction_phase2(
+        destruction_id=destruction_id,
+        inspector=inspector,
+        notes=body.notes,
+    )
+    await db.commit()
+    return ApiResponse.ok(result)
+
+
+@router.patch(
+    "/destruction-requests/{destruction_id}/reject-phase2",
+    response_model=ApiResponse[DestructionRequestResponse],
+    summary="Phase 2 — reject destruction certificate (DOC_PENDING → DOC_REJECTED, manufacturer re-uploads)",
+)
+async def reject_destruction_phase2(
+    destruction_id: str,
+    body: DestructionReviewRequest,
+    inspector: NodeRegistry = _inspector_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    svc = InventoryService(db=db)
+    result = await svc.reject_destruction_phase2(
+        destruction_id=destruction_id,
+        inspector=inspector,
+        notes=body.notes,
+    )
+    await db.commit()
+    return ApiResponse.ok(result)

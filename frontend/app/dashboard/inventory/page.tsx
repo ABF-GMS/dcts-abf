@@ -18,6 +18,7 @@ import {
   Clock,
   Ban,
   AlertTriangle,
+  Flame,
 } from "lucide-react"
 import { toast } from "sonner"
 
@@ -35,17 +36,19 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { useAuthStore } from "@/store/auth"
-import { apiGet } from "@/lib/api"
+import { api, apiGet } from "@/lib/api"
 import {
   inventoryApi,
   ACK_REASON_LABELS,
   RETURN_REASON_LABELS,
   TXN_STATUS_LABELS,
 } from "@/lib/inventory"
-import { uploadTxnDoc } from "@/lib/manufacturer"
+import { uploadDestructionCert, uploadTxnDoc } from "@/lib/manufacturer"
 import type {
   AckReasonCode,
   BatchSummary,
+  DestructionRequest,
+  DestructionStatus,
   FirmProfile,
   InventoryTransaction,
   ReturnReasonCode,
@@ -103,7 +106,7 @@ function getApiErrorMessage(err: unknown): string {
 
 // ─── Page ──────────────────────────────────────────────────────────────────
 
-type ManufacturerTab = "stock" | "batches" | "outward" | "returns_received"
+type ManufacturerTab = "stock" | "batches" | "outward" | "returns_received" | "destruction"
 type CfTab = "stock" | "inbound" | "outbound" | "returns"
 
 export default function InventoryPage() {
@@ -165,6 +168,7 @@ export default function InventoryPage() {
           { key: "batches", label: "Batches", icon: <Package className="h-3.5 w-3.5" /> },
           { key: "outward", label: "Outward", icon: <Truck className="h-3.5 w-3.5" /> },
           { key: "returns_received", label: "Returns received", icon: <Inbox className="h-3.5 w-3.5" /> },
+          { key: "destruction", label: "Destruction", icon: <Flame className="h-3.5 w-3.5" /> },
         ]
       : isCf
         ? [
@@ -219,6 +223,7 @@ export default function InventoryPage() {
         {isManufacturer && tab === "returns_received" && (
           <ReturnsReceivedSection />
         )}
+        {isManufacturer && tab === "destruction" && <DestructionSection />}
 
         {isCf && tab === "inbound" && <InboundSection />}
         {isCf && tab === "outbound" && <OutboundSection />}
@@ -587,6 +592,433 @@ function ReturnsSection() {
       description="Stock you have returned to manufacturers"
       formMode="return"
     />
+  )
+}
+
+// ─── Destruction section (manufacturer) ───────────────────────────────────
+
+const DESTRUCTION_STATUS_LABELS: Record<DestructionStatus, string> = {
+  PENDING:     "Awaiting review",
+  APPROVED:    "Phase 1 approved — upload cert",
+  REJECTED:    "Rejected",
+  CANCELLED:   "Cancelled",
+  DOC_PENDING: "Cert submitted — under review",
+  COMPLETED:   "Completed — stock written off",
+  DOC_REJECTED:"Cert rejected — re-upload",
+}
+
+function DestructionStatusBadge({ status }: { status: DestructionStatus }) {
+  if (status === "COMPLETED") return (
+    <Badge className="bg-green-100 text-green-800 hover:bg-green-100 gap-1 shrink-0">
+      <CheckCircle2 className="h-3 w-3" /> Completed
+    </Badge>
+  )
+  if (status === "APPROVED") return (
+    <Badge className="bg-blue-100 text-blue-800 hover:bg-blue-100 gap-1 shrink-0">
+      <CheckCircle2 className="h-3 w-3" /> Phase 1 approved
+    </Badge>
+  )
+  if (status === "REJECTED" || status === "CANCELLED") return (
+    <Badge variant="destructive" className="gap-1 shrink-0">
+      <XCircle className="h-3 w-3" /> {status === "REJECTED" ? "Rejected" : "Cancelled"}
+    </Badge>
+  )
+  if (status === "DOC_PENDING") return (
+    <Badge variant="outline" className="border-amber-300 text-amber-800 bg-amber-50 gap-1 shrink-0">
+      <Clock className="h-3 w-3" /> Cert under review
+    </Badge>
+  )
+  if (status === "DOC_REJECTED") return (
+    <Badge variant="outline" className="border-red-300 text-red-700 bg-red-50 gap-1 shrink-0">
+      <XCircle className="h-3 w-3" /> Cert rejected
+    </Badge>
+  )
+  // PENDING
+  return (
+    <Badge variant="secondary" className="gap-1 shrink-0">
+      <Clock className="h-3 w-3" /> Pending review
+    </Badge>
+  )
+}
+
+function RequestDestructionModal({
+  batch,
+  onClose,
+}: {
+  batch: StockLedgerRow
+  onClose: () => void
+}) {
+  const queryClient = useQueryClient()
+  const [reason, setReason] = useState("")
+  const [qty, setQty] = useState(String(batch.qty_in_hand))
+
+  const mutation = useMutation({
+    mutationFn: () =>
+      api.post("/v1/inventory/destruction-requests", {
+        batch_id: batch.batch_id,
+        qty_to_destroy: Number(qty),
+        reason,
+      }),
+    onSuccess: () => {
+      toast.success("Destruction request submitted")
+      queryClient.invalidateQueries({ queryKey: ["destruction-requests"] })
+      onClose()
+    },
+    onError: (err: Error) => toast.error(err.message),
+  })
+
+  const qtyNum = Number(qty)
+  const valid = reason.trim().length >= 5 && qtyNum > 0 && qtyNum <= batch.qty_in_hand
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4">
+      <div className="bg-white rounded-xl shadow-xl w-full max-w-md p-6 space-y-4">
+        <div className="flex items-start gap-2">
+          <Flame className="h-4 w-4 text-destructive mt-0.5 shrink-0" />
+          <div>
+            <p className="font-semibold">Request destruction</p>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              {batch.drug_generic_name} · Batch {batch.batch_no}
+            </p>
+          </div>
+        </div>
+
+        <div className="space-y-1.5">
+          <Label>Quantity to destroy *</Label>
+          <Input
+            type="number"
+            min={1}
+            max={batch.qty_in_hand}
+            value={qty}
+            onChange={(e) => setQty(e.target.value)}
+          />
+          <p className="text-xs text-muted-foreground">{batch.qty_in_hand} units in hand</p>
+        </div>
+
+        <div className="space-y-1.5">
+          <Label>Reason *</Label>
+          <Textarea
+            placeholder="Expired stock, damaged goods, etc. (min 5 chars)"
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            className="min-h-[80px]"
+          />
+        </div>
+
+        <div className="flex gap-2 justify-end">
+          <Button variant="outline" onClick={onClose} disabled={mutation.isPending}>Cancel</Button>
+          <Button
+            variant="destructive"
+            disabled={!valid || mutation.isPending}
+            onClick={() => mutation.mutate()}
+          >
+            {mutation.isPending && <RefreshCw className="mr-2 h-3 w-3 animate-spin" />}
+            Submit request
+          </Button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ── Upload destruction cert modal ──────────────────────────────────────────
+
+function UploadCertModal({
+  request,
+  onClose,
+}: {
+  request: DestructionRequest
+  onClose: () => void
+}) {
+  const queryClient = useQueryClient()
+  const [file, setFile] = useState<File | null>(null)
+  const [uploading, setUploading] = useState(false)
+
+  const mutation = useMutation({
+    mutationFn: async () => {
+      if (!file) throw new Error("Please select a file")
+      setUploading(true)
+      const s3Key = await uploadDestructionCert(file)
+      setUploading(false)
+      return api.post(`/v1/inventory/destruction-requests/${request.destruction_id}/doc`, {
+        doc_s3_key: s3Key,
+      })
+    },
+    onSuccess: () => {
+      toast.success("Destruction certificate submitted")
+      queryClient.invalidateQueries({ queryKey: ["destruction-requests"] })
+      onClose()
+    },
+    onError: (err: Error) => {
+      setUploading(false)
+      toast.error(err.message)
+    },
+  })
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4">
+      <div className="bg-white rounded-xl shadow-xl w-full max-w-md p-6 space-y-4">
+        <div>
+          <p className="font-semibold">Upload destruction certificate</p>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            {request.drug_generic_name} · Batch {request.batch_no} · {request.qty_to_destroy} units
+          </p>
+          {request.status === "DOC_REJECTED" && request.phase2_review_notes && (
+            <p className="mt-2 text-xs text-red-700 bg-red-50 border border-red-200 rounded p-2">
+              <b>Inspector notes: </b>{request.phase2_review_notes}
+            </p>
+          )}
+        </div>
+        <div className="space-y-1.5">
+          <Label>Certificate document (PDF / image) *</Label>
+          <input
+            type="file"
+            accept="application/pdf,image/jpeg,image/jpg,image/png"
+            className="mt-1 block w-full text-sm text-muted-foreground file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border file:border-input file:text-sm file:cursor-pointer"
+            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+          />
+          {file && <p className="text-xs text-green-700">✓ {file.name}</p>}
+          <p className="text-xs text-muted-foreground">
+            Upload the destruction certificate on company letterhead with photographs.
+          </p>
+        </div>
+        <div className="flex gap-2 justify-end">
+          <Button variant="outline" onClick={onClose} disabled={mutation.isPending || uploading}>
+            Cancel
+          </Button>
+          <Button
+            disabled={!file || mutation.isPending || uploading}
+            onClick={() => mutation.mutate()}
+          >
+            {uploading ? (
+              <><RefreshCw className="mr-2 h-3 w-3 animate-spin" /> Uploading…</>
+            ) : mutation.isPending ? (
+              <><RefreshCw className="mr-2 h-3 w-3 animate-spin" /> Submitting…</>
+            ) : (
+              "Submit certificate"
+            )}
+          </Button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function DestructionSection() {
+  const { accessToken, isHydrated } = useAuthStore()
+  const queryClient = useQueryClient()
+  const [selectedBatch, setSelectedBatch] = useState<StockLedgerRow | null>(null)
+  const [uploadTarget, setUploadTarget] = useState<DestructionRequest | null>(null)
+  const [statusFilter, setStatusFilter] = useState<DestructionStatus | "ALL">("ALL")
+
+  const stock = useQuery<StockLedgerRow[]>({
+    queryKey: ["stock-ledger"],
+    queryFn: () => apiGet("/v1/inventory/stock"),
+    enabled: isHydrated && !!accessToken,
+  })
+
+  const requests = useQuery<DestructionRequest[]>({
+    queryKey: ["destruction-requests", statusFilter],
+    queryFn: () => {
+      const params = statusFilter !== "ALL" ? `?status=${statusFilter}` : ""
+      return apiGet(`/v1/inventory/destruction-requests${params}`)
+    },
+    enabled: isHydrated && !!accessToken,
+  })
+
+  const cancelMutation = useMutation({
+    mutationFn: (id: string) =>
+      api.patch(`/v1/inventory/destruction-requests/${id}/cancel`, {}),
+    onSuccess: () => {
+      toast.success("Destruction request cancelled")
+      queryClient.invalidateQueries({ queryKey: ["destruction-requests"] })
+    },
+    onError: (err: Error) => toast.error(err.message),
+  })
+
+  const expiredStock = (stock.data ?? []).filter(
+    (r) => r.is_expired && r.qty_in_hand > 0
+  )
+
+  return (
+    <div className="space-y-5">
+      {selectedBatch && (
+        <RequestDestructionModal
+          batch={selectedBatch}
+          onClose={() => setSelectedBatch(null)}
+        />
+      )}
+      {uploadTarget && (
+        <UploadCertModal
+          request={uploadTarget}
+          onClose={() => setUploadTarget(null)}
+        />
+      )}
+
+      {/* Expired stock that can be marked for destruction */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-sm flex items-center gap-2">
+            <Flame className="h-4 w-4 text-destructive" />
+            Expired stock in hand
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          {stock.isLoading ? (
+            <div className="flex justify-center py-8">
+              <RefreshCw className="h-5 w-5 animate-spin text-muted-foreground" />
+            </div>
+          ) : expiredStock.length === 0 ? (
+            <p className="text-sm text-muted-foreground py-4 text-center">
+              No expired stock in hand — nothing to destroy.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="border-b bg-slate-50">
+                  <tr>
+                    <th className="px-4 py-2.5 text-left text-xs font-medium text-muted-foreground">Drug</th>
+                    <th className="px-4 py-2.5 text-left text-xs font-medium text-muted-foreground">Batch</th>
+                    <th className="px-4 py-2.5 text-left text-xs font-medium text-muted-foreground">Expired on</th>
+                    <th className="px-4 py-2.5 text-right text-xs font-medium text-muted-foreground">Qty in hand</th>
+                    <th className="px-4 py-2.5" />
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {expiredStock.map((r) => (
+                    <tr key={r.ledger_id} className="hover:bg-slate-50">
+                      <td className="px-4 py-2.5">
+                        <div className="font-medium">{r.drug_generic_name}</div>
+                        <div className="text-xs text-muted-foreground">{r.drug_code} · Sch {r.drug_schedule}</div>
+                      </td>
+                      <td className="px-4 py-2.5 font-mono text-xs">{r.batch_no}</td>
+                      <td className="px-4 py-2.5 text-xs text-destructive">{fmtDate(r.expiry_date)}</td>
+                      <td className="px-4 py-2.5 text-right font-medium">{r.qty_in_hand}</td>
+                      <td className="px-4 py-2.5 text-right">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-7 text-xs border-destructive text-destructive hover:bg-red-50"
+                          onClick={() => setSelectedBatch(r)}
+                        >
+                          <Flame className="h-3 w-3 mr-1" /> Request destruction
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Destruction request history */}
+      <Card>
+        <CardHeader>
+          <div className="flex items-center justify-between">
+            <CardTitle className="text-sm">Destruction requests</CardTitle>
+            <Select
+              value={statusFilter}
+              onValueChange={(v) => setStatusFilter(v as DestructionStatus | "ALL")}
+            >
+              <SelectTrigger className="h-8 w-[160px] text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="ALL">All</SelectItem>
+                <SelectItem value="PENDING">Pending review</SelectItem>
+                <SelectItem value="APPROVED">Phase 1 approved</SelectItem>
+                <SelectItem value="DOC_PENDING">Cert under review</SelectItem>
+                <SelectItem value="COMPLETED">Completed</SelectItem>
+                <SelectItem value="REJECTED">Rejected</SelectItem>
+                <SelectItem value="CANCELLED">Cancelled</SelectItem>
+                <SelectItem value="DOC_REJECTED">Cert rejected</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        </CardHeader>
+        <CardContent>
+          {requests.isLoading ? (
+            <div className="flex justify-center py-8">
+              <RefreshCw className="h-5 w-5 animate-spin text-muted-foreground" />
+            </div>
+          ) : (requests.data ?? []).length === 0 ? (
+            <p className="text-sm text-muted-foreground py-4 text-center">No destruction requests yet.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="border-b bg-slate-50">
+                  <tr>
+                    <th className="px-4 py-2.5 text-left text-xs font-medium text-muted-foreground">Drug / Batch</th>
+                    <th className="px-4 py-2.5 text-right text-xs font-medium text-muted-foreground">Qty</th>
+                    <th className="px-4 py-2.5 text-left text-xs font-medium text-muted-foreground">Reason</th>
+                    <th className="px-4 py-2.5 text-left text-xs font-medium text-muted-foreground">Status</th>
+                    <th className="px-4 py-2.5 text-left text-xs font-medium text-muted-foreground">Requested</th>
+                    <th className="px-4 py-2.5" />
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {(requests.data ?? []).map((r) => (
+                    <tr key={r.destruction_id} className="hover:bg-slate-50 align-top">
+                      <td className="px-4 py-2.5">
+                        <div className="font-medium">{r.drug_generic_name ?? "—"}</div>
+                        <div className="text-xs text-muted-foreground font-mono">{r.batch_no ?? r.drug_code}</div>
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-medium">{r.qty_to_destroy}</td>
+                      <td className="px-4 py-2.5 text-xs max-w-[160px] truncate" title={r.reason}>{r.reason}</td>
+                      <td className="px-4 py-2.5 min-w-[160px]">
+                        <DestructionStatusBadge status={r.status} />
+                        {r.phase1_review_notes && (
+                          <p className="text-xs text-muted-foreground mt-0.5 max-w-[200px]">
+                            P1: {r.phase1_review_notes}
+                          </p>
+                        )}
+                        {r.phase2_review_notes && (
+                          <p className="text-xs text-red-700 mt-0.5 max-w-[200px]">
+                            P2: {r.phase2_review_notes}
+                          </p>
+                        )}
+                      </td>
+                      <td className="px-4 py-2.5 text-xs text-muted-foreground whitespace-nowrap">
+                        {fmtDate(r.requested_at)}
+                      </td>
+                      <td className="px-4 py-2.5 text-right">
+                        <div className="flex gap-1.5 justify-end">
+                          {/* Phase 1 approved or cert rejected → upload cert */}
+                          {(r.status === "APPROVED" || r.status === "DOC_REJECTED") && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-7 text-xs"
+                              onClick={() => setUploadTarget(r)}
+                            >
+                              Upload cert
+                            </Button>
+                          )}
+                          {/* PENDING → can cancel */}
+                          {r.status === "PENDING" && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-7 text-xs text-muted-foreground"
+                              disabled={cancelMutation.isPending}
+                              onClick={() => cancelMutation.mutate(r.destruction_id)}
+                            >
+                              <Ban className="h-3 w-3 mr-1" /> Cancel
+                            </Button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+    </div>
   )
 }
 

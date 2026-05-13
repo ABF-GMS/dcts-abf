@@ -158,3 +158,9 @@ class NodeRegistry(Base, TimestampMixin):
         cascade="all, delete-orphan",
         lazy="select",
     )
+    destruction_requests: Mapped[list["StockDestruction"]] = relationship(
+        "StockDestruction",
+        foreign_keys="StockDestruction.node_id",
+        back_populates="node",
+        lazy="select",
+    )

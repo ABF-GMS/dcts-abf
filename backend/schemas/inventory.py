@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from models.enums import (
     AckReasonCodeEnum,
+    DestructionStatusEnum,
     NodeTypeEnum,
     ReturnReasonCodeEnum,
     ScheduleClassEnum,
@@ -214,3 +215,47 @@ class FirmLookupResponse(BaseModel):
     state: str
 
     model_config = {"from_attributes": True}
+
+
+# ── Stock destruction ─────────────────────────────────────────────────────────
+
+class DestructionRequestCreate(BaseModel):
+    batch_id: str
+    qty_to_destroy: int = Field(gt=0)
+    reason: str = Field(min_length=5, max_length=1000)
+
+
+class DestructionRequestResponse(BaseModel):
+    destruction_id: str
+    node_id: str
+    batch_id: str
+    batch_no: Optional[str] = None
+    drug_generic_name: Optional[str] = None
+    drug_code: Optional[str] = None
+    qty_to_destroy: int
+    reason: str
+    status: DestructionStatusEnum
+    requested_at: datetime
+    # Phase 1
+    phase1_reviewed_by: Optional[str] = None
+    phase1_reviewed_at: Optional[datetime] = None
+    phase1_review_notes: Optional[str] = None
+    # Destruction certificate
+    doc_s3_key: Optional[str] = None
+    doc_submitted_at: Optional[datetime] = None
+    # Phase 2
+    phase2_reviewed_by: Optional[str] = None
+    phase2_reviewed_at: Optional[datetime] = None
+    phase2_review_notes: Optional[str] = None
+
+    model_config = {"from_attributes": True}
+
+
+class DestructionReviewRequest(BaseModel):
+    """Body for Phase 1 and Phase 2 inspector approve/reject."""
+    notes: Optional[str] = None
+
+
+class DestructionDocSubmitRequest(BaseModel):
+    """Manufacturer submits the S3 key of the uploaded destruction certificate."""
+    doc_s3_key: str = Field(min_length=1)
