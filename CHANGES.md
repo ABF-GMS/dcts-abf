@@ -1,0 +1,268 @@
+# DCTS — Development Session Changes
+
+> Session date: 2026-05-12 / 2026-05-13 / 2026-05-14  
+> Author: Dhananjay Panage
+
+---
+
+## Overview
+
+This session covered three feature waves across the backend (FastAPI + PostgreSQL) and frontend (Next.js 14+).  
+All changes build on the existing two-phase escrow inventory flow (INITIATED → CONFIRMED / REJECTED / CANCELLED).
+
+---
+
+## Wave 1 — C&F Agent Onboarding + Dispatch Documents ✅
+
+### What was built
+
+#### C&F Agent creation by manufacturer
+
+- **`POST /v1/manufacturer/cf-agents`** — Manufacturer registers a new C&F agent.
+  - Creates a Cognito user with a temporary password (shown once to the manufacturer).
+  - Inserts a `NodeRegistry` row with `node_type = CF_AGENT` and `status = PENDING`.
+  - `created_by_node_id` records which manufacturer onboarded the agent (audit trail only — not ownership; any manufacturer can dispatch to any approved C&F agent).
+  - Fires background GSTIN + document verification via `run_verifications`.
+- **`GET /v1/manufacturer/cf-agents`** — Lists agents the manufacturer onboarded, with optional `?status=` filter.
+- **Frontend** — `/dashboard/cf-agents` page with `CreateCfAgentForm`, firm doc upload (drug license + GST cert), temp password reveal card, and status badges.
+- **Dashboard card** — C&F Agents card added to manufacturer dashboard, only visible to `APPROVED` manufacturers.
+
+#### Files added/changed
+| File | Change |
+|---|---|
+| `backend/routers/manufacturer.py` | New router |
+| `backend/schemas/manufacturer.py` | `CfAgentCreateRequest/Response`, `CfAgentListItem` |
+| `backend/services/manufacturer_service.py` | `create_cf_agent`, `list_cf_agents` |
+| `backend/main.py` | Registered manufacturer router |
+| `backend/models/node_registry.py` | Added `created_by_node_id` FK, `creator` + `created_cf_agents` relationships |
+| `frontend/app/dashboard/cf-agents/page.tsx` | New page |
+| `frontend/lib/manufacturer.ts` | `manufacturerApi`, `uploadFirmDoc`, `uploadTxnDoc` |
+| `frontend/app/dashboard/page.tsx` | Added C&F Agents card |
+
+---
+
+### Invoice + e-way bill upload on dispatch
+
+- **`POST /v1/inventory/transactions/upload-url`** — Returns a presigned S3 PUT URL for `invoice` or `eway_bill` doc types.
+- `OutwardDispatchRequest` extended with `invoice_doc_s3_key` (required) and `eway_bill_s3_key` (optional — sub-₹50k shipments may not need one).
+- `TransactionResponse` returns both doc keys so the receiver can see them.
+- **Frontend** — Invoice file picker (required) and e-way bill picker (optional, with ₹50k note) added to dispatch form. Files are uploaded to S3 before the transaction API call.
+- **C&F agent picker** — Dispatch form now shows chips of all system-wide approved C&F agents (not just the manufacturer's own) — click to auto-fill UFID.
+
+#### Alembic migrations
+| Revision | Description |
+|---|---|
+| `a1b2c3d4e5f6` | Add `invoice_doc_s3_key`, `eway_bill_s3_key` to `transaction_log` |
+| `b1c2d3e4f5a6` | Fixup migration — applied 4 missing parts of a prior lost revision: dropped stale `confirmed_by`/`confirmed_at` columns, renamed `adjustment_reason → reason_note`, added `uq_txn_sender_invoice` unique constraint, created `transaction_acknowledgement` table with triggers and indexes |
+
+---
+
+## GSTIN Verification ✅ (code complete) / ⚠️ (pending API credentials)
+
+### What was built
+
+The full verification pipeline is implemented and ready. It currently returns `UNAVAILABLE` everywhere because the upstream GSP (GST Suvidha Provider) API is not configured.
+
+#### Real-time inline check during registration
+- **`GET /v1/firms/gstin-check?gstin=&legal_name=`** — Public, no auth required.  
+  Called from the sign-up and reapply forms on blur of the GSTIN field (once format is valid).  
+  Returns `status`, `registered_name`, and `notes`.
+- **Frontend feedback** (both sign-up and reapply forms):
+  - ✓ Green "Verified — [Registered Name]" on name match
+  - ⚠ Amber "Name mismatch — portal shows [X]" on active GSTIN with wrong name
+  - ✗ Red "GSTIN not found" / "GSTIN not active" on hard failures
+  - Silent (no message shown) when service is `UNAVAILABLE` — never blocks form submission
+
+#### Background verification after registration
+- `run_verifications` background task already calls `GstinService.verify()` after every firm registration or C&F agent creation.
+- Results stored in `node_registry.gstin_verification_status` and `gstin_verification_notes`.
+
+#### Inspector manual re-verify
+- **`POST /v1/inspector/firms/{node_id}/reverify-gstin`** — Inspector can re-trigger verification at any time.
+- **Inspector dashboard** — GSTIN section in the firm detail panel shows status badge (Verified / Name mismatch / Inactive / Not found / Unavailable) with the registered name and notes.
+- **"Re-verify GSTIN" button** in the firm detail action bar (with spinner while in-flight).
+
+### Why GSTIN verification is pending (real results)
+
+The service reads two environment variables:
+
+```
+GSTIN_VERIFY_URL=     # Base URL of your GSP endpoint, e.g. https://api.example.com/gstin
+GSTIN_VERIFY_API_KEY= # API key if the GSP requires auth
+```
+
+These are currently empty → the service short-circuits and returns `UNAVAILABLE`.  
+**No code changes needed** — just set the env vars pointing to a paid GSP:
+
+| Provider | Notes |
+|---|---|
+| Masters India | Popular GSP, REST API, paid plans |
+| ClearTax | Also provides GST API access |
+| KnowYourGST | RapidAPI-based, easier onboarding |
+| Official GST Common Portal | Requires GSP empanelment (slow process) |
+
+The response shape the service expects: `lgnm` or `legal_name` for legal name, `tradeNam` or `trade_name` for trade name, `sts` or `status` for registration status. Adjust field names in `backend/services/gstin_service.py` lines 122–126 if your provider uses different keys.
+
+---
+
+## Wave 3 — Expired Stock + Two-Phase Destruction Workflow ✅
+
+### Status machine
+
+```
+PENDING
+  ├─ CANCELLED    (manufacturer cancels before Phase 1 decision — terminal)
+  ├─ REJECTED     (inspector Phase 1 rejects — terminal)
+  └─ APPROVED     (inspector Phase 1 approves intent — manufacturer must upload cert)
+       └─ DOC_PENDING  (manufacturer uploads destruction certificate)
+            ├─ COMPLETED    (inspector Phase 2 approves — stock written off)
+            └─ DOC_REJECTED (inspector Phase 2 rejects — manufacturer re-uploads, non-terminal)
+                 └─ DOC_PENDING  (re-upload loop continues indefinitely)
+```
+
+**Key design decisions:**
+- Stock is **only written off at COMPLETED** (Phase 2 final approval). Phase 1 approval does not decrement the ledger.
+- Multiple destruction requests per batch are allowed as long as the sum of all active-status requests ≤ available qty in hand.
+- The **same inspector** who did Phase 1 review must do Phase 2 — enforced at the service layer.
+- **Expired batches are blocked from dispatch entirely** — the `dispatch_outward` method rejects them with `BATCH_EXPIRED`.
+- **Batches with any active destruction request are blocked from dispatch** — prevents race between shipping and destroying the same units.
+
+---
+
+### Backend
+
+#### Models & migrations
+
+- **`DestructionStatusEnum`** in `models/enums.py` — 7 values: `PENDING`, `APPROVED`, `REJECTED`, `CANCELLED`, `DOC_PENDING`, `COMPLETED`, `DOC_REJECTED`.
+- **`StockDestruction` model** (`backend/models/stock_destruction.py`):
+  - Phase 1 columns: `phase1_reviewed_by` (FK → `node_registry`), `phase1_reviewed_at`, `phase1_review_notes`.
+  - Destruction certificate columns: `doc_s3_key`, `doc_submitted_at`.
+  - Phase 2 columns: `phase2_reviewed_by` (FK → `node_registry`), `phase2_reviewed_at`, `phase2_review_notes`.
+  - `qty_to_destroy > 0` check constraint.
+
+| Alembic revision | Description |
+|---|---|
+| `c1d2e3f4a5b6` | Creates `destruction_status_enum` (`PENDING`, `APPROVED`, `REJECTED`) and `stock_destruction` table with indexes |
+| `d1e2f3a4b5c6` | Adds 4 new enum values; renames `reviewed_by/at/notes` → `phase1_*`; adds `phase2_reviewed_by/at/notes`, `doc_s3_key`, `doc_submitted_at` |
+
+#### Service methods in `InventoryService`
+
+| Method | Description |
+|---|---|
+| `request_destruction` | Sums qty already reserved in active-status requests; allows multiple requests if total ≤ available qty |
+| `cancel_destruction` | Manufacturer cancels while `PENDING` only |
+| `list_destruction_requests` | Manufacturers see own; inspectors see all |
+| `approve_destruction_phase1` | `PENDING → APPROVED`; no stock change yet |
+| `reject_destruction_phase1` | `PENDING → REJECTED`; terminal |
+| `submit_destruction_doc` | `APPROVED / DOC_REJECTED → DOC_PENDING`; stores `doc_s3_key` |
+| `approve_destruction_phase2` | Same-inspector check; `DOC_PENDING → COMPLETED`; decrements `stock_ledger.qty_in_hand` and increments `batch_registry.qty_destroyed` |
+| `reject_destruction_phase2` | Same-inspector check; `DOC_PENDING → DOC_REJECTED`; non-terminal |
+
+#### Dispatch guards added to `dispatch_outward`
+
+- Expired batch (`expiry_date < today`) → `400 BATCH_EXPIRED`
+- Batch has any active destruction request → `400 ACTIVE_DESTRUCTION_REQUEST`
+
+#### Manufacturer endpoints (in `inventory` router)
+
+| Endpoint | Description |
+|---|---|
+| `POST /v1/inventory/destruction-requests` | Submit a new destruction request |
+| `GET /v1/inventory/destruction-requests` | List own requests (`?status=` filter) |
+| `PATCH /v1/inventory/destruction-requests/{id}/cancel` | Cancel a `PENDING` request |
+| `POST /v1/inventory/destruction-requests/{id}/doc` | Submit destruction certificate S3 key |
+| `POST /v1/inventory/transactions/upload-url` | Extended to accept `doc_type = "destruction_cert"` |
+
+#### Inspector endpoints (in `inspector` router)
+
+| Endpoint | Description |
+|---|---|
+| `GET /v1/inspector/destruction-requests` | List all requests (`?status=` filter) |
+| `PATCH /v1/inspector/destruction-requests/{id}/approve` | Phase 1 — approve intent (`PENDING → APPROVED`) |
+| `PATCH /v1/inspector/destruction-requests/{id}/reject` | Phase 1 — reject intent (`PENDING → REJECTED`) |
+| `PATCH /v1/inspector/destruction-requests/{id}/approve-phase2` | Phase 2 — approve cert (`DOC_PENDING → COMPLETED`) |
+| `PATCH /v1/inspector/destruction-requests/{id}/reject-phase2` | Phase 2 — reject cert (`DOC_PENDING → DOC_REJECTED`) |
+
+---
+
+### Frontend
+
+#### Shared
+
+- **`types/index.ts`** — `DestructionStatus` expanded to all 7 values; `DestructionRequest` interface updated: removed old `review_notes` / `reviewed_by` / `reviewed_at`; added `phase1_reviewed_by/at/notes`, `doc_s3_key`, `doc_submitted_at`, `phase2_reviewed_by/at/notes`.
+- **`lib/manufacturer.ts`** — Added `uploadDestructionCert(file)` helper (uses `doc_type: "destruction_cert"`).
+
+#### Manufacturer inventory page (`/dashboard/inventory`)
+
+- **`DestructionStatusBadge`** — 7-state badge (blue for Phase 1 approved, amber for cert under review, red-outline for cert rejected, green for completed, etc.).
+- **Cancel button** on `PENDING` rows — calls `PATCH /destruction-requests/{id}/cancel`.
+- **"Upload cert" button** on `APPROVED` and `DOC_REJECTED` rows — opens `UploadCertModal`:
+  - File picker (PDF / image).
+  - Uploads to S3 via presigned URL, then posts the key to `/destruction-requests/{id}/doc`.
+  - If `DOC_REJECTED`, shows the inspector's Phase 2 rejection notes in the modal.
+- **Phase 1 and Phase 2 review notes** displayed inline in the request history table.
+- **Status filter** updated to include all 7 statuses.
+
+#### Inspector dashboard (`/inspector`)
+
+- **`DestructionStatusBadge`** — Same 7-state badge as manufacturer side.
+- **`ReviewDestructionModal`** — Unified modal handles both phases:
+  - Phase 1 (called from `PENDING` rows): posts to `/approve` or `/reject`.
+  - Phase 2 (called from `DOC_PENDING` rows): posts to `/approve-phase2` or `/reject-phase2`.
+  - Shows destruction certificate `DocLink` inline when reviewing Phase 2.
+  - Action button labels and success toasts reflect the phase.
+- **Phase 2 actions** in `DestructionTable` — `DOC_PENDING` rows show a `DocLink` to the certificate plus "Approve cert" / "Reject cert" buttons.
+- **Status filter** updated to include all 7 statuses with human-readable labels (e.g. "Cert review (P2)", "Cert rejected").
+
+---
+
+## Wave 2 — In-Transit 3-Day Alert ⏸️ (deferred)
+
+### What it is
+
+If a dispatch stays in `INITIATED` status for more than 3 days (receiver has not accepted/rejected), an alert should be sent to the manufacturer and the district drug inspector.
+
+### Why it was deferred
+
+1. **Requires AWS SES setup** — Email sending is not yet configured. The existing codebase has no email infrastructure.
+2. **Requires a background scheduler** — APScheduler or a cron job needs to be added to the backend container to poll periodically.
+3. **Scope** — These two dependencies (SES + scheduler) make it a larger effort than the feature itself. Decided to ship Wave 1 and Wave 3 first and revisit.
+
+### How it will be implemented (when ready)
+
+1. Add APScheduler (or use a lightweight cron via `asyncio`) to `main.py` — runs every hour.
+2. Query `transaction_log` for rows where `status = INITIATED` and `logged_at < NOW() - INTERVAL '3 days'`.
+3. Load manufacturer and inspector emails.
+4. Send via `boto3` SES (`send_email`): one alert per overdue shipment.
+5. Add a `notifications` table (or a flag on `transaction_log`) to avoid duplicate alerts.
+6. (Optional) Show a badge/count in the manufacturer and inspector dashboards.
+
+---
+
+## Bug Fixes Made During This Session
+
+| Bug | Root Cause | Fix |
+|---|---|---|
+| `column transaction_log.invoice_doc_s3_key does not exist` | Migration chain was broken — Alembic's `alembic_version` pointed to a lost revision `a59b763caffd`. | Stamped DB directly to `f3c4a8d72516` via SQL, updated migration to skip already-existing `created_by_node_id` column. |
+| `column stock_ledger.updated_at does not exist` | `StockLedger` model had `mapped_column("updated_at", ...)` — explicit alias pointing to a column that doesn't exist; actual DB column is `last_updated`. | Removed the `"updated_at"` string alias. |
+| `relation "transaction_acknowledgement" does not exist` | Prior lost migration had applied only part of `f3c4a8d72516`. | Created fix-up migration `b1c2d3e4f5a6` with idempotent `DO $$` guards. |
+| React `setState during render` on C&F agents page | `router.replace("/dashboard")` called directly in render body. | Moved redirect into `useEffect`. |
+| C&F agents page always redirecting | `useAuthStore().nodeType` doesn't exist on the auth store — evaluates to `undefined`, so redirect always fired. | Replaced with `useQuery` fetching `/v1/firms/me` (same pattern as the main dashboard). |
+| `SQLAlchemy InvalidRequestError: no foreign keys linking NodeRegistry ↔ StockDestruction` | `StockDestruction.node_id` and `batch_id` columns had no `ForeignKey()` in SQLAlchemy ORM (only in the migration SQL). | Added `ForeignKey(...)` to both column definitions. |
+| `asyncpg.DataError: expected str, got NodeRegistry` on destruction request | `_load_owned_batch(manufacturer_id, batch_id)` was called with arguments swapped: `_load_owned_batch(payload.batch_id, node)`. | Fixed argument order to `_load_owned_batch(node.node_id, payload.batch_id)`. |
+| `asyncpg.DataError: can't subtract offset-naive and offset-aware datetimes` on destruction request | `requested_at` column was `DateTime` (no timezone) but `_now()` returns a timezone-aware datetime. | Added `DateTime(timezone=True)` to `requested_at` and all other datetime columns in `StockDestruction`. |
+| Inspector router `approve_destruction` / `reject_destruction` calling non-existent service methods | Service methods were renamed to `approve_destruction_phase1` / `reject_destruction_phase1` during the two-phase redesign but the router still called the old names. | Updated router to call the renamed methods. |
+
+---
+
+## What Is Pending / Next Steps
+
+| Item | Status | Notes |
+|---|---|---|
+| GSTIN verification (live results) | Waiting on credentials | Set `GSTIN_VERIFY_URL` + `GSTIN_VERIFY_API_KEY` env vars. No code changes needed. |
+| Audit logging for destruction actions | Deferred | `AuditLog` model exists and is wired to firm/transaction actions. Destruction service methods do not yet insert audit rows. Low risk — add in a future session. |
+| Wave 2 — In-transit 3-day alert | Deferred | Needs AWS SES + background scheduler. See design notes above. |
+| Temp password delivery for new C&F agents | TODO in code | Currently shown on screen once. `TODO: send via SES` comment in `manufacturer_service.py`. |
+| Wave 2 — Alert UI (dashboard badges) | Deferred | Depends on notifications table + Wave 2 backend. |
+| Phase 2 nodes (Super Stockist, Distributor, etc.) | Out of scope | Enum values are defined; business logic not yet implemented. |
+| Inspector geographical mapping | Out of scope | Same inspector handles both phases today. Phase 2–3 plan: map inspectors to districts; assign based on firm's district. |
