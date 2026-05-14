@@ -1,4 +1,4 @@
-export type NodeType = "MANUFACTURER" | "CF_AGENT" | "INSPECTOR"
+export type NodeType = "MANUFACTURER" | "CF_AGENT" | "INSPECTOR" | "ADMIN"
 export type NodeStatus = "PENDING" | "APPROVED" | "REJECTED" | "SUSPENDED"
 
 export type DocVerificationStatus =
@@ -272,6 +272,51 @@ export type DestructionStatus =
   | "DOC_PENDING"  // Cert uploaded — awaiting Phase 2 inspector decision
   | "COMPLETED"    // Phase 2 approved — stock written off
   | "DOC_REJECTED" // Phase 2 rejected — manufacturer re-uploads
+
+// ─── Admin dashboard ────────────────────────────────────────────────────────
+
+export interface AdminEnrolledStats {
+  total: number
+  by_type: Record<string, number>
+  by_status: Record<string, number>
+}
+
+export interface AdminStockByManufacturer {
+  name: string
+  qty: number
+}
+
+export interface AdminStockStats {
+  total_qty_in_hand: number
+  by_manufacturer: AdminStockByManufacturer[]
+}
+
+export interface AdminTransactionStats {
+  total: number
+  last_30_days: number
+  by_status: Record<string, number>
+}
+
+export interface AdminAlerts {
+  pending_approvals: number
+  low_stock_batches: number
+  expiring_soon_batches: number
+  pending_destructions: number
+}
+
+export interface AdminDashboard {
+  enrolled: AdminEnrolledStats
+  stock: AdminStockStats
+  transactions: AdminTransactionStats
+  alerts: AdminAlerts
+}
+
+export interface AdminNodeListResponse {
+  items: FirmListItem[]
+  total: number
+  page: number
+  page_size: number
+}
 
 export interface DestructionRequest {
   destruction_id: string

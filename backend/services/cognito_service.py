@@ -168,6 +168,21 @@ class CognitoService:
             logger.exception("admin_update_user_attributes failed")
             raise RuntimeError("Failed to update user attributes") from exc
 
+    # ── User deletion ─────────────────────────────────────────────────────────
+
+    def admin_delete_user(self, email: str) -> None:
+        """Delete a Cognito user by email/username. Best-effort — swallows UserNotFoundException."""
+        try:
+            self._client.admin_delete_user(
+                UserPoolId=self._pool_id,
+                Username=email,
+            )
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] == "UserNotFoundException":
+                return
+            logger.exception("admin_delete_user failed for %s", email)
+            raise RuntimeError("Failed to delete authentication account") from exc
+
     # ── Email confirmation ────────────────────────────────────────────────────
 
     def confirm_sign_up(self, email: str, code: str) -> None:

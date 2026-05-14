@@ -19,6 +19,7 @@ from .batch_registry import BatchRegistry
 from .transaction_log import TransactionLog
 from .transaction_acknowledgement import TransactionAcknowledgement
 from .stock_ledger import StockLedger
+from .stock_destruction import StockDestruction
 from .audit_log import AuditLog
 
 __all__ = [
@@ -42,5 +43,6 @@ __all__ = [
     "TransactionLog",
     "TransactionAcknowledgement",
     "StockLedger",
+    "StockDestruction",
     "AuditLog",
 ]

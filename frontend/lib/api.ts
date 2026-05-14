@@ -112,3 +112,13 @@ export async function apiPut<T>(path: string, body?: unknown): Promise<T> {
   const res = await api.put<ApiData<T>>(path, body)
   return res.data.data
 }
+
+export async function apiDelete<T>(path: string): Promise<T> {
+  const res = await api.delete<ApiData<T>>(path)
+  return res.data.data
+}
+
+export async function apiPatch<T>(path: string, body?: unknown): Promise<T> {
+  const res = await api.patch<ApiData<T>>(path, body)
+  return res.data.data
+}

@@ -35,7 +35,10 @@ export const useAuthStore = create<AuthState>()(
           refreshToken: tokens.refresh_token,
         })
         const profile = await get().fetchProfile()
-        const redirectTo = profile.node_type === "INSPECTOR" ? "/inspector" : "/dashboard"
+        const redirectTo =
+          profile.node_type === "ADMIN" ? "/admin" :
+          profile.node_type === "INSPECTOR" ? "/inspector" :
+          "/dashboard"
         document.cookie = `node_type=${profile.node_type}; path=/; max-age=${60 * 60 * 24 * 7}; SameSite=Lax`
         return { redirectTo }
       },
