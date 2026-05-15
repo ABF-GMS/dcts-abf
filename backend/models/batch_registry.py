@@ -30,6 +30,11 @@ class BatchRegistry(Base, TimestampMixin):
             "expiry_date > mfg_date",
             name="chk_batch_dates"
         ),
+        # A pack must contain at least one unit
+        CheckConstraint(
+            "pack_size > 0",
+            name="chk_batch_pack_size"
+        ),
         # One manufacturer cannot register same batch_no for same drug twice
         UniqueConstraint("manufacturer_id", "batch_no", name="uq_batch_manufacturer_batchno"),
     )
@@ -57,6 +62,10 @@ class BatchRegistry(Base, TimestampMixin):
 
     mfg_date: Mapped[date] = mapped_column(Date, nullable=False)
     expiry_date: Mapped[date] = mapped_column(Date, nullable=False)
+
+    # Atomic units per pack. The unit of trade — every movement of this batch
+    # happens in whole packs, so all qty_* values are multiples of pack_size.
+    pack_size: Mapped[int] = mapped_column(Integer, nullable=False)
 
     qty_produced: Mapped[int] = mapped_column(Integer, nullable=False)
     qty_released: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")

@@ -18,7 +18,8 @@ export interface BatchRegisterPayload {
   brand_name?: string | null
   mfg_date: string
   expiry_date: string
-  qty_produced: number
+  pack_size: number
+  num_packs: number
 }
 
 export const inventoryApi = {
@@ -31,7 +32,7 @@ export const inventoryApi = {
   dispatchOutward: (body: {
     to_ufid: string
     batch_id: string
-    qty: number
+    num_packs: number
     invoice_no: string
     invoice_date: string
     challan_ref?: string | null
@@ -44,7 +45,7 @@ export const inventoryApi = {
   initiateReturn: (body: {
     to_ufid: string
     batch_id: string
-    qty: number
+    num_packs: number
     invoice_no: string
     invoice_date: string
     return_reason_code: ReturnReasonCode
@@ -141,4 +142,19 @@ export const TXN_STATUS_LABELS: Record<TxnStatus, string> = {
   CONFIRMED: "Accepted",
   REJECTED: "Rejected",
   CANCELLED: "Cancelled",
+}
+
+// ─── Pack-based quantity helpers ─────────────────────────────────────────
+
+/** Number of whole packs an atomic quantity represents. */
+export function packsOf(atomicQty: number, packSize: number | null): number {
+  if (!packSize || packSize <= 0) return atomicQty
+  return Math.floor(atomicQty / packSize)
+}
+
+/** Render an atomic quantity as packs, e.g. "10 packs (100 units)". */
+export function fmtPacks(atomicQty: number, packSize: number | null): string {
+  if (!packSize || packSize <= 0) return `${atomicQty} units`
+  const packs = atomicQty / packSize
+  return `${packs} ${packs === 1 ? "pack" : "packs"} (${atomicQty} units)`
 }

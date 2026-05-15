@@ -18,6 +18,7 @@ import { Separator } from "@/components/ui/separator"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { useAuthStore } from "@/store/auth"
 import { api, apiGet, apiPost, apiPut } from "@/lib/api"
+import { fmtPacks, packsOf } from "@/lib/inventory"
 import type {
   DestructionRequest, DestructionStatus,
   FirmListItem, FirmListResponse, GstinVerificationStatus, NodeStatus, NodeType,
@@ -1005,7 +1006,8 @@ function ReviewDestructionModal({
         <div>
           <p className="font-semibold">{phaseLabel} — {actionLabel}</p>
           <p className="text-xs text-muted-foreground mt-0.5">
-            {request.drug_generic_name} · Batch {request.batch_no} · {request.qty_to_destroy} units
+            {request.drug_generic_name} · Batch {request.batch_no} ·{" "}
+            {fmtPacks(request.qty_to_destroy, request.pack_size)}
           </p>
           <p className="text-xs text-muted-foreground mt-1 italic">&quot;{request.reason}&quot;</p>
           {/* Show uploaded cert link for phase 2 */}
@@ -1122,7 +1124,12 @@ function DestructionTable() {
                       <div className="font-medium">{r.drug_generic_name ?? "—"}</div>
                       <div className="text-xs text-muted-foreground font-mono">{r.batch_no ?? r.drug_code}</div>
                     </td>
-                    <td className="px-3 py-3 text-right font-medium">{r.qty_to_destroy}</td>
+                    <td className="px-3 py-3 text-right font-medium">
+                      {packsOf(r.qty_to_destroy, r.pack_size)} packs
+                      <div className="text-xs font-normal text-muted-foreground">
+                        {r.qty_to_destroy} units
+                      </div>
+                    </td>
                     <td className="px-3 py-3 text-xs max-w-[180px] truncate" title={r.reason}>{r.reason}</td>
                     <td className="px-3 py-3 min-w-[180px]">
                       <DestructionStatusBadge status={r.status} />

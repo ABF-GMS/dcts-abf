@@ -26,14 +26,19 @@ from models.enums import (
 # ── Batch ────────────────────────────────────────────────────────────────────
 
 class BatchRegisterRequest(BaseModel):
-    """Manufacturer creates a new production batch."""
+    """Manufacturer creates a new production batch.
+
+    Quantity is expressed as packs: pack_size units per pack, num_packs packs.
+    The atomic total qty_produced is derived as pack_size * num_packs.
+    """
     drug_code: str = Field(min_length=1, max_length=20)
     batch_no: str = Field(min_length=1, max_length=100,
                           description="Manufacturer's internal batch number")
     brand_name: Optional[str] = Field(default=None, max_length=255)
     mfg_date: date
     expiry_date: date
-    qty_produced: int = Field(gt=0, description="Number of individual units (tablets / vials)")
+    pack_size: int = Field(gt=0, description="Atomic units (tablets / vials) per pack")
+    num_packs: int = Field(gt=0, description="Number of packs produced")
 
     @model_validator(mode="after")
     def _expiry_after_mfg(self) -> "BatchRegisterRequest":
@@ -52,6 +57,7 @@ class BatchResponse(BaseModel):
     brand_name: Optional[str]
     mfg_date: date
     expiry_date: date
+    pack_size: int = Field(description="Atomic units per pack")
     qty_produced: int
     qty_released: int
     qty_destroyed: int
@@ -65,13 +71,16 @@ class BatchResponse(BaseModel):
 # ── Outward dispatch ─────────────────────────────────────────────────────────
 
 class OutwardDispatchRequest(BaseModel):
-    """Manufacturer sends a batch (or part of it) to a C&F agent."""
+    """Manufacturer sends a batch (or part of it) to a C&F agent.
+
+    Quantity is in whole packs — the atomic qty is num_packs * batch.pack_size.
+    """
     to_ufid: str = Field(
         description="UFID of the destination C&F agent",
         min_length=3, max_length=50,
     )
     batch_id: str = Field(min_length=1, max_length=36)
-    qty: int = Field(gt=0, description="Units to dispatch")
+    num_packs: int = Field(gt=0, description="Number of packs to dispatch")
     invoice_no: str = Field(min_length=1, max_length=100)
     invoice_date: date
     challan_ref: Optional[str] = Field(default=None, max_length=100)
@@ -89,13 +98,16 @@ class OutwardDispatchRequest(BaseModel):
 # ── Returns ──────────────────────────────────────────────────────────────────
 
 class ReturnInitiateRequest(BaseModel):
-    """C&F sends stock back to the manufacturer (full or partial)."""
+    """C&F sends stock back to the manufacturer (full or partial).
+
+    Quantity is in whole packs — the atomic qty is num_packs * batch.pack_size.
+    """
     to_ufid: str = Field(
         description="UFID of the manufacturer to return to",
         min_length=3, max_length=50,
     )
     batch_id: str = Field(min_length=1, max_length=36)
-    qty: int = Field(gt=0, description="Units being returned")
+    num_packs: int = Field(gt=0, description="Number of packs being returned")
     invoice_no: str = Field(min_length=1, max_length=100,
                             description="Return-document reference (debit note / return invoice)")
     invoice_date: date
@@ -158,10 +170,11 @@ class TransactionResponse(BaseModel):
 
     batch_id: str
     batch_no: Optional[str] = None
+    pack_size: Optional[int] = Field(default=None, description="Atomic units per pack of this batch")
     drug_code: str
     drug_generic_name: Optional[str] = None
 
-    qty: int
+    qty: int = Field(description="Atomic units moved (num_packs * pack_size)")
     invoice_no: str
     invoice_date: date
     challan_ref: Optional[str]
@@ -186,6 +199,7 @@ class StockLedgerEntry(BaseModel):
     node_id: str
     batch_id: str
     batch_no: str
+    pack_size: int = Field(description="Atomic units per pack of this batch")
     drug_code: str
     drug_generic_name: str
     drug_schedule: ScheduleClassEnum
@@ -221,7 +235,7 @@ class FirmLookupResponse(BaseModel):
 
 class DestructionRequestCreate(BaseModel):
     batch_id: str
-    qty_to_destroy: int = Field(gt=0)
+    num_packs_to_destroy: int = Field(gt=0, description="Number of packs to destroy")
     reason: str = Field(min_length=5, max_length=1000)
 
 
@@ -230,9 +244,10 @@ class DestructionRequestResponse(BaseModel):
     node_id: str
     batch_id: str
     batch_no: Optional[str] = None
+    pack_size: Optional[int] = Field(default=None, description="Atomic units per pack of this batch")
     drug_generic_name: Optional[str] = None
     drug_code: Optional[str] = None
-    qty_to_destroy: int
+    qty_to_destroy: int = Field(description="Atomic units to destroy (num_packs * pack_size)")
     reason: str
     status: DestructionStatusEnum
     requested_at: datetime

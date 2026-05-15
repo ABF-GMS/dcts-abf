@@ -166,6 +166,7 @@ export interface BatchSummary {
   brand_name: string | null
   mfg_date: string
   expiry_date: string
+  pack_size: number
   qty_produced: number
   qty_released: number
   qty_destroyed: number
@@ -197,6 +198,7 @@ export interface InventoryTransaction {
   to_trade_name: string | null
   batch_id: string
   batch_no: string | null
+  pack_size: number | null
   drug_code: string
   drug_generic_name: string | null
   qty: number
@@ -241,6 +243,7 @@ export interface StockLedgerRow {
   node_id: string
   batch_id: string
   batch_no: string
+  pack_size: number
   drug_code: string
   drug_generic_name: string
   drug_schedule: ScheduleClass
@@ -323,6 +326,7 @@ export interface DestructionRequest {
   node_id: string
   batch_id: string
   batch_no: string | null
+  pack_size: number | null
   drug_generic_name: string | null
   drug_code: string | null
   qty_to_destroy: number

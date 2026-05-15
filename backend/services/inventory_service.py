@@ -130,6 +130,9 @@ class InventoryService:
         batch_id = str(ulid.new())
         now = _now()
 
+        # Quantities are tracked atomically; packs are the unit of trade.
+        qty_produced = payload.pack_size * payload.num_packs
+
         batch = BatchRegistry(
             batch_id=batch_id,
             manufacturer_id=manufacturer.node_id,
@@ -138,7 +141,8 @@ class InventoryService:
             brand_name=payload.brand_name,
             mfg_date=payload.mfg_date,
             expiry_date=payload.expiry_date,
-            qty_produced=payload.qty_produced,
+            pack_size=payload.pack_size,
+            qty_produced=qty_produced,
             qty_released=0,
             qty_destroyed=0,
         )
@@ -149,7 +153,7 @@ class InventoryService:
             node_id=manufacturer.node_id,
             batch_id=batch_id,
             drug_code=payload.drug_code,
-            qty_in_hand=payload.qty_produced,
+            qty_in_hand=qty_produced,
             last_txn_id=None,
             last_updated=now,
         )
@@ -165,7 +169,9 @@ class InventoryService:
             new_value={
                 "drug_code": payload.drug_code,
                 "batch_no": payload.batch_no,
-                "qty_produced": payload.qty_produced,
+                "pack_size": payload.pack_size,
+                "num_packs": payload.num_packs,
+                "qty_produced": qty_produced,
                 "mfg_date": payload.mfg_date.isoformat(),
                 "expiry_date": payload.expiry_date.isoformat(),
             },
@@ -184,7 +190,7 @@ class InventoryService:
                        field="batch_no", http=status.HTTP_409_CONFLICT) from exc
 
         await self._db.refresh(batch)
-        return self._to_batch_response(batch, drug, qty_in_hand=payload.qty_produced)
+        return self._to_batch_response(batch, drug, qty_in_hand=qty_produced)
 
     async def list_batches(self, manufacturer: NodeRegistry) -> list[BatchResponse]:
         result = await self._db.execute(
@@ -260,7 +266,7 @@ class InventoryService:
             )
 
         # ── Guard: active destruction request blocks dispatch ─────────────
-        active_dr_count_row = await self.db.execute(
+        active_dr_count_row = await self._db.execute(
             select(func.count(StockDestruction.destruction_id)).where(
                 StockDestruction.batch_id == batch.batch_id,
                 StockDestruction.node_id == sender.node_id,
@@ -275,12 +281,15 @@ class InventoryService:
                 field="batch_id",
             )
 
+        # Packs are the unit of trade — convert to atomic units for the ledger.
+        qty = payload.num_packs * batch.pack_size
+
         return await self._create_transit_txn(
             txn_type=TxnTypeEnum.SALE,
             sender=sender,
             receiver=receiver,
             batch=batch,
-            qty=payload.qty,
+            qty=qty,
             invoice_no=payload.invoice_no,
             invoice_date=payload.invoice_date,
             challan_ref=payload.challan_ref,
@@ -288,7 +297,7 @@ class InventoryService:
             original_txn_id=None,
             invoice_doc_s3_key=payload.invoice_doc_s3_key,
             eway_bill_s3_key=payload.eway_bill_s3_key,
-            update_qty_released_delta=+payload.qty,
+            update_qty_released_delta=+qty,
             request=request,
         )
 
@@ -348,12 +357,15 @@ class InventoryService:
             payload.return_reason_code, payload.reason_note
         )
 
+        # Packs are the unit of trade — convert to atomic units for the ledger.
+        qty = payload.num_packs * batch.pack_size
+
         return await self._create_transit_txn(
             txn_type=TxnTypeEnum.RETURN,
             sender=sender,
             receiver=receiver,
             batch=batch,
-            qty=payload.qty,
+            qty=qty,
             invoice_no=payload.invoice_no,
             invoice_date=payload.invoice_date,
             challan_ref=None,
@@ -487,6 +499,7 @@ class InventoryService:
                 node_id=led.node_id,
                 batch_id=led.batch_id,
                 batch_no=batch.batch_no,
+                pack_size=batch.pack_size,
                 drug_code=led.drug_code,
                 drug_generic_name=drug.generic_name,
                 drug_schedule=drug.schedule_class,
@@ -956,6 +969,7 @@ class InventoryService:
             brand_name=batch.brand_name,
             mfg_date=batch.mfg_date,
             expiry_date=batch.expiry_date,
+            pack_size=batch.pack_size,
             qty_produced=batch.qty_produced,
             qty_released=batch.qty_released,
             qty_destroyed=batch.qty_destroyed,
@@ -988,6 +1002,7 @@ class InventoryService:
             to_trade_name=txn.to_node.trade_name if txn.to_node else None,
             batch_id=txn.batch_id,
             batch_no=txn.batch.batch_no if txn.batch else None,
+            pack_size=txn.batch.pack_size if txn.batch else None,
             drug_code=txn.drug_code,
             drug_generic_name=drug.generic_name if drug else None,
             qty=txn.qty,
@@ -1027,6 +1042,9 @@ class InventoryService:
         batch = await self._load_owned_batch(node.node_id, payload.batch_id)
         drug = await self._db.get(ProductMaster, batch.drug_code)
 
+        # Packs are the unit of trade — convert to atomic units for the ledger.
+        qty_to_destroy = payload.num_packs_to_destroy * batch.pack_size
+
         ledger = await self._lock_ledger_row(node.node_id, payload.batch_id)
         qty_in_hand = ledger.qty_in_hand if ledger else 0
 
@@ -1041,18 +1059,20 @@ class InventoryService:
         already_reserved = reserved_result.scalar() or 0
         available = qty_in_hand - already_reserved
 
-        if payload.qty_to_destroy > available:
+        if qty_to_destroy > available:
+            ps = batch.pack_size
             raise _bad(
                 "INSUFFICIENT_STOCK",
-                f"{qty_in_hand} units in hand, {already_reserved} already reserved "
-                f"in active requests — only {available} available for new request",
+                f"{qty_in_hand // ps} packs in hand, {already_reserved // ps} already "
+                f"reserved in active requests — only {available // ps} packs available "
+                "for a new request",
             )
 
         dr = StockDestruction(
             destruction_id=str(ulid.new()),
             node_id=node.node_id,
             batch_id=payload.batch_id,
-            qty_to_destroy=payload.qty_to_destroy,
+            qty_to_destroy=qty_to_destroy,
             reason=payload.reason,
             status=DestructionStatusEnum.PENDING,
             requested_at=_now(),
@@ -1284,6 +1304,7 @@ class InventoryService:
             node_id=dr.node_id,
             batch_id=dr.batch_id,
             batch_no=batch.batch_no,
+            pack_size=batch.pack_size,
             drug_generic_name=drug.generic_name if drug else None,
             drug_code=batch.drug_code,
             qty_to_destroy=dr.qty_to_destroy,

@@ -42,6 +42,8 @@ import {
   ACK_REASON_LABELS,
   RETURN_REASON_LABELS,
   TXN_STATUS_LABELS,
+  fmtPacks,
+  packsOf,
 } from "@/lib/inventory"
 import { uploadDestructionCert, uploadTxnDoc } from "@/lib/manufacturer"
 import type {
@@ -271,6 +273,7 @@ function StockSection() {
               <th className="text-left font-medium px-4 py-2">Drug</th>
               <th className="text-left font-medium px-4 py-2">Batch</th>
               <th className="text-left font-medium px-4 py-2">Expiry</th>
+              <th className="text-right font-medium px-4 py-2">Pack size</th>
               <th className="text-right font-medium px-4 py-2">In hand</th>
               <th className="text-right font-medium px-4 py-2">In transit ↑</th>
               <th className="text-right font-medium px-4 py-2">In transit ↓</th>
@@ -294,12 +297,24 @@ function StockSection() {
                     </Badge>
                   )}
                 </td>
-                <td className="px-4 py-2 text-right font-medium">{r.qty_in_hand}</td>
-                <td className="px-4 py-2 text-right text-muted-foreground">
-                  {r.qty_in_transit_in || "—"}
+                <td className="px-4 py-2 text-right text-xs text-muted-foreground">
+                  {r.pack_size} / pack
+                </td>
+                <td className="px-4 py-2 text-right font-medium">
+                  {packsOf(r.qty_in_hand, r.pack_size)} packs
+                  <div className="text-xs font-normal text-muted-foreground">
+                    {r.qty_in_hand} units
+                  </div>
                 </td>
                 <td className="px-4 py-2 text-right text-muted-foreground">
-                  {r.qty_in_transit_out || "—"}
+                  {r.qty_in_transit_in
+                    ? `${packsOf(r.qty_in_transit_in, r.pack_size)} packs`
+                    : "—"}
+                </td>
+                <td className="px-4 py-2 text-right text-muted-foreground">
+                  {r.qty_in_transit_out
+                    ? `${packsOf(r.qty_in_transit_out, r.pack_size)} packs`
+                    : "—"}
                 </td>
               </tr>
             ))}
@@ -326,7 +341,8 @@ function BatchesSection() {
     brand_name: "",
     mfg_date: "",
     expiry_date: "",
-    qty_produced: "",
+    pack_size: "",
+    num_packs: "",
   })
 
   const products = useQuery({
@@ -343,7 +359,8 @@ function BatchesSection() {
         brand_name: form.brand_name.trim() || null,
         mfg_date: form.mfg_date,
         expiry_date: form.expiry_date,
-        qty_produced: Number(form.qty_produced),
+        pack_size: Number(form.pack_size),
+        num_packs: Number(form.num_packs),
       }),
     onSuccess: () => {
       toast.success("Batch registered")
@@ -354,7 +371,8 @@ function BatchesSection() {
         brand_name: "",
         mfg_date: "",
         expiry_date: "",
-        qty_produced: "",
+        pack_size: "",
+        num_packs: "",
       })
       qc.invalidateQueries({ queryKey: ["inventory", "batches"] })
       qc.invalidateQueries({ queryKey: ["inventory", "stock"] })
@@ -362,12 +380,14 @@ function BatchesSection() {
     onError: (err) => toast.error(getApiErrorMessage(err)),
   })
 
+  const totalUnits = Number(form.pack_size) * Number(form.num_packs)
   const formValid =
     form.drug_code &&
     form.batch_no.trim() &&
     form.mfg_date &&
     form.expiry_date &&
-    Number(form.qty_produced) > 0
+    Number(form.pack_size) > 0 &&
+    Number(form.num_packs) > 0
 
   if (isLoading) return <Loading />
   const rows = data ?? []
@@ -445,17 +465,37 @@ function BatchesSection() {
               />
             </div>
             <div>
-              <Label>Quantity produced (units)</Label>
+              <Label>Pack size (units per pack)</Label>
               <Input
                 type="number"
                 min={1}
-                value={form.qty_produced}
+                value={form.pack_size}
                 onChange={(e) =>
-                  setForm({ ...form, qty_produced: e.target.value })
+                  setForm({ ...form, pack_size: e.target.value })
                 }
-                placeholder="Number of individual tablets / vials"
+                placeholder="e.g. 10 tablets per strip"
               />
             </div>
+            <div>
+              <Label>Number of packs produced</Label>
+              <Input
+                type="number"
+                min={1}
+                value={form.num_packs}
+                onChange={(e) =>
+                  setForm({ ...form, num_packs: e.target.value })
+                }
+                placeholder="e.g. 10"
+              />
+            </div>
+            {totalUnits > 0 && (
+              <div className="md:col-span-2 text-sm text-muted-foreground">
+                Total produced:{" "}
+                <span className="font-medium text-foreground">
+                  {form.num_packs} packs × {form.pack_size} = {totalUnits} units
+                </span>
+              </div>
+            )}
             <div className="md:col-span-2 flex justify-end">
               <Button
                 onClick={() => create.mutate()}
@@ -486,6 +526,7 @@ function BatchesSection() {
                   <th className="text-left font-medium px-4 py-2">Drug</th>
                   <th className="text-left font-medium px-4 py-2">Batch</th>
                   <th className="text-left font-medium px-4 py-2">Mfg / Exp</th>
+                  <th className="text-right font-medium px-4 py-2">Pack size</th>
                   <th className="text-right font-medium px-4 py-2">Produced</th>
                   <th className="text-right font-medium px-4 py-2">Released</th>
                   <th className="text-right font-medium px-4 py-2">In hand</th>
@@ -513,12 +554,23 @@ function BatchesSection() {
                         </Badge>
                       )}
                     </td>
-                    <td className="px-4 py-2 text-right">{b.qty_produced}</td>
+                    <td className="px-4 py-2 text-right text-xs text-muted-foreground">
+                      {b.pack_size} / pack
+                    </td>
+                    <td className="px-4 py-2 text-right">
+                      {packsOf(b.qty_produced, b.pack_size)} packs
+                      <div className="text-xs text-muted-foreground">
+                        {b.qty_produced} units
+                      </div>
+                    </td>
                     <td className="px-4 py-2 text-right text-muted-foreground">
-                      {b.qty_released}
+                      {packsOf(b.qty_released, b.pack_size)} packs
                     </td>
                     <td className="px-4 py-2 text-right font-medium">
-                      {b.qty_in_hand}
+                      {packsOf(b.qty_in_hand, b.pack_size)} packs
+                      <div className="text-xs font-normal text-muted-foreground">
+                        {b.qty_in_hand} units
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -649,14 +701,15 @@ function RequestDestructionModal({
   onClose: () => void
 }) {
   const queryClient = useQueryClient()
+  const packsInHand = packsOf(batch.qty_in_hand, batch.pack_size)
   const [reason, setReason] = useState("")
-  const [qty, setQty] = useState(String(batch.qty_in_hand))
+  const [numPacks, setNumPacks] = useState(String(packsInHand))
 
   const mutation = useMutation({
     mutationFn: () =>
       api.post("/v1/inventory/destruction-requests", {
         batch_id: batch.batch_id,
-        qty_to_destroy: Number(qty),
+        num_packs_to_destroy: Number(numPacks),
         reason,
       }),
     onSuccess: () => {
@@ -667,8 +720,9 @@ function RequestDestructionModal({
     onError: (err: Error) => toast.error(err.message),
   })
 
-  const qtyNum = Number(qty)
-  const valid = reason.trim().length >= 5 && qtyNum > 0 && qtyNum <= batch.qty_in_hand
+  const numPacksNum = Number(numPacks)
+  const valid =
+    reason.trim().length >= 5 && numPacksNum > 0 && numPacksNum <= packsInHand
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4">
@@ -684,15 +738,18 @@ function RequestDestructionModal({
         </div>
 
         <div className="space-y-1.5">
-          <Label>Quantity to destroy *</Label>
+          <Label>Packs to destroy *</Label>
           <Input
             type="number"
             min={1}
-            max={batch.qty_in_hand}
-            value={qty}
-            onChange={(e) => setQty(e.target.value)}
+            max={packsInHand}
+            value={numPacks}
+            onChange={(e) => setNumPacks(e.target.value)}
           />
-          <p className="text-xs text-muted-foreground">{batch.qty_in_hand} units in hand</p>
+          <p className="text-xs text-muted-foreground">
+            {packsInHand} packs in hand ({batch.pack_size} units / pack)
+            {numPacksNum > 0 && ` · destroying ${numPacksNum * batch.pack_size} units`}
+          </p>
         </div>
 
         <div className="space-y-1.5">
@@ -761,7 +818,8 @@ function UploadCertModal({
         <div>
           <p className="font-semibold">Upload destruction certificate</p>
           <p className="text-xs text-muted-foreground mt-0.5">
-            {request.drug_generic_name} · Batch {request.batch_no} · {request.qty_to_destroy} units
+            {request.drug_generic_name} · Batch {request.batch_no} ·{" "}
+            {fmtPacks(request.qty_to_destroy, request.pack_size)}
           </p>
           {request.status === "DOC_REJECTED" && request.phase2_review_notes && (
             <p className="mt-2 text-xs text-red-700 bg-red-50 border border-red-200 rounded p-2">
@@ -880,7 +938,7 @@ function DestructionSection() {
                     <th className="px-4 py-2.5 text-left text-xs font-medium text-muted-foreground">Drug</th>
                     <th className="px-4 py-2.5 text-left text-xs font-medium text-muted-foreground">Batch</th>
                     <th className="px-4 py-2.5 text-left text-xs font-medium text-muted-foreground">Expired on</th>
-                    <th className="px-4 py-2.5 text-right text-xs font-medium text-muted-foreground">Qty in hand</th>
+                    <th className="px-4 py-2.5 text-right text-xs font-medium text-muted-foreground">In hand</th>
                     <th className="px-4 py-2.5" />
                   </tr>
                 </thead>
@@ -893,7 +951,12 @@ function DestructionSection() {
                       </td>
                       <td className="px-4 py-2.5 font-mono text-xs">{r.batch_no}</td>
                       <td className="px-4 py-2.5 text-xs text-destructive">{fmtDate(r.expiry_date)}</td>
-                      <td className="px-4 py-2.5 text-right font-medium">{r.qty_in_hand}</td>
+                      <td className="px-4 py-2.5 text-right font-medium">
+                        {packsOf(r.qty_in_hand, r.pack_size)} packs
+                        <div className="text-xs font-normal text-muted-foreground">
+                          {r.qty_in_hand} units
+                        </div>
+                      </td>
                       <td className="px-4 py-2.5 text-right">
                         <Button
                           size="sm"
@@ -965,7 +1028,12 @@ function DestructionSection() {
                         <div className="font-medium">{r.drug_generic_name ?? "—"}</div>
                         <div className="text-xs text-muted-foreground font-mono">{r.batch_no ?? r.drug_code}</div>
                       </td>
-                      <td className="px-4 py-2.5 text-right font-medium">{r.qty_to_destroy}</td>
+                      <td className="px-4 py-2.5 text-right font-medium">
+                        {packsOf(r.qty_to_destroy, r.pack_size)} packs
+                        <div className="text-xs font-normal text-muted-foreground">
+                          {r.qty_to_destroy} units
+                        </div>
+                      </td>
                       <td className="px-4 py-2.5 text-xs max-w-[160px] truncate" title={r.reason}>{r.reason}</td>
                       <td className="px-4 py-2.5 min-w-[160px]">
                         <DestructionStatusBadge status={r.status} />
@@ -1164,8 +1232,8 @@ function TxnRow({
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-sm font-medium">
-              {txn.txn_type === "RETURN" ? "Return" : "Dispatch"} · {txn.qty}{" "}
-              units
+              {txn.txn_type === "RETURN" ? "Return" : "Dispatch"} ·{" "}
+              {fmtPacks(txn.qty, txn.pack_size)}
             </span>
             <StatusPill status={txn.status} />
             {txn.drug_generic_name && (
@@ -1291,7 +1359,7 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
   const [form, setForm] = useState({
     to_ufid: "",
     batch_id: "",
-    qty: "",
+    num_packs: "",
     invoice_no: "",
     invoice_date: new Date().toISOString().slice(0, 10),
     challan_ref: "",
@@ -1324,7 +1392,7 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
     setForm({
       to_ufid: "",
       batch_id: "",
-      qty: "",
+      num_packs: "",
       invoice_no: "",
       invoice_date: new Date().toISOString().slice(0, 10),
       challan_ref: "",
@@ -1346,7 +1414,7 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
       return inventoryApi.dispatchOutward({
         to_ufid: form.to_ufid.trim(),
         batch_id: form.batch_id,
-        qty: Number(form.qty),
+        num_packs: Number(form.num_packs),
         invoice_no: form.invoice_no.trim(),
         invoice_date: form.invoice_date,
         challan_ref: form.challan_ref.trim() || null,
@@ -1369,14 +1437,17 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
   })
 
   const selectedBatch = batches.data?.find((b) => b.batch_id === form.batch_id)
+  const availablePacks = selectedBatch
+    ? packsOf(selectedBatch.qty_in_hand, selectedBatch.pack_size)
+    : 0
   const formValid =
     form.to_ufid.trim() &&
     form.batch_id &&
-    Number(form.qty) > 0 &&
+    Number(form.num_packs) > 0 &&
     form.invoice_no.trim() &&
     form.invoice_date &&
     invoiceFile &&
-    (selectedBatch ? selectedBatch.qty_in_hand >= Number(form.qty) : true)
+    (selectedBatch ? availablePacks >= Number(form.num_packs) : true)
 
   if (!open) {
     return (
@@ -1442,23 +1513,31 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
                 .filter((b) => b.qty_in_hand > 0)
                 .map((b) => (
                   <SelectItem key={b.batch_id} value={b.batch_id}>
-                    {b.batch_no} — {b.drug_generic_name} · {b.qty_in_hand} avail.
+                    {b.batch_no} — {b.drug_generic_name} ·{" "}
+                    {packsOf(b.qty_in_hand, b.pack_size)} packs avail.
                   </SelectItem>
                 ))}
             </SelectContent>
           </Select>
         </div>
         <div>
-          <Label>Quantity (units)</Label>
+          <Label>Number of packs</Label>
           <Input
             type="number"
             min={1}
-            value={form.qty}
-            onChange={(e) => setForm({ ...form, qty: e.target.value })}
+            value={form.num_packs}
+            onChange={(e) => setForm({ ...form, num_packs: e.target.value })}
           />
-          {selectedBatch && Number(form.qty) > selectedBatch.qty_in_hand && (
+          {selectedBatch && (
+            <p className="text-xs text-muted-foreground mt-1">
+              {availablePacks} packs available · {selectedBatch.pack_size} units / pack
+              {Number(form.num_packs) > 0 &&
+                ` · dispatching ${Number(form.num_packs) * selectedBatch.pack_size} units`}
+            </p>
+          )}
+          {selectedBatch && Number(form.num_packs) > availablePacks && (
             <p className="text-xs text-red-700 mt-1">
-              Exceeds available ({selectedBatch.qty_in_hand})
+              Exceeds available ({availablePacks} packs)
             </p>
           )}
         </div>
@@ -1544,7 +1623,7 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
   const [form, setForm] = useState({
     to_ufid: "",
     batch_id: "",
-    qty: "",
+    num_packs: "",
     invoice_no: "",
     invoice_date: new Date().toISOString().slice(0, 10),
     return_reason_code: "OTHER" as ReturnReasonCode,
@@ -1569,7 +1648,7 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
       inventoryApi.initiateReturn({
         to_ufid: form.to_ufid.trim(),
         batch_id: form.batch_id,
-        qty: Number(form.qty),
+        num_packs: Number(form.num_packs),
         invoice_no: form.invoice_no.trim(),
         invoice_date: form.invoice_date,
         return_reason_code: form.return_reason_code,
@@ -1581,7 +1660,7 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
       setForm({
         to_ufid: "",
         batch_id: "",
-        qty: "",
+        num_packs: "",
         invoice_no: "",
         invoice_date: new Date().toISOString().slice(0, 10),
         return_reason_code: "OTHER",
@@ -1594,13 +1673,16 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
   })
 
   const selectedRow = stock.data?.find((r) => r.batch_id === form.batch_id)
+  const availablePacks = selectedRow
+    ? packsOf(selectedRow.qty_in_hand, selectedRow.pack_size)
+    : 0
   const formValid =
     form.to_ufid.trim() &&
     form.batch_id &&
-    Number(form.qty) > 0 &&
+    Number(form.num_packs) > 0 &&
     form.invoice_no.trim() &&
     form.invoice_date &&
-    (selectedRow ? selectedRow.qty_in_hand >= Number(form.qty) : true)
+    (selectedRow ? availablePacks >= Number(form.num_packs) : true)
 
   if (!open) {
     return (
@@ -1647,23 +1729,31 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
                 .filter((r) => r.qty_in_hand > 0)
                 .map((r) => (
                   <SelectItem key={r.batch_id} value={r.batch_id}>
-                    {r.batch_no} — {r.drug_generic_name} · {r.qty_in_hand} avail.
+                    {r.batch_no} — {r.drug_generic_name} ·{" "}
+                    {packsOf(r.qty_in_hand, r.pack_size)} packs avail.
                   </SelectItem>
                 ))}
             </SelectContent>
           </Select>
         </div>
         <div>
-          <Label>Quantity (units)</Label>
+          <Label>Number of packs</Label>
           <Input
             type="number"
             min={1}
-            value={form.qty}
-            onChange={(e) => setForm({ ...form, qty: e.target.value })}
+            value={form.num_packs}
+            onChange={(e) => setForm({ ...form, num_packs: e.target.value })}
           />
-          {selectedRow && Number(form.qty) > selectedRow.qty_in_hand && (
+          {selectedRow && (
+            <p className="text-xs text-muted-foreground mt-1">
+              {availablePacks} packs available · {selectedRow.pack_size} units / pack
+              {Number(form.num_packs) > 0 &&
+                ` · returning ${Number(form.num_packs) * selectedRow.pack_size} units`}
+            </p>
+          )}
+          {selectedRow && Number(form.num_packs) > availablePacks && (
             <p className="text-xs text-red-700 mt-1">
-              Exceeds available ({selectedRow.qty_in_hand})
+              Exceeds available ({availablePacks} packs)
             </p>
           )}
         </div>

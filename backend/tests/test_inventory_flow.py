@@ -53,6 +53,7 @@ async def _stock(db, node_id: str, batch_id: str) -> int:
 
 
 async def _register_batch(svc, mfr, drug, fake_request, qty: int = 1000):
+    # Tests assert on atomic quantities — pack_size=1 keeps num_packs == qty.
     today = date.today()
     return await svc.register_batch(
         mfr,
@@ -62,7 +63,8 @@ async def _register_batch(svc, mfr, drug, fake_request, qty: int = 1000):
             brand_name="TestBrand",
             mfg_date=today - timedelta(days=10),
             expiry_date=today + timedelta(days=365),
-            qty_produced=qty,
+            pack_size=1,
+            num_packs=qty,
         ),
         fake_request,
     )
@@ -94,7 +96,8 @@ async def test_duplicate_batch_no_blocked(
         batch_no="DUP-001",
         mfg_date=today - timedelta(days=10),
         expiry_date=today + timedelta(days=365),
-        qty_produced=100,
+        pack_size=1,
+        num_packs=100,
     )
     await svc.register_batch(manufacturer, payload, fake_request)
 
@@ -116,7 +119,7 @@ async def test_outward_dispatch_decrements_sender_only(
         OutwardDispatchRequest(
             to_ufid=cf_agent.ufid,
             batch_id=batch.batch_id,
-            qty=120,
+            num_packs=120,
             invoice_no="INV-001",
             invoice_date=date.today(),
         ),
@@ -148,7 +151,7 @@ async def test_outward_oversell_rejected(
             OutwardDispatchRequest(
                 to_ufid=cf_agent.ufid,
                 batch_id=batch.batch_id,
-                qty=101,
+                num_packs=101,
                 invoice_no="INV-OS",
                 invoice_date=date.today(),
             ),
@@ -176,7 +179,7 @@ async def test_outward_to_unapproved_firm_blocked(
             OutwardDispatchRequest(
                 to_ufid=cf_agent.ufid,
                 batch_id=batch.batch_id,
-                qty=10,
+                num_packs=10,
                 invoice_no="INV-NA",
                 invoice_date=date.today(),
             ),
@@ -194,7 +197,7 @@ async def test_invoice_uniqueness_enforced(
     payload = OutwardDispatchRequest(
         to_ufid=cf_agent.ufid,
         batch_id=batch.batch_id,
-        qty=10,
+        num_packs=10,
         invoice_no="INV-DUP",
         invoice_date=date.today(),
     )
@@ -215,7 +218,7 @@ async def test_accept_credits_receiver(
     txn = await svc.dispatch_outward(
         manufacturer,
         OutwardDispatchRequest(
-            to_ufid=cf_agent.ufid, batch_id=batch.batch_id, qty=200,
+            to_ufid=cf_agent.ufid, batch_id=batch.batch_id, num_packs=200,
             invoice_no="INV-AC", invoice_date=date.today(),
         ),
         fake_request,
@@ -236,7 +239,7 @@ async def test_reject_reverts_to_sender(
     txn = await svc.dispatch_outward(
         manufacturer,
         OutwardDispatchRequest(
-            to_ufid=cf_agent.ufid, batch_id=batch.batch_id, qty=120,
+            to_ufid=cf_agent.ufid, batch_id=batch.batch_id, num_packs=120,
             invoice_no="INV-RJ", invoice_date=date.today(),
         ),
         fake_request,
@@ -266,7 +269,7 @@ async def test_cancel_by_sender_reverts(
     txn = await svc.dispatch_outward(
         manufacturer,
         OutwardDispatchRequest(
-            to_ufid=cf_agent.ufid, batch_id=batch.batch_id, qty=80,
+            to_ufid=cf_agent.ufid, batch_id=batch.batch_id, num_packs=80,
             invoice_no="INV-CX", invoice_date=date.today(),
         ),
         fake_request,
@@ -290,7 +293,7 @@ async def test_cancel_by_receiver_forbidden(
     txn = await svc.dispatch_outward(
         manufacturer,
         OutwardDispatchRequest(
-            to_ufid=cf_agent.ufid, batch_id=batch.batch_id, qty=10,
+            to_ufid=cf_agent.ufid, batch_id=batch.batch_id, num_packs=10,
             invoice_no="INV-CF", invoice_date=date.today(),
         ),
         fake_request,
@@ -313,7 +316,7 @@ async def test_double_acknowledge_blocked(
     txn = await svc.dispatch_outward(
         manufacturer,
         OutwardDispatchRequest(
-            to_ufid=cf_agent.ufid, batch_id=batch.batch_id, qty=10,
+            to_ufid=cf_agent.ufid, batch_id=batch.batch_id, num_packs=10,
             invoice_no="INV-DA", invoice_date=date.today(),
         ),
         fake_request,
@@ -336,7 +339,7 @@ async def _confirm_dispatch(svc, mfr, cf, batch, qty, invoice, fake_request):
     txn = await svc.dispatch_outward(
         mfr,
         OutwardDispatchRequest(
-            to_ufid=cf.ufid, batch_id=batch.batch_id, qty=qty,
+            to_ufid=cf.ufid, batch_id=batch.batch_id, num_packs=qty,
             invoice_no=invoice, invoice_date=date.today(),
         ),
         fake_request,
@@ -360,7 +363,7 @@ async def test_full_return_round_trip(
         ReturnInitiateRequest(
             to_ufid=manufacturer.ufid,
             batch_id=batch.batch_id,
-            qty=200,
+            num_packs=200,
             invoice_no="RET-001",
             invoice_date=date.today(),
             return_reason_code=ReturnReasonCodeEnum.OVERSTOCK,
@@ -394,7 +397,7 @@ async def test_partial_returns_sum_correctly(
             ReturnInitiateRequest(
                 to_ufid=manufacturer.ufid,
                 batch_id=batch.batch_id,
-                qty=qty,
+                num_packs=qty,
                 invoice_no=f"RET-PR-{i}",
                 invoice_date=date.today(),
                 return_reason_code=ReturnReasonCodeEnum.EXPIRED,
@@ -422,7 +425,7 @@ async def test_return_more_than_held_blocked(
             ReturnInitiateRequest(
                 to_ufid=manufacturer.ufid,
                 batch_id=batch.batch_id,
-                qty=100,  # only holds 50
+                num_packs=100,  # only holds 50
                 invoice_no="RET-OVER",
                 invoice_date=date.today(),
                 return_reason_code=ReturnReasonCodeEnum.OTHER,
@@ -444,7 +447,7 @@ async def test_return_rejected_by_manufacturer(
         ReturnInitiateRequest(
             to_ufid=manufacturer.ufid,
             batch_id=batch.batch_id,
-            qty=80,
+            num_packs=80,
             invoice_no="RET-RR",
             invoice_date=date.today(),
             return_reason_code=ReturnReasonCodeEnum.DAMAGED,
