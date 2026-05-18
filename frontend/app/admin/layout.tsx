@@ -14,6 +14,7 @@ import {
   ChevronLeft,
   ChevronRight,
   UserPlus,
+  FileBadge,
 } from "lucide-react"
 import { useAuthStore } from "@/store/auth"
 import { Button } from "@/components/ui/button"
@@ -83,6 +84,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     { href: "/admin/firms/register", label: "Register Firm", icon: UserPlus },
     { href: "/admin/formulations", label: "Formulation Master", icon: Pill },
     { href: "/admin/geography", label: "Geography Master", icon: MapPin },
+    { href: "/admin/license-renewals", label: "License Renewals", icon: FileBadge },
     { href: "/admin/destruction", label: "Destruction", icon: Trash2 },
   ]
 

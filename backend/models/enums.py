@@ -107,3 +107,10 @@ class DestructionStatusEnum(str, enum.Enum):
     DOC_PENDING  = "DOC_PENDING"  # Cert uploaded, awaiting Phase 2 inspector review
     COMPLETED    = "COMPLETED"    # Phase 2 ✅ — stock written off
     DOC_REJECTED = "DOC_REJECTED" # Phase 2 ❌ — manufacturer re-uploads (non-terminal)
+
+
+class LicenseRenewalStatusEnum(str, enum.Enum):
+    PENDING  = "PENDING"   # awaiting admin review
+    APPROVED = "APPROVED"  # admin approved — node_registry updated
+    REJECTED = "REJECTED"  # admin rejected — terminal, firm may submit a new one
+    CANCELLED = "CANCELLED" # firm withdrew before admin reviewed

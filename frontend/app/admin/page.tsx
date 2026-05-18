@@ -11,7 +11,7 @@ import {
 } from "recharts"
 import {
   AlertTriangle, Clock, AlertCircle, Pill, Building2, ChevronRight,
-  Search, Shield, FileWarning, Trash2, TrendingUp, TrendingDown,
+  Search, Shield, FileWarning, FileBadge, Trash2, TrendingUp, TrendingDown,
   Activity, ShieldAlert, Receipt, X, Users, RefreshCw,
 } from "lucide-react"
 import { apiGet } from "@/lib/api"
@@ -818,9 +818,9 @@ export default function AdminDashboardPage() {
         <div className="mb-3">
           <SectionTitle>Action Center</SectionTitle>
         </div>
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
           {isLoading ? (
-            Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-32" />)
+            Array.from({ length: 5 }).map((_, i) => <Skeleton key={i} className="h-32" />)
           ) : (
             <>
               <ActionCenterCard
@@ -835,8 +835,17 @@ export default function AdminDashboardPage() {
                 icon={AlertCircle}
                 label="Pending destructions"
                 count={data?.alerts.pending_destructions ?? 0}
+                href="/admin/destruction"
                 tone="urgent"
                 sub="awaiting two-phase review"
+              />
+              <ActionCenterCard
+                icon={FileBadge}
+                label="License renewals"
+                count={data?.alerts.pending_license_renewals ?? 0}
+                href="/admin/license-renewals"
+                tone="urgent"
+                sub="firm submitted, awaiting review"
               />
               <ActionCenterCard
                 icon={FileWarning}

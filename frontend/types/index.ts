@@ -252,6 +252,35 @@ export type DestructionStatus =
   | "COMPLETED"    // Phase 2 approved — stock written off
   | "DOC_REJECTED" // Phase 2 rejected — manufacturer re-uploads
 
+// ─── License renewal ───────────────────────────────────────────────────────
+
+export type LicenseRenewalStatus = "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED"
+
+export interface LicenseRenewalRequest {
+  renewal_id: string
+  node_id: string
+  trade_name: string | null
+  ufid: string | null
+  new_license_no: string
+  new_license_authority: string
+  new_license_validity: string
+  new_doc_s3_key: string
+  old_license_no: string
+  old_license_authority: string
+  old_license_validity: string
+  old_doc_s3_key: string | null
+  status: LicenseRenewalStatus
+  submitted_at: string
+  reviewed_by: string | null
+  reviewed_at: string | null
+  review_notes: string | null
+}
+
+export interface LicenseRenewalListResponse {
+  items: LicenseRenewalRequest[]
+  total: number
+}
+
 // ─── Admin dashboard ────────────────────────────────────────────────────────
 
 export interface AdminEnrolledStats {
@@ -312,6 +341,7 @@ export interface AdminAlerts {
   anomalies_24h: number
   expired_stock_not_destroyed: number
   firms_with_bad_docs: number
+  pending_license_renewals: number
 }
 
 export interface AdminPulseBucket {

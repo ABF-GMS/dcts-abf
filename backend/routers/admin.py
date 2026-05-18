@@ -26,10 +26,12 @@ from models.batch_registry import BatchRegistry
 from models.enums import (
     DestructionStatusEnum,
     DocVerificationStatusEnum,
+    LicenseRenewalStatusEnum,
     NodeStatusEnum,
     NodeTypeEnum,
     TxnStatusEnum,
 )
+from models.license_renewal import LicenseRenewalRequest
 from models.node_registry import NodeRegistry
 from models.product_master import ProductMaster
 from models.stock_destruction import StockDestruction
@@ -38,6 +40,11 @@ from models.transaction_log import TransactionLog
 from schemas.common import ApiResponse
 from schemas.firms import InspectorUpdateFirmRequest
 from schemas.inspector import FirmListItem, RejectRequest
+from schemas.license_renewal import (
+    LicenseRenewalListResponse,
+    LicenseRenewalResponse,
+    LicenseRenewalReviewRequest,
+)
 from services.cognito_service import get_cognito_service
 from services.inspector_service import InspectorService
 
@@ -209,6 +216,11 @@ async def get_dashboard(
         )
     )).scalar_one()
 
+    pending_license_renewals = (await db.execute(
+        select(func.count()).select_from(LicenseRenewalRequest)
+        .where(LicenseRenewalRequest.status == LicenseRenewalStatusEnum.PENDING)
+    )).scalar_one()
+
     # ── Pulse: txn counts last 24h vs prev 24h + hourly sparkline ──────────────
     pulse_window_start = now - timedelta(hours=24)
     pulse_prev_start = now - timedelta(hours=48)
@@ -279,6 +291,7 @@ async def get_dashboard(
             "anomalies_24h": anomalies_24h,
             "expired_stock_not_destroyed": expired_stock_not_destroyed,
             "firms_with_bad_docs": firms_with_bad_docs,
+            "pending_license_renewals": pending_license_renewals,
         },
         "pulse": {
             "txns_24h": int(txns_24h),
@@ -736,3 +749,160 @@ async def _get_any_node(node_id: str, db: AsyncSession) -> NodeRegistry:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
                             detail={"code": "NODE_NOT_FOUND", "message": f"No node with id {node_id}"})
     return node
+
+
+# ── License renewal review (admin) ────────────────────────────────────────────
+
+from fastapi import BackgroundTasks
+from services.verification_runner import run_verifications
+
+
+def _renewal_to_response(
+    renewal: LicenseRenewalRequest,
+    node: NodeRegistry | None,
+) -> LicenseRenewalResponse:
+    base = LicenseRenewalResponse.model_validate(renewal)
+    if node is not None:
+        base.trade_name = node.trade_name
+        base.ufid = node.ufid
+    return base
+
+
+@router.get(
+    "/license-renewals",
+    response_model=ApiResponse[LicenseRenewalListResponse],
+    summary="List license renewals (optionally filtered by status)",
+)
+async def admin_list_license_renewals(
+    status_filter: LicenseRenewalStatusEnum | None = Query(default=None, alias="status"),
+    admin: NodeRegistry = _admin_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    stmt = (
+        select(LicenseRenewalRequest, NodeRegistry)
+        .join(NodeRegistry, NodeRegistry.node_id == LicenseRenewalRequest.node_id)
+        .order_by(desc(LicenseRenewalRequest.submitted_at))
+    )
+    if status_filter:
+        stmt = stmt.where(LicenseRenewalRequest.status == status_filter)
+    rows = (await db.execute(stmt)).all()
+    items = [_renewal_to_response(renewal, node) for renewal, node in rows]
+    return ApiResponse.ok(LicenseRenewalListResponse(items=items, total=len(items)))
+
+
+@router.patch(
+    "/license-renewals/{renewal_id}/approve",
+    response_model=ApiResponse[LicenseRenewalResponse],
+    summary="Approve a license renewal — updates the firm's license fields",
+)
+async def admin_approve_license_renewal(
+    renewal_id: str,
+    body: LicenseRenewalReviewRequest,
+    background: BackgroundTasks,
+    admin: NodeRegistry = _admin_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    renewal = (await db.execute(
+        select(LicenseRenewalRequest).where(LicenseRenewalRequest.renewal_id == renewal_id)
+    )).scalar_one_or_none()
+    if not renewal:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "Renewal not found"})
+    if renewal.status != LicenseRenewalStatusEnum.PENDING:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "NOT_PENDING", "message": f"Renewal already {renewal.status.value}."},
+        )
+
+    node = (await db.execute(
+        select(NodeRegistry).where(NodeRegistry.node_id == renewal.node_id)
+    )).scalar_one()
+
+    # Apply renewal to the node
+    node.license_no = renewal.new_license_no
+    node.license_authority = renewal.new_license_authority
+    node.license_validity = renewal.new_license_validity
+    node.drug_license_doc = renewal.new_doc_s3_key
+    node.drug_license_verification_status = DocVerificationStatusEnum.PENDING
+    node.drug_license_verification_notes = None
+
+    renewal.status = LicenseRenewalStatusEnum.APPROVED
+    renewal.reviewed_by = admin.node_id
+    renewal.reviewed_at = datetime.now(UTC)
+    renewal.review_notes = body.notes
+
+    await db.commit()
+    await db.refresh(renewal)
+    await db.refresh(node)
+
+    # Kick off doc/GSTIN re-verification in the background.
+    background.add_task(run_verifications, node.node_id)
+
+    return ApiResponse.ok(_renewal_to_response(renewal, node))
+
+
+@router.patch(
+    "/license-renewals/{renewal_id}/reject",
+    response_model=ApiResponse[LicenseRenewalResponse],
+    summary="Reject a license renewal",
+)
+async def admin_reject_license_renewal(
+    renewal_id: str,
+    body: LicenseRenewalReviewRequest,
+    admin: NodeRegistry = _admin_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    renewal = (await db.execute(
+        select(LicenseRenewalRequest).where(LicenseRenewalRequest.renewal_id == renewal_id)
+    )).scalar_one_or_none()
+    if not renewal:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "Renewal not found"})
+    if renewal.status != LicenseRenewalStatusEnum.PENDING:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "NOT_PENDING", "message": f"Renewal already {renewal.status.value}."},
+        )
+
+    renewal.status = LicenseRenewalStatusEnum.REJECTED
+    renewal.reviewed_by = admin.node_id
+    renewal.reviewed_at = datetime.now(UTC)
+    renewal.review_notes = body.notes
+
+    await db.commit()
+    await db.refresh(renewal)
+
+    node = (await db.execute(
+        select(NodeRegistry).where(NodeRegistry.node_id == renewal.node_id)
+    )).scalar_one_or_none()
+    return ApiResponse.ok(_renewal_to_response(renewal, node))
+
+
+@router.get(
+    "/license-renewals/{renewal_id}/doc-url",
+    summary="Admin: short-lived CloudFront URL for a renewal doc (new or old)",
+)
+async def admin_renewal_doc_url(
+    renewal_id: str,
+    which: Literal["new", "old"] = Query(default="new"),
+    admin: NodeRegistry = _admin_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    renewal = (await db.execute(
+        select(LicenseRenewalRequest).where(LicenseRenewalRequest.renewal_id == renewal_id)
+    )).scalar_one_or_none()
+    if not renewal:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "Renewal not found"})
+
+    key = renewal.new_doc_s3_key if which == "new" else renewal.old_doc_s3_key
+    if not key:
+        raise HTTPException(status_code=404, detail={"code": "NO_DOC", "message": f"No {which} doc on this renewal"})
+
+    from services.s3_service import get_s3_service
+    s3 = get_s3_service()
+    try:
+        view_url = s3.generate_cloudfront_view_url(key)
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"code": "VIEW_URL_ERROR", "message": str(exc)},
+        ) from exc
+    return ApiResponse.ok({"url": view_url, "expires_in": 300})

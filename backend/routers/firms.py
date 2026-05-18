@@ -6,6 +6,8 @@ GET  /v1/firms/me                        Get own firm profile + current status
 POST /v1/firms/documents/upload-url      Get a presigned S3 PUT URL for document upload
 """
 import logging
+import uuid
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
 from sqlalchemy import desc, or_, select
@@ -14,7 +16,8 @@ from sqlalchemy.orm import aliased
 
 from core.database import get_db
 from core.deps import get_current_node
-from models.enums import GstinVerificationStatusEnum
+from models.enums import GstinVerificationStatusEnum, LicenseRenewalStatusEnum
+from models.license_renewal import LicenseRenewalRequest
 from models.node_registry import NodeRegistry
 from models.product_master import ProductMaster
 from models.transaction_log import TransactionLog
@@ -28,6 +31,11 @@ from schemas.firms import (
     GstinCheckResponse,
     PresignedUrlRequest,
     PresignedUrlResponse,
+)
+from schemas.license_renewal import (
+    LicenseRenewalListResponse,
+    LicenseRenewalResponse,
+    LicenseRenewalSubmitRequest,
 )
 from services.cognito_service import get_cognito_service
 from services.firm_service import FirmService
@@ -235,6 +243,18 @@ async def get_document_view_url(
     }
     if full:
         owned_keys.update(lic.doc_s3_key for lic in full.additional_licenses)
+    # Renewal docs submitted by this firm (pending or historical)
+    renewal_doc_rows = (await db.execute(
+        select(
+            LicenseRenewalRequest.new_doc_s3_key,
+            LicenseRenewalRequest.old_doc_s3_key,
+        ).where(LicenseRenewalRequest.node_id == node.node_id)
+    )).all()
+    for row in renewal_doc_rows:
+        if row.new_doc_s3_key:
+            owned_keys.add(row.new_doc_s3_key)
+        if row.old_doc_s3_key:
+            owned_keys.add(row.old_doc_s3_key)
     if key not in owned_keys:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -274,3 +294,111 @@ async def gstin_check(
             notes=result.notes,
         )
     )
+
+
+# ── License renewal (firm side) ────────────────────────────────────────────────
+
+
+@router.post(
+    "/me/license-renewals",
+    response_model=ApiResponse[LicenseRenewalResponse],
+    status_code=status.HTTP_201_CREATED,
+    summary="Submit a drug-license renewal for admin review",
+)
+async def submit_license_renewal(
+    body: LicenseRenewalSubmitRequest,
+    request: Request,
+    node: NodeRegistry = Depends(get_current_node),
+    db: AsyncSession = Depends(get_db),
+):
+    if node.status.value != "APPROVED":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"code": "FIRM_NOT_APPROVED", "message": "Only approved firms can renew their license."},
+        )
+
+    # Block double-submission while one is pending
+    pending = (await db.execute(
+        select(LicenseRenewalRequest).where(
+            LicenseRenewalRequest.node_id == node.node_id,
+            LicenseRenewalRequest.status == LicenseRenewalStatusEnum.PENDING,
+        )
+    )).scalar_one_or_none()
+    if pending:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "RENEWAL_PENDING",
+                "message": "A license renewal is already awaiting admin review.",
+            },
+        )
+
+    renewal = LicenseRenewalRequest(
+        renewal_id=str(uuid.uuid4()),
+        node_id=node.node_id,
+        new_license_no=body.new_license_no,
+        new_license_authority=body.new_license_authority,
+        new_license_validity=body.new_license_validity,
+        new_doc_s3_key=body.new_doc_s3_key,
+        old_license_no=node.license_no,
+        old_license_authority=node.license_authority,
+        old_license_validity=node.license_validity,
+        old_doc_s3_key=node.drug_license_doc,
+        status=LicenseRenewalStatusEnum.PENDING,
+        submitted_at=datetime.now(timezone.utc),
+        submitted_ip=request.client.host if request.client else "unknown",
+    )
+    db.add(renewal)
+    await db.commit()
+    await db.refresh(renewal)
+
+    return ApiResponse.ok(LicenseRenewalResponse.model_validate(renewal))
+
+
+@router.get(
+    "/me/license-renewals",
+    response_model=ApiResponse[LicenseRenewalListResponse],
+    summary="List own license renewals (most recent first)",
+)
+async def list_my_license_renewals(
+    node: NodeRegistry = Depends(get_current_node),
+    db: AsyncSession = Depends(get_db),
+):
+    rows = (await db.execute(
+        select(LicenseRenewalRequest)
+        .where(LicenseRenewalRequest.node_id == node.node_id)
+        .order_by(desc(LicenseRenewalRequest.submitted_at))
+    )).scalars().all()
+
+    items = [LicenseRenewalResponse.model_validate(r) for r in rows]
+    return ApiResponse.ok(LicenseRenewalListResponse(items=items, total=len(items)))
+
+
+@router.patch(
+    "/me/license-renewals/{renewal_id}/cancel",
+    response_model=ApiResponse[LicenseRenewalResponse],
+    summary="Cancel an own PENDING renewal",
+)
+async def cancel_my_license_renewal(
+    renewal_id: str,
+    node: NodeRegistry = Depends(get_current_node),
+    db: AsyncSession = Depends(get_db),
+):
+    renewal = (await db.execute(
+        select(LicenseRenewalRequest).where(
+            LicenseRenewalRequest.renewal_id == renewal_id,
+            LicenseRenewalRequest.node_id == node.node_id,
+        )
+    )).scalar_one_or_none()
+    if not renewal:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "Renewal not found"})
+    if renewal.status != LicenseRenewalStatusEnum.PENDING:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "NOT_PENDING", "message": "Only PENDING renewals can be cancelled."},
+        )
+    renewal.status = LicenseRenewalStatusEnum.CANCELLED
+    renewal.reviewed_at = datetime.now(timezone.utc)
+    await db.commit()
+    await db.refresh(renewal)
+    return ApiResponse.ok(LicenseRenewalResponse.model_validate(renewal))
