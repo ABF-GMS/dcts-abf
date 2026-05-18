@@ -12,6 +12,7 @@ PATCH  /v1/admin/nodes/{node_id}/reject    Reject a node with a reason
 import logging
 from datetime import UTC, date, datetime, timedelta
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import asc, case, desc, func, select
@@ -24,6 +25,7 @@ from core.deps import require_roles
 from models.batch_registry import BatchRegistry
 from models.enums import (
     DestructionStatusEnum,
+    DocVerificationStatusEnum,
     NodeStatusEnum,
     NodeTypeEnum,
     TxnStatusEnum,
@@ -45,6 +47,9 @@ logger = logging.getLogger(__name__)
 _admin_dep = Depends(require_roles(NodeTypeEnum.ADMIN))
 
 EXPIRY_DAYS_WARNING = 90
+LICENSE_EXPIRY_WARN_DAYS = 30
+ANOMALY_WINDOW_HOURS = 24
+IST = ZoneInfo("Asia/Kolkata")
 
 SORT_COLUMNS = {
     "trade_name": NodeRegistry.trade_name,
@@ -167,6 +172,86 @@ async def get_dashboard(
         .where(StockDestruction.status == DestructionStatusEnum.PENDING)
     )).scalar_one()
 
+    # ── Action-center alerts ───────────────────────────────────────────────────
+    licenses_expiring_30d = (await db.execute(
+        select(func.count()).select_from(NodeRegistry)
+        .where(
+            NodeRegistry.node_type.in_([NodeTypeEnum.MANUFACTURER, NodeTypeEnum.CF_AGENT]),
+            NodeRegistry.license_validity >= today,
+            NodeRegistry.license_validity <= today + timedelta(days=LICENSE_EXPIRY_WARN_DAYS),
+        )
+    )).scalar_one()
+
+    now = datetime.now(UTC)
+    anomalies_24h = (await db.execute(
+        select(func.count()).select_from(TransactionLog)
+        .where(
+            TransactionLog.status.in_([TxnStatusEnum.REJECTED, TxnStatusEnum.CANCELLED]),
+            TransactionLog.logged_at >= now - timedelta(hours=ANOMALY_WINDOW_HOURS),
+        )
+    )).scalar_one()
+
+    expired_stock_not_destroyed = (await db.execute(
+        select(func.count()).select_from(StockLedger)
+        .join(BatchRegistry, BatchRegistry.batch_id == StockLedger.batch_id)
+        .where(
+            StockLedger.qty_in_hand > 0,
+            BatchRegistry.expiry_date < today,
+        )
+    )).scalar_one()
+
+    firms_with_bad_docs = (await db.execute(
+        select(func.count()).select_from(NodeRegistry)
+        .where(
+            NodeRegistry.node_type.in_([NodeTypeEnum.MANUFACTURER, NodeTypeEnum.CF_AGENT]),
+            (NodeRegistry.drug_license_verification_status == DocVerificationStatusEnum.MISMATCH)
+            | (NodeRegistry.gst_cert_verification_status == DocVerificationStatusEnum.MISMATCH),
+        )
+    )).scalar_one()
+
+    # ── Pulse: txn counts last 24h vs prev 24h + hourly sparkline ──────────────
+    pulse_window_start = now - timedelta(hours=24)
+    pulse_prev_start = now - timedelta(hours=48)
+
+    txns_24h = (await db.execute(
+        select(func.count()).select_from(TransactionLog)
+        .where(TransactionLog.logged_at >= pulse_window_start)
+    )).scalar_one()
+
+    txns_24h_prev = (await db.execute(
+        select(func.count()).select_from(TransactionLog)
+        .where(
+            TransactionLog.logged_at >= pulse_prev_start,
+            TransactionLog.logged_at < pulse_window_start,
+        )
+    )).scalar_one()
+
+    # 24 hourly buckets aligned to IST hour boundaries. We anchor on the
+    # current IST hour and walk back 23 hours. Generated server-side so empty
+    # hours appear as zero rather than being absent from the series.
+    ist_now = now.astimezone(IST)
+    current_ist_hour = ist_now.replace(minute=0, second=0, microsecond=0)
+    window_start_ist = current_ist_hour - timedelta(hours=23)
+
+    bucket_rows = (await db.execute(
+        select(
+            func.date_trunc(
+                "hour",
+                func.timezone("Asia/Kolkata", TransactionLog.logged_at),
+            ).label("hr"),
+            func.count().label("cnt"),
+        )
+        .where(TransactionLog.logged_at >= window_start_ist.astimezone(UTC))
+        .group_by("hr")
+    )).all()
+    # date_trunc(... timezone(IST, ts)) returns a naive timestamp representing
+    # IST wall-clock at the hour boundary. Attach IST tzinfo to compare.
+    bucket_map = {r.hr.replace(tzinfo=IST): int(r.cnt) for r in bucket_rows}
+    hourly: list[dict] = []
+    for offset in range(23, -1, -1):
+        h = current_ist_hour - timedelta(hours=offset)
+        hourly.append({"hour": h.isoformat(), "count": bucket_map.get(h, 0)})
+
     return ApiResponse.ok({
         "enrolled": {
             "total": total_enrolled,
@@ -190,6 +275,15 @@ async def get_dashboard(
             "pending_approvals": pending_approvals,
             "expiring_soon_batches": expiring_soon_count,
             "pending_destructions": pending_destructions,
+            "licenses_expiring_30d": licenses_expiring_30d,
+            "anomalies_24h": anomalies_24h,
+            "expired_stock_not_destroyed": expired_stock_not_destroyed,
+            "firms_with_bad_docs": firms_with_bad_docs,
+        },
+        "pulse": {
+            "txns_24h": int(txns_24h),
+            "txns_24h_prev": int(txns_24h_prev),
+            "hourly": hourly,
         },
     })
 
@@ -201,7 +295,10 @@ async def get_dashboard(
     summary="Recent transactions across the whole system, with optional filters",
 )
 async def admin_recent_transactions(
-    status_filter: TxnStatusEnum | None = Query(default=None, alias="status"),
+    status_filter: list[TxnStatusEnum] | None = Query(
+        default=None, alias="status",
+        description="Filter by one or more statuses. Pass repeated (?status=A&status=B) for multi-select (e.g. anomalies = REJECTED + CANCELLED).",
+    ),
     since_days: int | None = Query(
         default=None, ge=1, le=365,
         description="Limit to txns from the last N days. Omit for all-time.",
@@ -231,8 +328,8 @@ async def admin_recent_transactions(
         .order_by(desc(TransactionLog.logged_at))
         .limit(limit)
     )
-    if status_filter is not None:
-        q = q.where(TransactionLog.status == status_filter)
+    if status_filter:
+        q = q.where(TransactionLog.status.in_(status_filter))
     if since_days is not None:
         q = q.where(TransactionLog.logged_at >= datetime.now(UTC) - timedelta(days=since_days))
 
@@ -255,6 +352,106 @@ async def admin_recent_transactions(
     return ApiResponse.ok({"items": items})
 
 
+# ── Global search ─────────────────────────────────────────────────────────────
+
+@router.get(
+    "/search",
+    summary="Search firms (name / UFID / license / GSTIN) and transactions (by id prefix)",
+)
+async def admin_search(
+    q: str = Query(..., min_length=2, max_length=100),
+    limit: int = Query(default=5, ge=1, le=20),
+    admin: NodeRegistry = _admin_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    needle = q.strip()
+    if not needle:
+        return ApiResponse.ok({"firms": [], "transactions": []})
+    like = f"%{needle}%"
+
+    firm_rows = (await db.execute(
+        select(
+            NodeRegistry.node_id,
+            NodeRegistry.ufid,
+            NodeRegistry.trade_name,
+            NodeRegistry.legal_name,
+            NodeRegistry.node_type,
+            NodeRegistry.status,
+            NodeRegistry.license_no,
+            NodeRegistry.gstin,
+            NodeRegistry.district,
+            NodeRegistry.state,
+        )
+        .where(
+            NodeRegistry.node_type.in_([NodeTypeEnum.MANUFACTURER, NodeTypeEnum.CF_AGENT]),
+            (NodeRegistry.trade_name.ilike(like))
+            | (NodeRegistry.legal_name.ilike(like))
+            | (NodeRegistry.ufid.ilike(like))
+            | (NodeRegistry.license_no.ilike(like))
+            | (NodeRegistry.gstin.ilike(like)),
+        )
+        .order_by(NodeRegistry.trade_name.asc())
+        .limit(limit)
+    )).all()
+    firms = [
+        {
+            "node_id": r.node_id,
+            "ufid": r.ufid,
+            "trade_name": r.trade_name,
+            "legal_name": r.legal_name,
+            "node_type": r.node_type.value,
+            "status": r.status.value,
+            "license_no": r.license_no,
+            "gstin": r.gstin,
+            "district": r.district,
+            "state": r.state,
+        }
+        for r in firm_rows
+    ]
+
+    # Transactions: match on txn_id prefix or invoice_no
+    FromNode = aliased(NodeRegistry)
+    ToNode = aliased(NodeRegistry)
+    txn_rows = (await db.execute(
+        select(
+            TransactionLog.txn_id,
+            TransactionLog.txn_type,
+            TransactionLog.status,
+            TransactionLog.qty,
+            TransactionLog.invoice_no,
+            TransactionLog.logged_at,
+            FromNode.trade_name.label("from_trade_name"),
+            ToNode.trade_name.label("to_trade_name"),
+            ProductMaster.generic_name.label("drug_generic_name"),
+        )
+        .join(FromNode, FromNode.node_id == TransactionLog.from_node_id)
+        .join(ToNode, ToNode.node_id == TransactionLog.to_node_id)
+        .join(ProductMaster, ProductMaster.drug_code == TransactionLog.drug_code)
+        .where(
+            (TransactionLog.txn_id.ilike(f"{needle}%"))
+            | (TransactionLog.invoice_no.ilike(like)),
+        )
+        .order_by(desc(TransactionLog.logged_at))
+        .limit(limit)
+    )).all()
+    transactions = [
+        {
+            "txn_id": r.txn_id,
+            "txn_type": r.txn_type.value,
+            "status": r.status.value,
+            "qty": int(r.qty),
+            "invoice_no": r.invoice_no,
+            "logged_at": r.logged_at.isoformat(),
+            "from_trade_name": r.from_trade_name,
+            "to_trade_name": r.to_trade_name,
+            "drug_generic_name": r.drug_generic_name,
+        }
+        for r in txn_rows
+    ]
+
+    return ApiResponse.ok({"firms": firms, "transactions": transactions})
+
+
 # ── Nodes list ────────────────────────────────────────────────────────────────
 
 @router.get("/nodes", summary="List all registered nodes (any type/status)")
@@ -264,6 +461,14 @@ async def list_nodes(
     region: Literal["punjab", "other"] | None = Query(
         default=None,
         description="Geographic split: 'punjab' = state=Punjab; 'other' = everything else.",
+    ),
+    expiring_within_days: int | None = Query(
+        default=None, ge=1, le=365,
+        description="Show only firms whose license_validity falls within the next N days (inclusive of today).",
+    ),
+    docs: Literal["bad"] | None = Query(
+        default=None,
+        description="'bad' = drug-license or GST-cert verification status is MISMATCH.",
     ),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
@@ -284,6 +489,17 @@ async def list_nodes(
         q = q.where(NodeRegistry.state == "Punjab")
     elif region == "other":
         q = q.where(NodeRegistry.state != "Punjab")
+    if expiring_within_days is not None:
+        today_ist = datetime.now(IST).date()
+        q = q.where(
+            NodeRegistry.license_validity >= today_ist,
+            NodeRegistry.license_validity <= today_ist + timedelta(days=expiring_within_days),
+        )
+    if docs == "bad":
+        q = q.where(
+            (NodeRegistry.drug_license_verification_status == DocVerificationStatusEnum.MISMATCH)
+            | (NodeRegistry.gst_cert_verification_status == DocVerificationStatusEnum.MISMATCH)
+        )
 
     total = (await db.execute(
         select(func.count()).select_from(q.subquery())

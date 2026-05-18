@@ -320,8 +320,11 @@ export default function AdminNodesPage() {
   const [sortBy, setSortBy] = useState("created_at")
   const [sortDir, setSortDir] = useState<SortDir>("desc")
   const [statusFilter, setStatusFilter] = useState<string>(searchParams.get("status") ?? "")
-  const [typeFilter, setTypeFilter] = useState<string>("")
-  const [search, setSearch] = useState("")
+  const [typeFilter, setTypeFilter] = useState<string>(searchParams.get("node_type") ?? "")
+  const [regionFilter, setRegionFilter] = useState<string>(searchParams.get("region") ?? "")
+  const [expiringDays, setExpiringDays] = useState<string>(searchParams.get("expiring_days") ?? "")
+  const [docsFilter, setDocsFilter] = useState<string>(searchParams.get("docs") ?? "")
+  const [search, setSearch] = useState<string>(searchParams.get("search") ?? "")
 
   const [editFirm, setEditFirm] = useState<FirmListItem | null>(null)
   const [deleteFirm, setDeleteFirm] = useState<FirmListItem | null>(null)
@@ -331,13 +334,16 @@ export default function AdminNodesPage() {
   const params = new URLSearchParams()
   if (statusFilter) params.set("status", statusFilter)
   if (typeFilter) params.set("node_type", typeFilter)
+  if (regionFilter) params.set("region", regionFilter)
+  if (expiringDays) params.set("expiring_within_days", expiringDays)
+  if (docsFilter) params.set("docs", docsFilter)
   params.set("page", String(page))
   params.set("page_size", String(PAGE_SIZE))
   params.set("sort_by", sortBy)
   params.set("sort_dir", sortDir)
 
   const { data, isLoading } = useQuery<AdminNodeListResponse>({
-    queryKey: ["admin", "nodes", statusFilter, typeFilter, page, sortBy, sortDir],
+    queryKey: ["admin", "nodes", statusFilter, typeFilter, regionFilter, expiringDays, docsFilter, page, sortBy, sortDir],
     queryFn: () => apiGet(`/v1/admin/nodes?${params}`),
   })
 
@@ -454,17 +460,50 @@ export default function AdminNodesPage() {
           </SelectContent>
         </Select>
 
-        {(statusFilter || typeFilter || search) && (
+        {(statusFilter || typeFilter || regionFilter || expiringDays || docsFilter || search) && (
           <Button
             variant="ghost"
             size="sm"
             className="h-9 text-gray-500"
-            onClick={() => { setStatusFilter(""); setTypeFilter(""); setSearch(""); setPage(1) }}
+            onClick={() => {
+              setStatusFilter(""); setTypeFilter(""); setRegionFilter("");
+              setExpiringDays(""); setDocsFilter(""); setSearch(""); setPage(1)
+            }}
           >
             <X className="h-3.5 w-3.5 mr-1" /> Clear
           </Button>
         )}
       </div>
+
+      {/* Active deep-link filters from dashboard click-throughs */}
+      {(expiringDays || regionFilter || docsFilter) && (
+        <div className="flex flex-wrap gap-2">
+          {expiringDays && (
+            <div className="flex items-center gap-2 px-3 py-1.5 bg-amber-50 border border-amber-200 rounded-md text-xs text-amber-900">
+              <span>Showing firms with licenses expiring in next {expiringDays} day{expiringDays === "1" ? "" : "s"}</span>
+              <button onClick={() => setExpiringDays("")} className="hover:bg-amber-100 rounded p-0.5">
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          )}
+          {docsFilter === "bad" && (
+            <div className="flex items-center gap-2 px-3 py-1.5 bg-red-50 border border-red-200 rounded-md text-xs text-red-900">
+              <span>Showing firms with rejected documents (drug license or GST mismatch)</span>
+              <button onClick={() => setDocsFilter("")} className="hover:bg-red-100 rounded p-0.5">
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          )}
+          {regionFilter && (
+            <div className="flex items-center gap-2 px-3 py-1.5 bg-violet-50 border border-violet-200 rounded-md text-xs text-violet-900">
+              <span>Region: {regionFilter === "punjab" ? "Punjab" : "Out of Punjab"}</span>
+              <button onClick={() => setRegionFilter("")} className="hover:bg-violet-100 rounded p-0.5">
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Table */}
       <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">

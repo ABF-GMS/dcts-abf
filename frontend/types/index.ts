@@ -332,6 +332,21 @@ export interface AdminAlerts {
   pending_approvals: number
   expiring_soon_batches: number
   pending_destructions: number
+  licenses_expiring_30d: number
+  anomalies_24h: number
+  expired_stock_not_destroyed: number
+  firms_with_bad_docs: number
+}
+
+export interface AdminPulseBucket {
+  hour: string
+  count: number
+}
+
+export interface AdminPulse {
+  txns_24h: number
+  txns_24h_prev: number
+  hourly: AdminPulseBucket[]
 }
 
 export interface AdminDashboard {
@@ -340,6 +355,39 @@ export interface AdminDashboard {
   geo: AdminGeoStats
   transactions: AdminTransactionStats
   alerts: AdminAlerts
+  pulse: AdminPulse
+}
+
+// ─── Admin search ──────────────────────────────────────────────────────────
+
+export interface SearchFirmHit {
+  node_id: string
+  ufid: string | null
+  trade_name: string
+  legal_name: string
+  node_type: NodeType
+  status: NodeStatus
+  license_no: string
+  gstin: string
+  district: string
+  state: string
+}
+
+export interface SearchTxnHit {
+  txn_id: string
+  txn_type: TxnType
+  status: TxnStatus
+  qty: number
+  invoice_no: string
+  logged_at: string
+  from_trade_name: string | null
+  to_trade_name: string | null
+  drug_generic_name: string | null
+}
+
+export interface AdminSearchResponse {
+  firms: SearchFirmHit[]
+  transactions: SearchTxnHit[]
 }
 
 export interface AdminNodeListResponse {
