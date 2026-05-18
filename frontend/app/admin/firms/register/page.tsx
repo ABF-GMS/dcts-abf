@@ -217,7 +217,7 @@ export default function InspectorRegisterPage() {
         ufid={success.ufid}
         email={success.email}
         password={success.password}
-        onDone={() => router.push("/inspector")}
+        onDone={() => router.push("/admin/nodes")}
       />
     )
   }
@@ -232,7 +232,7 @@ export default function InspectorRegisterPage() {
     <div className="min-h-screen bg-slate-50 py-10 px-4">
       <div className="w-full max-w-2xl mx-auto space-y-6">
         <div className="flex items-center gap-3">
-          <Link href="/inspector" className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+          <Link href="/admin/nodes" className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
             <ChevronLeft className="h-4 w-4" /> Back
           </Link>
           <Separator orientation="vertical" className="h-4" />

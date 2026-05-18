@@ -47,7 +47,7 @@ from services.verification_runner import run_verifications
 router = APIRouter(prefix="/inspector", tags=["Inspector"])
 logger = logging.getLogger(__name__)
 
-_inspector_dep = Depends(require_roles(NodeTypeEnum.INSPECTOR))
+_inspector_dep = Depends(require_roles(NodeTypeEnum.INSPECTOR, NodeTypeEnum.ADMIN))
 
 
 @router.get(
