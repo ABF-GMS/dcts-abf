@@ -14,10 +14,10 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy import asc, desc, func, select
+from sqlalchemy import asc, case, desc, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import aliased, selectinload
 
 from core.database import get_db
 from core.deps import require_roles
@@ -26,8 +26,10 @@ from models.enums import (
     DestructionStatusEnum,
     NodeStatusEnum,
     NodeTypeEnum,
+    TxnStatusEnum,
 )
 from models.node_registry import NodeRegistry
+from models.product_master import ProductMaster
 from models.stock_destruction import StockDestruction
 from models.stock_ledger import StockLedger
 from models.transaction_log import TransactionLog
@@ -42,7 +44,6 @@ logger = logging.getLogger(__name__)
 
 _admin_dep = Depends(require_roles(NodeTypeEnum.ADMIN))
 
-LOW_STOCK_THRESHOLD = 100
 EXPIRY_DAYS_WARNING = 90
 
 SORT_COLUMNS = {
@@ -97,6 +98,42 @@ async def get_dashboard(
         {"name": r.trade_name, "qty": int(r.qty or 0)} for r in stock_by_mfr_rows
     ]
 
+    # Stock aggregated by molecule (generic_name on product_master) — across all nodes
+    stock_by_molecule_rows = (await db.execute(
+        select(
+            ProductMaster.generic_name,
+            func.sum(StockLedger.qty_in_hand).label("qty"),
+        )
+        .join(BatchRegistry, BatchRegistry.batch_id == StockLedger.batch_id)
+        .join(ProductMaster, ProductMaster.drug_code == BatchRegistry.drug_code)
+        .group_by(ProductMaster.generic_name)
+        .having(func.sum(StockLedger.qty_in_hand) > 0)
+        .order_by(desc("qty"))
+    )).all()
+    stock_by_molecule = [
+        {"name": r.generic_name, "qty": int(r.qty or 0)} for r in stock_by_molecule_rows
+    ]
+
+    # ── Geography: Punjab vs out-of-Punjab, split by node_type ─────────────────
+    geo_rows = (await db.execute(
+        select(
+            NodeRegistry.node_type,
+            func.sum(case((NodeRegistry.state == "Punjab", 1), else_=0)).label("punjab"),
+            func.sum(case((NodeRegistry.state != "Punjab", 1), else_=0)).label("other"),
+        )
+        .where(NodeRegistry.node_type.in_([NodeTypeEnum.MANUFACTURER, NodeTypeEnum.CF_AGENT]))
+        .group_by(NodeRegistry.node_type)
+    )).all()
+    geo_by_type: dict[str, dict[str, int]] = {
+        NodeTypeEnum.MANUFACTURER.value: {"punjab": 0, "other": 0},
+        NodeTypeEnum.CF_AGENT.value: {"punjab": 0, "other": 0},
+    }
+    for r in geo_rows:
+        geo_by_type[r.node_type.value] = {
+            "punjab": int(r.punjab or 0),
+            "other": int(r.other or 0),
+        }
+
     # Transactions
     total_txn = (await db.execute(
         select(func.count()).select_from(TransactionLog)
@@ -107,12 +144,6 @@ async def get_dashboard(
         .where(TransactionLog.logged_at >= datetime.now(UTC) - timedelta(days=30))
     )).scalar_one()
 
-    txn_by_status_rows = (await db.execute(
-        select(TransactionLog.status, func.count().label("cnt"))
-        .group_by(TransactionLog.status)
-    )).all()
-    txn_by_status = {r.status.value: r.cnt for r in txn_by_status_rows}
-
     # Alerts
     pending_approvals = (await db.execute(
         select(func.count()).select_from(NodeRegistry)
@@ -120,11 +151,6 @@ async def get_dashboard(
             NodeRegistry.status == NodeStatusEnum.PENDING,
             NodeRegistry.node_type.in_([NodeTypeEnum.MANUFACTURER, NodeTypeEnum.CF_AGENT]),
         )
-    )).scalar_one()
-
-    low_stock_count = (await db.execute(
-        select(func.count()).select_from(StockLedger)
-        .where(StockLedger.qty_in_hand > 0, StockLedger.qty_in_hand < LOW_STOCK_THRESHOLD)
     )).scalar_one()
 
     today = datetime.now(UTC).date()
@@ -150,19 +176,83 @@ async def get_dashboard(
         "stock": {
             "total_qty_in_hand": int(total_stock),
             "by_manufacturer": stock_by_manufacturer,
+            "by_molecule": stock_by_molecule,
+        },
+        "geo": {
+            "manufacturers_by_punjab": geo_by_type[NodeTypeEnum.MANUFACTURER.value],
+            "cf_agents_by_punjab": geo_by_type[NodeTypeEnum.CF_AGENT.value],
         },
         "transactions": {
             "total": total_txn,
             "last_30_days": txn_30d,
-            "by_status": txn_by_status,
         },
         "alerts": {
             "pending_approvals": pending_approvals,
-            "low_stock_batches": low_stock_count,
             "expiring_soon_batches": expiring_soon_count,
             "pending_destructions": pending_destructions,
         },
     })
+
+
+# ── Recent transactions (filterable) ──────────────────────────────────────────
+
+@router.get(
+    "/recent-transactions",
+    summary="Recent transactions across the whole system, with optional filters",
+)
+async def admin_recent_transactions(
+    status_filter: TxnStatusEnum | None = Query(default=None, alias="status"),
+    since_days: int | None = Query(
+        default=None, ge=1, le=365,
+        description="Limit to txns from the last N days. Omit for all-time.",
+    ),
+    limit: int = Query(default=5, ge=1, le=50),
+    admin: NodeRegistry = _admin_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    FromNode = aliased(NodeRegistry)
+    ToNode = aliased(NodeRegistry)
+    q = (
+        select(
+            TransactionLog.txn_id,
+            TransactionLog.txn_type,
+            TransactionLog.status,
+            TransactionLog.qty,
+            TransactionLog.logged_at,
+            FromNode.trade_name.label("from_trade_name"),
+            FromNode.ufid.label("from_ufid"),
+            ToNode.trade_name.label("to_trade_name"),
+            ToNode.ufid.label("to_ufid"),
+            ProductMaster.generic_name.label("drug_generic_name"),
+        )
+        .join(FromNode, FromNode.node_id == TransactionLog.from_node_id)
+        .join(ToNode, ToNode.node_id == TransactionLog.to_node_id)
+        .join(ProductMaster, ProductMaster.drug_code == TransactionLog.drug_code)
+        .order_by(desc(TransactionLog.logged_at))
+        .limit(limit)
+    )
+    if status_filter is not None:
+        q = q.where(TransactionLog.status == status_filter)
+    if since_days is not None:
+        q = q.where(TransactionLog.logged_at >= datetime.now(UTC) - timedelta(days=since_days))
+
+    rows = (await db.execute(q)).all()
+    items = [
+        {
+            "txn_id": r.txn_id,
+            "txn_type": r.txn_type.value,
+            "status": r.status.value,
+            "qty": int(r.qty),
+            "logged_at": r.logged_at.isoformat(),
+            "from_trade_name": r.from_trade_name,
+            "from_ufid": r.from_ufid,
+            "to_trade_name": r.to_trade_name,
+            "to_ufid": r.to_ufid,
+            "drug_generic_name": r.drug_generic_name,
+        }
+        for r in rows
+    ]
+    return ApiResponse.ok({"items": items})
 
 
 # ── Nodes list ────────────────────────────────────────────────────────────────
@@ -171,6 +261,10 @@ async def get_dashboard(
 async def list_nodes(
     status_filter: NodeStatusEnum | None = Query(default=None, alias="status"),
     type_filter: NodeTypeEnum | None = Query(default=None, alias="node_type"),
+    region: Literal["punjab", "other"] | None = Query(
+        default=None,
+        description="Geographic split: 'punjab' = state=Punjab; 'other' = everything else.",
+    ),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
     sort_by: Literal[
@@ -186,6 +280,10 @@ async def list_nodes(
         q = q.where(NodeRegistry.status == status_filter)
     if type_filter:
         q = q.where(NodeRegistry.node_type == type_filter)
+    if region == "punjab":
+        q = q.where(NodeRegistry.state == "Punjab")
+    elif region == "other":
+        q = q.where(NodeRegistry.state != "Punjab")
 
     total = (await db.execute(
         select(func.count()).select_from(q.subquery())
@@ -257,6 +355,7 @@ async def update_node(
     node.gstin = body.gstin
     node.address = body.address
     node.district = body.district
+    node.state = body.state
     node.pincode = body.pincode
     node.police_station = body.police_station
     node.contact_name = body.contact_name

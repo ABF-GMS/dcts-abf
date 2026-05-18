@@ -22,6 +22,7 @@ import { Badge } from "@/components/ui/badge"
 import { Separator } from "@/components/ui/separator"
 import { useAuthStore } from "@/store/auth"
 import { api, apiGet, apiPut } from "@/lib/api"
+import { INDIAN_STATES, DEFAULT_STATE } from "@/lib/states"
 import type { FirmProfile, GstinVerificationStatus } from "@/types"
 
 const CIN_REGEX = /^[LU][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}$/
@@ -50,6 +51,7 @@ const baseSchema = z.object({
     .regex(/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/, "Invalid GSTIN format"),
   address: z.string().min(5, "Address is required"),
   district: z.string().min(2, "District is required"),
+  state: z.string().min(2, "State is required"),
   pincode: z.string().regex(/^[1-9][0-9]{5}$/, "Invalid 6-digit pincode"),
   police_station: z.string().optional(),
   contact_name: z.string().min(2, "Contact person name is required"),
@@ -230,7 +232,7 @@ export default function ReapplyPage() {
     formState: { errors },
   } = useForm<FormValues>({
     resolver: zodResolver(baseSchema),
-    defaultValues: { additional_licenses: [] },
+    defaultValues: { additional_licenses: [], state: DEFAULT_STATE },
   })
 
   const { fields, append, remove } = useFieldArray({
@@ -258,6 +260,7 @@ export default function ReapplyPage() {
       gstin: profile.gstin,
       address: profile.address,
       district: profile.district,
+      state: profile.state ?? DEFAULT_STATE,
       pincode: profile.pincode,
       police_station: profile.police_station ?? "",
       contact_name: profile.contact_name,
@@ -487,6 +490,20 @@ export default function ReapplyPage() {
                   <Label htmlFor="district">District *</Label>
                   <Input id="district" {...register("district")} />
                   {formErrors.district && <p className="text-xs text-destructive">{formErrors.district.message}</p>}
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="state">State *</Label>
+                  <select
+                    id="state"
+                    className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-base md:text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                    {...register("state")}
+                  >
+                    {INDIAN_STATES.map((s) => (
+                      <option key={s} value={s}>{s}</option>
+                    ))}
+                  </select>
+                  {formErrors.state && <p className="text-xs text-destructive">{formErrors.state.message}</p>}
                 </div>
 
                 <div className="space-y-1.5">

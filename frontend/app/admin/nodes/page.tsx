@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
 import { apiGet, apiDelete, apiPatch, apiPut } from "@/lib/api"
+import { INDIAN_STATES, DEFAULT_STATE } from "@/lib/states"
 import type { FirmListItem, AdminNodeListResponse, NodeStatus, NodeType } from "@/types"
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -158,6 +159,7 @@ function EditDrawer({
     gstin: firm.gstin,
     address: firm.address,
     district: firm.district,
+    state: firm.state ?? DEFAULT_STATE,
     pincode: firm.pincode,
     police_station: firm.police_station ?? "",
     contact_name: firm.contact_name,
@@ -246,8 +248,22 @@ function EditDrawer({
           </div>
           <Field label="GSTIN" k="gstin" />
           <Field label="Address" k="address" />
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-2 gap-3">
             <Field label="District" k="district" />
+            <div>
+              <label className="block text-xs font-medium text-gray-600 mb-1">State</label>
+              <select
+                className="w-full border border-gray-200 rounded-md px-3 py-2 text-sm"
+                value={form.state}
+                onChange={(e) => setForm((f) => ({ ...f, state: e.target.value }))}
+              >
+                {INDIAN_STATES.map((s) => (
+                  <option key={s} value={s}>{s}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
             <Field label="Pincode" k="pincode" />
             <Field label="Police Station" k="police_station" />
           </div>

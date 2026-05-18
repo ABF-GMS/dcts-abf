@@ -100,7 +100,7 @@ class FirmService:
             legal_name=payload.legal_name,
             address=payload.address,
             district=payload.district,
-            state="Punjab",
+            state=payload.state,
             pincode=payload.pincode,
             police_station=payload.police_station,
             contact_name=payload.contact_name,
@@ -202,6 +202,7 @@ class FirmService:
         node.gstin = payload.gstin
         node.address = payload.address
         node.district = payload.district
+        node.state = payload.state
         node.pincode = payload.pincode
         node.police_station = payload.police_station
         node.contact_name = payload.contact_name

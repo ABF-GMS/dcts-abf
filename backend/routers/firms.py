@@ -8,12 +8,16 @@ POST /v1/firms/documents/upload-url      Get a presigned S3 PUT URL for document
 import logging
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
+from sqlalchemy import desc, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from core.database import get_db
 from core.deps import get_current_node
 from models.enums import GstinVerificationStatusEnum
 from models.node_registry import NodeRegistry
+from models.product_master import ProductMaster
+from models.transaction_log import TransactionLog
 from schemas.common import ApiResponse
 from schemas.firms import (
     FirmProfileResponse,
@@ -91,6 +95,58 @@ async def get_my_firm(
     service = FirmService(db=db, cognito=get_cognito_service())
     full = await service.get_with_licenses(node.node_id)
     return ApiResponse.ok(FirmProfileResponse.model_validate(full or node))
+
+
+@router.get(
+    "/me/recent-transactions",
+    summary="Last N transactions involving the caller (as sender or receiver)",
+)
+async def my_recent_transactions(
+    limit: int = Query(default=5, ge=1, le=50),
+    node: NodeRegistry = Depends(get_current_node),
+    db: AsyncSession = Depends(get_db),
+):
+    FromNode = aliased(NodeRegistry)
+    ToNode = aliased(NodeRegistry)
+    rows = (await db.execute(
+        select(
+            TransactionLog.txn_id,
+            TransactionLog.txn_type,
+            TransactionLog.status,
+            TransactionLog.qty,
+            TransactionLog.logged_at,
+            FromNode.trade_name.label("from_trade_name"),
+            FromNode.ufid.label("from_ufid"),
+            ToNode.trade_name.label("to_trade_name"),
+            ToNode.ufid.label("to_ufid"),
+            ProductMaster.generic_name.label("drug_generic_name"),
+        )
+        .join(FromNode, FromNode.node_id == TransactionLog.from_node_id)
+        .join(ToNode, ToNode.node_id == TransactionLog.to_node_id)
+        .join(ProductMaster, ProductMaster.drug_code == TransactionLog.drug_code)
+        .where(or_(
+            TransactionLog.from_node_id == node.node_id,
+            TransactionLog.to_node_id == node.node_id,
+        ))
+        .order_by(desc(TransactionLog.logged_at))
+        .limit(limit)
+    )).all()
+    items = [
+        {
+            "txn_id": r.txn_id,
+            "txn_type": r.txn_type.value,
+            "status": r.status.value,
+            "qty": int(r.qty),
+            "logged_at": r.logged_at.isoformat(),
+            "from_trade_name": r.from_trade_name,
+            "from_ufid": r.from_ufid,
+            "to_trade_name": r.to_trade_name,
+            "to_ufid": r.to_ufid,
+            "drug_generic_name": r.drug_generic_name,
+        }
+        for r in rows
+    ]
+    return ApiResponse.ok({"items": items})
 
 
 @router.put(

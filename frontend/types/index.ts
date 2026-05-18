@@ -289,20 +289,47 @@ export interface AdminStockByManufacturer {
   qty: number
 }
 
+export interface AdminStockByMolecule {
+  name: string
+  qty: number
+}
+
 export interface AdminStockStats {
   total_qty_in_hand: number
   by_manufacturer: AdminStockByManufacturer[]
+  by_molecule: AdminStockByMolecule[]
 }
 
 export interface AdminTransactionStats {
   total: number
   last_30_days: number
-  by_status: Record<string, number>
+}
+
+export interface AdminGeoSplit {
+  punjab: number
+  other: number
+}
+
+export interface AdminGeoStats {
+  manufacturers_by_punjab: AdminGeoSplit
+  cf_agents_by_punjab: AdminGeoSplit
+}
+
+export interface RecentTransaction {
+  txn_id: string
+  txn_type: TxnType
+  status: TxnStatus
+  qty: number
+  logged_at: string
+  from_trade_name: string | null
+  from_ufid: string | null
+  to_trade_name: string | null
+  to_ufid: string | null
+  drug_generic_name: string | null
 }
 
 export interface AdminAlerts {
   pending_approvals: number
-  low_stock_batches: number
   expiring_soon_batches: number
   pending_destructions: number
 }
@@ -310,6 +337,7 @@ export interface AdminAlerts {
 export interface AdminDashboard {
   enrolled: AdminEnrolledStats
   stock: AdminStockStats
+  geo: AdminGeoStats
   transactions: AdminTransactionStats
   alerts: AdminAlerts
 }

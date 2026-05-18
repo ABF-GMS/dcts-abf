@@ -4,7 +4,7 @@ import { useEffect } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useQuery } from "@tanstack/react-query"
-import { Clock, CheckCircle2, XCircle, LogOut, Shield, RefreshCw, Boxes, Users } from "lucide-react"
+import { Clock, CheckCircle2, XCircle, LogOut, Shield, RefreshCw, Boxes, Users, ArrowLeftRight } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -12,7 +12,86 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Separator } from "@/components/ui/separator"
 import { useAuthStore } from "@/store/auth"
 import { apiGet } from "@/lib/api"
-import type { FirmProfile, NodeStatus } from "@/types"
+import type { FirmProfile, NodeStatus, RecentTransaction, TxnStatus, TxnType } from "@/types"
+
+const TXN_STATUS_STYLE: Record<TxnStatus, string> = {
+  CONFIRMED: "bg-green-100 text-green-700",
+  INITIATED: "bg-blue-100 text-blue-700",
+  REJECTED: "bg-red-100 text-red-700",
+  CANCELLED: "bg-gray-100 text-gray-600",
+}
+
+const TXN_TYPE_STYLE: Record<TxnType, string> = {
+  SALE: "bg-violet-100 text-violet-700",
+  TRANSFER: "bg-sky-100 text-sky-700",
+  RETURN: "bg-amber-100 text-amber-800",
+  ADJUSTMENT: "bg-slate-100 text-slate-700",
+}
+
+function timeAgo(iso: string): string {
+  const diffMs = Date.now() - new Date(iso).getTime()
+  const m = Math.floor(diffMs / 60_000)
+  if (m < 1) return "just now"
+  if (m < 60) return `${m}m ago`
+  const h = Math.floor(m / 60)
+  if (h < 24) return `${h}h ago`
+  const d = Math.floor(h / 24)
+  return `${d}d ago`
+}
+
+function RecentTransactionsCard({ ownNodeId }: { ownNodeId: string }) {
+  const { data, isLoading } = useQuery<{ items: RecentTransaction[] }>({
+    queryKey: ["firm-recent-txns", ownNodeId],
+    queryFn: () => apiGet("/v1/firms/me/recent-transactions?limit=5"),
+  })
+  const items = data?.items ?? []
+
+  return (
+    <Card>
+      <CardHeader className="flex-row items-center justify-between space-y-0 pb-3">
+        <div className="flex items-center gap-2">
+          <ArrowLeftRight className="h-4 w-4 text-slate-600" />
+          <CardTitle className="text-base">Recent transactions</CardTitle>
+        </div>
+        <span className="text-xs text-muted-foreground">last 5</span>
+      </CardHeader>
+      <CardContent>
+        {isLoading ? (
+          <p className="text-sm text-muted-foreground py-4 text-center">Loading…</p>
+        ) : items.length === 0 ? (
+          <p className="text-sm text-muted-foreground py-6 text-center">No transactions yet</p>
+        ) : (
+          <div className="space-y-2.5">
+            {items.map((t) => (
+                <div key={t.txn_id} className="flex items-center gap-3 py-2 border-b border-slate-50 last:border-b-0 text-xs">
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${TXN_TYPE_STYLE[t.txn_type] ?? "bg-gray-100 text-gray-600"}`}>
+                        {t.txn_type}
+                      </span>
+                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${TXN_STATUS_STYLE[t.status] ?? "bg-gray-100 text-gray-600"}`}>
+                        {t.status}
+                      </span>
+                      <span className="font-mono text-[10px] text-muted-foreground truncate">{t.txn_id.slice(0, 8)}</span>
+                    </div>
+                    <p className="text-slate-700 mt-1 truncate">
+                      <span className="font-medium">{t.from_trade_name ?? "—"}</span>
+                      <span className="text-muted-foreground mx-1.5">→</span>
+                      <span className="font-medium">{t.to_trade_name ?? "—"}</span>
+                    </p>
+                    <p className="text-muted-foreground mt-0.5 truncate">
+                      {t.drug_generic_name ?? "—"} · {t.qty.toLocaleString("en-IN")} units
+                    </p>
+                  </div>
+                  <span className="text-muted-foreground shrink-0">{timeAgo(t.logged_at)}</span>
+                </div>
+              ))}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
 
 // ─── Status helpers ───────────────────────────────────────────────────────────
 
@@ -218,6 +297,11 @@ export default function DashboardPage() {
               </Link>
             </CardContent>
           </Card>
+        )}
+
+        {/* Recent transactions — only when approved */}
+        {profile.status === "APPROVED" && (
+          <RecentTransactionsCard ownNodeId={profile.node_id} />
         )}
 
         {/* C&F agents — manufacturer only, only when approved */}

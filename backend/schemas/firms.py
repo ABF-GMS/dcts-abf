@@ -92,6 +92,7 @@ class FirmBaseRequest(BaseModel):
 
     address: str = Field(min_length=10, max_length=500)
     district: str = Field(min_length=2, max_length=100)
+    state: str = Field(default="Punjab", min_length=2, max_length=100)
     pincode: str = Field(min_length=6, max_length=6)
     police_station: str | None = Field(default=None, max_length=100)
 
