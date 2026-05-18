@@ -214,30 +214,6 @@ export interface InventoryTransaction {
   latest_acknowledgement: AcknowledgementSummary | null
 }
 
-// ─── C&F Agent (manufacturer-created) ─────────────────────────────────────
-
-export interface CfAgentSummary {
-  node_id: string
-  ufid: string | null
-  trade_name: string
-  legal_name: string
-  license_no: string
-  district: string
-  status: NodeStatus
-  gstin_verification_status: GstinVerificationStatus
-  drug_license_verification_status: DocVerificationStatus
-  gst_cert_verification_status: DocVerificationStatus
-  additional_licenses: FirmLicense[]
-  rejection_reason: string | null
-  approved_at: string | null
-  created_at: string
-}
-
-export interface CfAgentListResponse {
-  items: CfAgentSummary[]
-  total: number
-}
-
 export interface StockLedgerRow {
   ledger_id: string
   node_id: string
