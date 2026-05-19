@@ -29,6 +29,7 @@ from models.enums import (
     LicenseRenewalStatusEnum,
     NodeStatusEnum,
     NodeTypeEnum,
+    NotificationKindEnum,
     TxnStatusEnum,
 )
 from models.license_renewal import LicenseRenewalRequest
@@ -47,6 +48,7 @@ from schemas.license_renewal import (
 )
 from services.cognito_service import get_cognito_service
 from services.inspector_service import InspectorService
+from services.notification_service import notify
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
 logger = logging.getLogger(__name__)
@@ -721,6 +723,13 @@ async def approve_node(
     node.approved_at = datetime.now(UTC)
     node.rejection_reason = None
     db.add(node)
+    await notify(
+        db, node_id=node.node_id,
+        kind=NotificationKindEnum.FIRM_APPROVED,
+        title="Your firm has been approved",
+        body=f"You can now start operations. Your UFID is {node.ufid}.",
+        link="/dashboard",
+    )
     await db.commit()
     return ApiResponse.ok({"node_id": node_id, "status": "APPROVED", "ufid": node.ufid})
 
@@ -736,6 +745,13 @@ async def reject_node(
     node.status = NodeStatusEnum.REJECTED
     node.rejection_reason = body.reason
     db.add(node)
+    await notify(
+        db, node_id=node.node_id,
+        kind=NotificationKindEnum.FIRM_REJECTED,
+        title="Your firm registration was rejected",
+        body=f"Reason: {body.reason}. Update your details and re-apply.",
+        link="/dashboard/reapply",
+    )
     await db.commit()
     return ApiResponse.ok({"node_id": node_id, "status": "REJECTED"})
 
@@ -830,6 +846,14 @@ async def admin_approve_license_renewal(
     renewal.reviewed_at = datetime.now(UTC)
     renewal.review_notes = body.notes
 
+    await notify(
+        db, node_id=node.node_id,
+        kind=NotificationKindEnum.RENEWAL_APPROVED,
+        title="License renewal approved",
+        body=f"Your drug-licence renewal to {renewal.new_license_no} (valid till {renewal.new_license_validity.isoformat()}) was approved.",
+        link="/dashboard",
+    )
+
     await db.commit()
     await db.refresh(renewal)
     await db.refresh(node)
@@ -866,6 +890,18 @@ async def admin_reject_license_renewal(
     renewal.reviewed_by = admin.node_id
     renewal.reviewed_at = datetime.now(UTC)
     renewal.review_notes = body.notes
+
+    await notify(
+        db, node_id=renewal.node_id,
+        kind=NotificationKindEnum.RENEWAL_REJECTED,
+        title="License renewal rejected",
+        body=(
+            f"Your renewal request for licence {renewal.new_license_no} was rejected."
+            + (f" Notes: {body.notes}" if body.notes else "")
+            + " You may submit a new request."
+        ),
+        link="/dashboard",
+    )
 
     await db.commit()
     await db.refresh(renewal)

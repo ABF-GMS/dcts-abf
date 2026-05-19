@@ -114,3 +114,27 @@ class LicenseRenewalStatusEnum(str, enum.Enum):
     APPROVED = "APPROVED"  # admin approved — node_registry updated
     REJECTED = "REJECTED"  # admin rejected — terminal, firm may submit a new one
     CANCELLED = "CANCELLED" # firm withdrew before admin reviewed
+
+
+class NotificationKindEnum(str, enum.Enum):
+    """Categories for in-app notifications.
+
+    Each kind dictates the icon + colour treatment in the bell dropdown and
+    the deeplink target (encoded as `link` on the notification row).
+    """
+    # Transactions
+    TXN_RECEIVED            = "TXN_RECEIVED"            # New dispatch awaits caller's ACK
+    TXN_CONFIRMED           = "TXN_CONFIRMED"           # Receiver accepted caller's dispatch
+    TXN_REJECTED            = "TXN_REJECTED"            # Receiver rejected caller's dispatch
+    TXN_CANCELLED           = "TXN_CANCELLED"           # Counter-party cancelled the txn
+    # Destructions
+    DESTRUCTION_APPROVED    = "DESTRUCTION_APPROVED"    # Phase 1 ✅
+    DESTRUCTION_REJECTED    = "DESTRUCTION_REJECTED"    # Phase 1 ❌
+    DESTRUCTION_COMPLETED   = "DESTRUCTION_COMPLETED"   # Phase 2 ✅
+    DESTRUCTION_DOC_REJECTED = "DESTRUCTION_DOC_REJECTED" # Phase 2 ❌
+    # License renewal
+    RENEWAL_APPROVED        = "RENEWAL_APPROVED"
+    RENEWAL_REJECTED        = "RENEWAL_REJECTED"
+    # Firm lifecycle
+    FIRM_APPROVED           = "FIRM_APPROVED"
+    FIRM_REJECTED           = "FIRM_REJECTED"

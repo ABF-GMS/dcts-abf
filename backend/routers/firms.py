@@ -7,19 +7,27 @@ POST /v1/firms/documents/upload-url      Get a presigned S3 PUT URL for document
 """
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
-from sqlalchemy import desc, or_, select
+from sqlalchemy import desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from core.database import get_db
 from core.deps import get_current_node
-from models.enums import GstinVerificationStatusEnum, LicenseRenewalStatusEnum
+from models.batch_registry import BatchRegistry
+from models.enums import (
+    GstinVerificationStatusEnum,
+    LicenseRenewalStatusEnum,
+    TxnStatusEnum,
+    TxnTypeEnum,
+)
 from models.license_renewal import LicenseRenewalRequest
 from models.node_registry import NodeRegistry
 from models.product_master import ProductMaster
+from models.stock_destruction import StockDestruction
+from models.stock_ledger import StockLedger
 from models.transaction_log import TransactionLog
 from schemas.common import ApiResponse
 from schemas.firms import (
@@ -155,6 +163,260 @@ async def my_recent_transactions(
         for r in rows
     ]
     return ApiResponse.ok({"items": items})
+
+
+# ── Firm dashboard ────────────────────────────────────────────────────────────
+
+EXPIRY_WARN_DAYS = 30
+
+
+@router.get(
+    "/me/dashboard",
+    summary="Aggregate stats for the caller's own dashboard (manufacturer or C&F)",
+)
+async def my_dashboard(
+    node: NodeRegistry = Depends(get_current_node),
+    db: AsyncSession = Depends(get_db),
+):
+    today = datetime.now(UTC).date()
+    last_30 = datetime.now(UTC) - timedelta(days=30)
+
+    # ── Stock ──
+    total_stock = (await db.execute(
+        select(func.coalesce(func.sum(StockLedger.qty_in_hand), 0))
+        .where(StockLedger.node_id == node.node_id)
+    )).scalar_one()
+
+    distinct_batches = (await db.execute(
+        select(func.count()).select_from(StockLedger)
+        .where(StockLedger.node_id == node.node_id, StockLedger.qty_in_hand > 0)
+    )).scalar_one()
+
+    by_drug_rows = (await db.execute(
+        select(
+            ProductMaster.drug_code,
+            ProductMaster.generic_name,
+            ProductMaster.schedule_class,
+            func.sum(StockLedger.qty_in_hand).label("qty"),
+        )
+        .join(BatchRegistry, BatchRegistry.batch_id == StockLedger.batch_id)
+        .join(ProductMaster, ProductMaster.drug_code == BatchRegistry.drug_code)
+        .where(StockLedger.node_id == node.node_id)
+        .group_by(ProductMaster.drug_code, ProductMaster.generic_name, ProductMaster.schedule_class)
+        .having(func.sum(StockLedger.qty_in_hand) > 0)
+        .order_by(desc("qty"))
+    )).all()
+
+    expiring_soon = (await db.execute(
+        select(func.count()).select_from(StockLedger)
+        .join(BatchRegistry, BatchRegistry.batch_id == StockLedger.batch_id)
+        .where(
+            StockLedger.node_id == node.node_id,
+            StockLedger.qty_in_hand > 0,
+            BatchRegistry.expiry_date >= today,
+            BatchRegistry.expiry_date <= today + timedelta(days=EXPIRY_WARN_DAYS),
+        )
+    )).scalar_one()
+
+    expired_in_hand = (await db.execute(
+        select(func.count()).select_from(StockLedger)
+        .join(BatchRegistry, BatchRegistry.batch_id == StockLedger.batch_id)
+        .where(
+            StockLedger.node_id == node.node_id,
+            StockLedger.qty_in_hand > 0,
+            BatchRegistry.expiry_date < today,
+        )
+    )).scalar_one()
+
+    # ── Transactions ──
+    txn_total = (await db.execute(
+        select(func.count()).select_from(TransactionLog)
+        .where(or_(
+            TransactionLog.from_node_id == node.node_id,
+            TransactionLog.to_node_id == node.node_id,
+        ))
+    )).scalar_one()
+
+    outbound_30d = (await db.execute(
+        select(func.count()).select_from(TransactionLog)
+        .where(
+            TransactionLog.from_node_id == node.node_id,
+            TransactionLog.logged_at >= last_30,
+        )
+    )).scalar_one()
+
+    inbound_30d = (await db.execute(
+        select(func.count()).select_from(TransactionLog)
+        .where(
+            TransactionLog.to_node_id == node.node_id,
+            TransactionLog.logged_at >= last_30,
+        )
+    )).scalar_one()
+
+    # ── Pending acknowledgements ──
+    pending_inbound = (await db.execute(
+        select(func.count()).select_from(TransactionLog)
+        .where(
+            TransactionLog.to_node_id == node.node_id,
+            TransactionLog.status == TxnStatusEnum.INITIATED,
+        )
+    )).scalar_one()
+
+    pending_outbound = (await db.execute(
+        select(func.count()).select_from(TransactionLog)
+        .where(
+            TransactionLog.from_node_id == node.node_id,
+            TransactionLog.status == TxnStatusEnum.INITIATED,
+        )
+    )).scalar_one()
+
+    # ── License ──
+    pending_renewals = (await db.execute(
+        select(func.count()).select_from(LicenseRenewalRequest)
+        .where(
+            LicenseRenewalRequest.node_id == node.node_id,
+            LicenseRenewalRequest.status == LicenseRenewalStatusEnum.PENDING,
+        )
+    )).scalar_one()
+
+    days_to_expiry: int | None = None
+    if node.license_validity:
+        days_to_expiry = (node.license_validity - today).days
+
+    return ApiResponse.ok({
+        "stock": {
+            "total_qty_in_hand": int(total_stock),
+            "distinct_batches": int(distinct_batches),
+            "expiring_soon_batches": int(expiring_soon),
+            "expired_in_hand_batches": int(expired_in_hand),
+            "by_drug": [
+                {
+                    "drug_code": r.drug_code,
+                    "generic_name": r.generic_name,
+                    "schedule_class": r.schedule_class.value,
+                    "qty": int(r.qty or 0),
+                }
+                for r in by_drug_rows
+            ],
+        },
+        "transactions": {
+            "total": int(txn_total),
+            "outbound_30d": int(outbound_30d),
+            "inbound_30d": int(inbound_30d),
+        },
+        "pending": {
+            "inbound_acks": int(pending_inbound),
+            "outbound_acks": int(pending_outbound),
+        },
+        "license": {
+            "validity": node.license_validity.isoformat() if node.license_validity else None,
+            "days_to_expiry": days_to_expiry,
+            "pending_renewals": int(pending_renewals),
+        },
+    })
+
+
+# ── Stock movement summary (filterable) ───────────────────────────────────────
+
+@router.get(
+    "/me/summary",
+    summary="Stock movement summary: in-transit, accepted, returns, destructions",
+)
+async def my_summary(
+    drug_code: str | None = Query(default=None),
+    date_from: date | None = Query(default=None, alias="from"),
+    date_to: date | None = Query(default=None, alias="to"),
+    node: NodeRegistry = Depends(get_current_node),
+    db: AsyncSession = Depends(get_db),
+):
+    base: list = []
+    if drug_code:
+        base.append(TransactionLog.drug_code == drug_code)
+    if date_from:
+        base.append(TransactionLog.logged_at >= datetime.combine(date_from, datetime.min.time(), tzinfo=UTC))
+    if date_to:
+        base.append(TransactionLog.logged_at <= datetime.combine(date_to, datetime.max.time(), tzinfo=UTC))
+
+    async def agg(*extra) -> tuple[int, int]:
+        row = (await db.execute(
+            select(
+                func.count().label("c"),
+                func.coalesce(func.sum(TransactionLog.qty), 0).label("q"),
+            )
+            .select_from(TransactionLog)
+            .where(*base, *extra)
+        )).one()
+        return int(row.c), int(row.q)
+
+    sale_or_xfer = TransactionLog.txn_type.in_([TxnTypeEnum.SALE, TxnTypeEnum.TRANSFER])
+
+    in_transit_out_c, in_transit_out_q = await agg(
+        TransactionLog.from_node_id == node.node_id,
+        TransactionLog.status == TxnStatusEnum.INITIATED,
+        sale_or_xfer,
+    )
+    in_transit_in_c, in_transit_in_q = await agg(
+        TransactionLog.to_node_id == node.node_id,
+        TransactionLog.status == TxnStatusEnum.INITIATED,
+        sale_or_xfer,
+    )
+    accepted_in_c, accepted_in_q = await agg(
+        TransactionLog.to_node_id == node.node_id,
+        TransactionLog.status == TxnStatusEnum.CONFIRMED,
+        sale_or_xfer,
+    )
+    returns_out_c, returns_out_q = await agg(
+        TransactionLog.from_node_id == node.node_id,
+        TransactionLog.txn_type == TxnTypeEnum.RETURN,
+    )
+    returns_in_c, returns_in_q = await agg(
+        TransactionLog.to_node_id == node.node_id,
+        TransactionLog.txn_type == TxnTypeEnum.RETURN,
+    )
+
+    # ── Destructions (initiated by this firm) ──
+    dest_filters: list = [StockDestruction.node_id == node.node_id]
+    if drug_code:
+        dest_filters.append(BatchRegistry.drug_code == drug_code)
+    if date_from:
+        dest_filters.append(StockDestruction.requested_at >= datetime.combine(date_from, datetime.min.time(), tzinfo=UTC))
+    if date_to:
+        dest_filters.append(StockDestruction.requested_at <= datetime.combine(date_to, datetime.max.time(), tzinfo=UTC))
+
+    dest_rows = (await db.execute(
+        select(
+            StockDestruction.status,
+            func.count().label("c"),
+            func.coalesce(func.sum(StockDestruction.qty_to_destroy), 0).label("q"),
+        )
+        .select_from(StockDestruction)
+        .join(BatchRegistry, BatchRegistry.batch_id == StockDestruction.batch_id)
+        .where(*dest_filters)
+        .group_by(StockDestruction.status)
+    )).all()
+    destructions = {
+        r.status.value: {"count": int(r.c), "qty": int(r.q or 0)} for r in dest_rows
+    }
+
+    return ApiResponse.ok({
+        "in_transit": {
+            "outbound": {"count": in_transit_out_c, "qty": in_transit_out_q},
+            "inbound": {"count": in_transit_in_c, "qty": in_transit_in_q},
+        },
+        "accepted": {
+            "inbound": {"count": accepted_in_c, "qty": accepted_in_q},
+        },
+        "returns": {
+            "outbound": {"count": returns_out_c, "qty": returns_out_q},
+            "inbound": {"count": returns_in_c, "qty": returns_in_q},
+        },
+        "destructions": destructions,
+        "filters": {
+            "drug_code": drug_code,
+            "from": date_from.isoformat() if date_from else None,
+            "to": date_to.isoformat() if date_to else None,
+        },
+    })
 
 
 @router.put(

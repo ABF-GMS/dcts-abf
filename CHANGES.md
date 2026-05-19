@@ -239,6 +239,61 @@ If a dispatch stays in `INITIATED` status for more than 3 days (receiver has not
 
 ---
 
+## Wave 6 — Firm dashboard + Summary + In-app Notifications 🚧 (backend done, frontend in progress)
+
+> Session date: 2026-05-19
+
+### Goal
+Give MANUFACTURER and CF_AGENT firms a real dashboard (not just a profile card), a dedicated stock-movement summary page, and an in-app bell-icon notification system covering transactions, destructions, license renewal, and firm-lifecycle events.
+
+### Backend ✅
+
+#### Firm dashboard endpoint
+- **`GET /v1/firms/me/dashboard`** — aggregate stats scoped to the caller. Mirrors the admin dashboard shape but only for the caller's own data.
+  - `stock`: total qty in hand, distinct batches, expiring-soon (30d), expired-in-hand, per-drug breakdown with schedule class.
+  - `transactions`: total, last-30-day inbound/outbound counts.
+  - `pending`: inbound ACKs (this firm needs to act), outbound ACKs (awaiting the other side).
+  - `license`: validity date, days-to-expiry, pending renewal count.
+
+#### Stock movement summary endpoint
+- **`GET /v1/firms/me/summary?drug_code=&from=&to=`** — drives the new `/dashboard/summary` page.
+  - In-transit (in / out), accepted (in), returns (in / out), destructions grouped by status.
+  - All four sections honour the optional `drug_code` and date-range filters.
+
+#### Notifications
+- **New table** `notification` (migration `c9d0e1f2a3b4`) + `NotificationKindEnum` covering 12 event kinds.
+- **New router** `/v1/notifications` — list (paginated, `?unread_only=true`), `unread-count` for the bell badge, bulk `mark-read`, single `{id}/read`.
+- **New service** `services/notification_service.notify()` — flushes (not commits) by default so the surrounding business transaction stays atomic.
+- **Triggers wired**:
+  - Dispatch (txn INITIATED) → `TXN_RECEIVED` to receiver
+  - ACK CONFIRMED / REJECTED → `TXN_CONFIRMED` / `TXN_REJECTED` to sender
+  - ACK CANCELLED → `TXN_CANCELLED` to receiver
+  - Destruction phase 1 approve / reject → `DESTRUCTION_APPROVED` / `DESTRUCTION_REJECTED` to firm
+  - Destruction phase 2 approve / reject → `DESTRUCTION_COMPLETED` / `DESTRUCTION_DOC_REJECTED` to firm
+  - License renewal approve / reject → `RENEWAL_APPROVED` / `RENEWAL_REJECTED` to firm
+  - Admin approves / rejects firm → `FIRM_APPROVED` / `FIRM_REJECTED` to firm
+
+#### Files added/changed (backend)
+| File | Change |
+|---|---|
+| `backend/routers/firms.py` | `/me/dashboard` and `/me/summary` endpoints |
+| `backend/routers/notifications.py` | New CRUD router for the bell dropdown |
+| `backend/services/notification_service.py` | `notify()` helper |
+| `backend/services/inventory_service.py` | Triggers on dispatch + ack + destruction (4 states) |
+| `backend/routers/admin.py` | Triggers on firm approve/reject + renewal approve/reject |
+| `backend/models/notification.py` | New `Notification` model |
+| `backend/models/enums.py` | New `NotificationKindEnum` |
+| `backend/models/__init__.py` | Export new model + enum |
+| `backend/main.py` | Register notifications router |
+| `backend/alembic/versions/c9d0e1f2a3b4_notifications.py` | Migration: table + enum + index |
+
+### Frontend ⏳ (next)
+- Rebuild `/dashboard` with per-drug stock, pending-ack alerts, totals tiles.
+- New `/dashboard/summary` route with drug + date filter bar.
+- Bell icon in header with unread badge, dropdown, mark-read.
+
+---
+
 ## Bug Fixes Made During This Session
 
 | Bug | Root Cause | Fix |

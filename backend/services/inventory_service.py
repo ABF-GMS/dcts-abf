@@ -35,10 +35,12 @@ from models.enums import (
     DestructionStatusEnum,
     NodeStatusEnum,
     NodeTypeEnum,
+    NotificationKindEnum,
     ReturnReasonCodeEnum,
     TxnStatusEnum,
     TxnTypeEnum,
 )
+from services.notification_service import notify
 from models.stock_destruction import StockDestruction
 from models.node_registry import NodeRegistry
 from models.product_master import ProductMaster
@@ -619,6 +621,20 @@ class InventoryService:
             logged_at=now,
         ))
 
+        # ── Step 6: notify the receiver (in-app bell) ───────────────────
+        verb = "return" if txn_type == TxnTypeEnum.RETURN else "shipment"
+        await notify(
+            self._db,
+            node_id=receiver.node_id,
+            kind=NotificationKindEnum.TXN_RECEIVED,
+            title=f"New {verb} from {sender.trade_name}",
+            body=(
+                f"Invoice {invoice_no} · {qty} units of {batch.drug_code} "
+                f"(batch {batch.batch_no}). Awaiting your acknowledgement."
+            ),
+            link=f"/dashboard/inventory?tab=inbound&txn={txn_id}",
+        )
+
         try:
             await self._db.commit()
         except IntegrityError as exc:
@@ -762,6 +778,42 @@ class InventoryService:
             user_agent=request.headers.get("user-agent") if request else None,
             logged_at=now,
         ))
+
+        # ── Notify the counter-party ────────────────────────────────────
+        # CONFIRMED / REJECTED  → receiver acted, notify sender.
+        # CANCELLED              → sender retracted, notify receiver.
+        if new_status in (TxnStatusEnum.CONFIRMED, TxnStatusEnum.REJECTED):
+            target_id = txn.from_node_id
+        else:
+            target_id = txn.to_node_id
+
+        kind_map = {
+            TxnStatusEnum.CONFIRMED: (
+                NotificationKindEnum.TXN_CONFIRMED,
+                "Shipment confirmed",
+                f"Invoice {txn.invoice_no} ({txn.qty} units) was accepted by the receiver.",
+            ),
+            TxnStatusEnum.REJECTED: (
+                NotificationKindEnum.TXN_REJECTED,
+                "Shipment rejected",
+                f"Invoice {txn.invoice_no} ({txn.qty} units) was rejected by the receiver."
+                + (f" Reason: {reason_code.value}." if reason_code else ""),
+            ),
+            TxnStatusEnum.CANCELLED: (
+                NotificationKindEnum.TXN_CANCELLED,
+                "Shipment cancelled",
+                f"Invoice {txn.invoice_no} ({txn.qty} units) was cancelled by the sender.",
+            ),
+        }
+        kind, n_title, n_body = kind_map[new_status]
+        await notify(
+            self._db,
+            node_id=target_id,
+            kind=kind,
+            title=n_title,
+            body=n_body,
+            link=f"/dashboard/inventory?txn={txn.txn_id}",
+        )
 
         await self._db.commit()
         return await self._fetch_txn_response(txn.txn_id)
@@ -1146,6 +1198,13 @@ class InventoryService:
         dr.phase1_review_notes = notes
         self._db.add(dr)
         await self._db.flush()
+        await notify(
+            self._db, node_id=dr.node_id,
+            kind=NotificationKindEnum.DESTRUCTION_APPROVED,
+            title="Destruction approved (Phase 1)",
+            body=f"Batch {batch.batch_no} · {dr.qty_to_destroy} units approved for destruction. Upload the destruction certificate to proceed.",
+            link=f"/dashboard/inventory?tab=destructions&id={dr.destruction_id}",
+        )
         return self._to_destruction_response(dr, batch, drug)
 
     async def reject_destruction_phase1(
@@ -1165,6 +1224,14 @@ class InventoryService:
         dr.phase1_review_notes = notes
         self._db.add(dr)
         await self._db.flush()
+        await notify(
+            self._db, node_id=dr.node_id,
+            kind=NotificationKindEnum.DESTRUCTION_REJECTED,
+            title="Destruction rejected",
+            body=f"Batch {batch.batch_no} destruction request was rejected by the inspector."
+                 + (f" Notes: {notes}" if notes else ""),
+            link=f"/dashboard/inventory?tab=destructions&id={dr.destruction_id}",
+        )
         return self._to_destruction_response(dr, batch, drug)
 
     # ── Destruction certificate upload ────────────────────────────────────
@@ -1240,6 +1307,13 @@ class InventoryService:
         self._db.add(batch)
         self._db.add(dr)
         await self._db.flush()
+        await notify(
+            self._db, node_id=dr.node_id,
+            kind=NotificationKindEnum.DESTRUCTION_COMPLETED,
+            title="Destruction completed (Phase 2)",
+            body=f"Batch {batch.batch_no} · {dr.qty_to_destroy} units written off. Stock ledger updated.",
+            link=f"/dashboard/inventory?tab=destructions&id={dr.destruction_id}",
+        )
         return self._to_destruction_response(dr, batch, drug)
 
     async def reject_destruction_phase2(
@@ -1267,6 +1341,14 @@ class InventoryService:
         dr.phase2_review_notes = notes
         self._db.add(dr)
         await self._db.flush()
+        await notify(
+            self._db, node_id=dr.node_id,
+            kind=NotificationKindEnum.DESTRUCTION_DOC_REJECTED,
+            title="Destruction certificate rejected",
+            body=f"Batch {batch.batch_no}: the inspector rejected the destruction certificate. Re-upload to continue."
+                 + (f" Notes: {notes}" if notes else ""),
+            link=f"/dashboard/inventory?tab=destructions&id={dr.destruction_id}",
+        )
         return self._to_destruction_response(dr, batch, drug)
 
     # ── Destruction helpers ───────────────────────────────────────────────
