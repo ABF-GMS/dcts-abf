@@ -287,10 +287,45 @@ Give MANUFACTURER and CF_AGENT firms a real dashboard (not just a profile card),
 | `backend/main.py` | Register notifications router |
 | `backend/alembic/versions/c9d0e1f2a3b4_notifications.py` | Migration: table + enum + index |
 
-### Frontend ⏳ (next)
-- Rebuild `/dashboard` with per-drug stock, pending-ack alerts, totals tiles.
-- New `/dashboard/summary` route with drug + date filter bar.
-- Bell icon in header with unread badge, dropdown, mark-read.
+### Frontend ✅
+
+#### Notification bell
+- **New component** `frontend/components/NotificationBell.tsx`.
+  - Lightweight unread-count poll every 30 s (runs even when dropdown is closed).
+  - Full notification list fetched only when the dropdown is open.
+  - Icon + tint per `NotificationKind` (Truck for txn, FileBadge for renewal, etc.).
+  - Click row → marks single notification read + navigates to its `link`.
+  - "Mark all read" action.
+  - Click-outside + Esc to close.
+- Wired into **both** layouts:
+  - `app/dashboard/page.tsx` header (only visible when firm is `APPROVED`).
+  - `app/admin/layout.tsx` — new top bar above the page content.
+
+#### Firm dashboard widgets
+- **New `DashboardOverview` component** in `app/dashboard/page.tsx`:
+  - 4 KPI tiles: stock on hand, pending ACKs (in + out), txns (30 d), license expiry (with traffic-light colour).
+  - Expiry/expired-stock alert banner when relevant.
+  - Per-drug stock table grouped by molecule with schedule-class badge.
+- Existing license-renewal + recent-transactions cards retained.
+- Inventory + Stock-summary launch cards in a 2-column layout below.
+
+#### Stock summary page
+- **New route** `app/dashboard/summary/page.tsx`:
+  - Drug dropdown (sourced from `/me/dashboard` per-drug list) + from/to date filters.
+  - 4 sections: in-transit (in / out), accepted (in), returns (in / out), destructions.
+  - Destructions broken out by status with status-coloured badges.
+
+#### Types
+- `types/index.ts` — added `NotificationKind`, `NotificationItem`, `NotificationListResponse`, `FirmDashboard`, `FirmSummary`, `FirmSummaryBucket`.
+
+#### Files added/changed (frontend)
+| File | Change |
+|---|---|
+| `frontend/components/NotificationBell.tsx` | New self-contained bell component |
+| `frontend/app/dashboard/page.tsx` | Bell in header + `DashboardOverview` + summary launch card |
+| `frontend/app/dashboard/summary/page.tsx` | New summary page |
+| `frontend/app/admin/layout.tsx` | New top bar with bell |
+| `frontend/types/index.ts` | New notification + firm dashboard / summary types |
 
 ---
 

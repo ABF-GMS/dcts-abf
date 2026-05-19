@@ -18,6 +18,7 @@ import {
 } from "lucide-react"
 import { useAuthStore } from "@/store/auth"
 import { Button } from "@/components/ui/button"
+import { NotificationBell } from "@/components/NotificationBell"
 
 const SIDEBAR_KEY = "admin_sidebar_collapsed"
 
@@ -159,7 +160,12 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         </div>
       </aside>
 
-      <main className="flex-1 overflow-auto">{children}</main>
+      <main className="flex-1 overflow-auto flex flex-col">
+        <div className="sticky top-0 z-20 bg-white/80 backdrop-blur border-b border-gray-200 h-12 flex items-center justify-end px-4">
+          <NotificationBell />
+        </div>
+        <div className="flex-1">{children}</div>
+      </main>
     </div>
   )
 }

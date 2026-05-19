@@ -267,6 +267,88 @@ export interface DistrictListResponse {
   total: number
 }
 
+// ─── Notifications ──────────────────────────────────────────────────────────
+
+export type NotificationKind =
+  | "TXN_RECEIVED"
+  | "TXN_CONFIRMED"
+  | "TXN_REJECTED"
+  | "TXN_CANCELLED"
+  | "DESTRUCTION_APPROVED"
+  | "DESTRUCTION_REJECTED"
+  | "DESTRUCTION_COMPLETED"
+  | "DESTRUCTION_DOC_REJECTED"
+  | "RENEWAL_APPROVED"
+  | "RENEWAL_REJECTED"
+  | "FIRM_APPROVED"
+  | "FIRM_REJECTED"
+
+export interface NotificationItem {
+  notification_id: string
+  kind: NotificationKind
+  title: string
+  body: string
+  link: string | null
+  is_read: boolean
+  created_at: string
+}
+
+export interface NotificationListResponse {
+  items: NotificationItem[]
+  total: number
+  unread: number
+}
+
+// ─── Firm dashboard / summary ──────────────────────────────────────────────
+
+export interface FirmDashboardStockByDrug {
+  drug_code: string
+  generic_name: string
+  schedule_class: ScheduleClass
+  qty: number
+}
+
+export interface FirmDashboard {
+  stock: {
+    total_qty_in_hand: number
+    distinct_batches: number
+    expiring_soon_batches: number
+    expired_in_hand_batches: number
+    by_drug: FirmDashboardStockByDrug[]
+  }
+  transactions: {
+    total: number
+    outbound_30d: number
+    inbound_30d: number
+  }
+  pending: {
+    inbound_acks: number
+    outbound_acks: number
+  }
+  license: {
+    validity: string | null
+    days_to_expiry: number | null
+    pending_renewals: number
+  }
+}
+
+export interface FirmSummaryBucket {
+  count: number
+  qty: number
+}
+
+export interface FirmSummary {
+  in_transit: { outbound: FirmSummaryBucket; inbound: FirmSummaryBucket }
+  accepted: { inbound: FirmSummaryBucket }
+  returns: { outbound: FirmSummaryBucket; inbound: FirmSummaryBucket }
+  destructions: Record<string, FirmSummaryBucket>
+  filters: {
+    drug_code: string | null
+    from: string | null
+    to: string | null
+  }
+}
+
 // ─── License renewal ───────────────────────────────────────────────────────
 
 export type LicenseRenewalStatus = "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED"

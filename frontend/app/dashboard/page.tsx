@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import axios from "axios"
 import { toast } from "sonner"
-import { Clock, CheckCircle2, XCircle, LogOut, Shield, RefreshCw, Boxes, ArrowLeftRight, FileBadge, Upload, ExternalLink } from "lucide-react"
+import { Clock, CheckCircle2, XCircle, LogOut, Shield, RefreshCw, Boxes, ArrowLeftRight, FileBadge, Upload, ExternalLink, Package, TrendingUp, AlertTriangle, Inbox, BarChart3 } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -15,9 +15,10 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Separator } from "@/components/ui/separator"
 import { useAuthStore } from "@/store/auth"
+import { NotificationBell } from "@/components/NotificationBell"
 import { api, apiGet, apiPost } from "@/lib/api"
 import type {
-  FirmProfile, LicenseRenewalListResponse, LicenseRenewalRequest, LicenseRenewalStatus,
+  FirmDashboard, FirmProfile, LicenseRenewalListResponse, LicenseRenewalRequest, LicenseRenewalStatus,
   NodeStatus, RecentTransaction, TxnStatus, TxnType,
 } from "@/types"
 
@@ -458,6 +459,154 @@ function StatusBanner({ status, rejectionReason }: { status: NodeStatus; rejecti
   )
 }
 
+// ─── Dashboard overview (manu + C&F) ─────────────────────────────────────────
+
+function KpiTile({
+  label, value, sub, Icon, accent,
+}: {
+  label: string
+  value: string | number
+  sub?: string
+  Icon: typeof Package
+  accent: string
+}) {
+  return (
+    <Card>
+      <CardContent className="p-4 flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-xs text-muted-foreground truncate">{label}</p>
+          <p className="text-2xl font-bold mt-0.5 leading-none">{value}</p>
+          {sub && <p className="text-[11px] text-muted-foreground mt-1.5 truncate">{sub}</p>}
+        </div>
+        <div className={`shrink-0 w-9 h-9 rounded-lg flex items-center justify-center ${accent}`}>
+          <Icon className="w-4 h-4" />
+        </div>
+      </CardContent>
+    </Card>
+  )
+}
+
+function DashboardOverview() {
+  const { data, isLoading } = useQuery<FirmDashboard>({
+    queryKey: ["firm-dashboard"],
+    queryFn: () => apiGet<FirmDashboard>("/v1/firms/me/dashboard"),
+  })
+
+  if (isLoading || !data) {
+    return (
+      <Card>
+        <CardContent className="flex items-center justify-center py-10">
+          <RefreshCw className="h-4 w-4 animate-spin text-muted-foreground" />
+        </CardContent>
+      </Card>
+    )
+  }
+
+  const expiryAccent = (() => {
+    const d = data.license.days_to_expiry
+    if (d === null) return "bg-slate-100 text-slate-600"
+    if (d < 0) return "bg-red-100 text-red-700"
+    if (d <= 30) return "bg-red-100 text-red-700"
+    if (d <= 90) return "bg-amber-100 text-amber-700"
+    return "bg-green-100 text-green-700"
+  })()
+  const expirySub = data.license.days_to_expiry === null
+    ? "—"
+    : data.license.days_to_expiry < 0
+      ? `Expired ${-data.license.days_to_expiry}d ago`
+      : `${data.license.days_to_expiry}d remaining`
+
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <KpiTile
+          label="Stock on hand"
+          value={data.stock.total_qty_in_hand.toLocaleString("en-IN")}
+          sub={`${data.stock.distinct_batches} batch${data.stock.distinct_batches === 1 ? "" : "es"}`}
+          Icon={Package}
+          accent="bg-slate-100 text-slate-700"
+        />
+        <KpiTile
+          label="Pending ACKs"
+          value={data.pending.inbound_acks + data.pending.outbound_acks}
+          sub={`${data.pending.inbound_acks} inbound · ${data.pending.outbound_acks} outbound`}
+          Icon={Inbox}
+          accent={data.pending.inbound_acks > 0 ? "bg-blue-100 text-blue-700" : "bg-slate-100 text-slate-700"}
+        />
+        <KpiTile
+          label="Txns (30d)"
+          value={data.transactions.outbound_30d + data.transactions.inbound_30d}
+          sub={`${data.transactions.outbound_30d} out · ${data.transactions.inbound_30d} in`}
+          Icon={TrendingUp}
+          accent="bg-violet-100 text-violet-700"
+        />
+        <KpiTile
+          label="License expiry"
+          value={data.license.validity ? new Date(data.license.validity).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : "—"}
+          sub={expirySub}
+          Icon={FileBadge}
+          accent={expiryAccent}
+        />
+      </div>
+
+      {(data.stock.expiring_soon_batches > 0 || data.stock.expired_in_hand_batches > 0) && (
+        <Card className="border-amber-200 bg-amber-50">
+          <CardContent className="p-3 flex items-start gap-3">
+            <AlertTriangle className="h-4 w-4 text-amber-700 mt-0.5 shrink-0" />
+            <div className="text-xs text-amber-900 leading-relaxed">
+              {data.stock.expired_in_hand_batches > 0 && (
+                <span className="font-medium">
+                  {data.stock.expired_in_hand_batches} expired batch{data.stock.expired_in_hand_batches === 1 ? "" : "es"} still in hand.{" "}
+                </span>
+              )}
+              {data.stock.expiring_soon_batches > 0 && (
+                <span>
+                  {data.stock.expiring_soon_batches} batch{data.stock.expiring_soon_batches === 1 ? "" : "es"} expiring within 30 days.
+                </span>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base">Stock by drug</CardTitle>
+          <CardDescription>Current quantity on hand, grouped by molecule</CardDescription>
+        </CardHeader>
+        <CardContent className="p-0">
+          {data.stock.by_drug.length === 0 ? (
+            <div className="px-5 py-8 text-center text-xs text-muted-foreground">No stock on hand.</div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="border-b bg-slate-50">
+                  <tr>
+                    <th className="px-4 py-2 text-left text-xs font-medium text-muted-foreground uppercase tracking-wide">Drug</th>
+                    <th className="px-4 py-2 text-left text-xs font-medium text-muted-foreground uppercase tracking-wide">Code</th>
+                    <th className="px-4 py-2 text-left text-xs font-medium text-muted-foreground uppercase tracking-wide">Sch.</th>
+                    <th className="px-4 py-2 text-right text-xs font-medium text-muted-foreground uppercase tracking-wide">Qty</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {data.stock.by_drug.map((d) => (
+                    <tr key={d.drug_code} className="hover:bg-slate-50">
+                      <td className="px-4 py-2 font-medium">{d.generic_name}</td>
+                      <td className="px-4 py-2 text-xs text-muted-foreground">{d.drug_code}</td>
+                      <td className="px-4 py-2"><Badge variant="outline" className="text-[10px]">{d.schedule_class}</Badge></td>
+                      <td className="px-4 py-2 text-right font-mono">{d.qty.toLocaleString("en-IN")}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  )
+}
+
 // ─── Field row ────────────────────────────────────────────────────────────────
 
 function Field({ label, value }: { label: string; value?: string | null }) {
@@ -529,8 +678,9 @@ export default function DashboardPage() {
             <span className="font-semibold text-sm">DCTS</span>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2">
             <StatusBadge status={profile.status} />
+            {profile.status === "APPROVED" && <NotificationBell />}
             <Button
               variant="ghost"
               size="sm"
@@ -558,28 +708,51 @@ export default function DashboardPage() {
         {/* Status banner */}
         <StatusBanner status={profile.status} rejectionReason={profile.rejection_reason} />
 
-        {/* Inventory entry point — only when approved */}
+        {/* Dashboard overview — only when approved */}
+        {profile.status === "APPROVED" && <DashboardOverview />}
+
+        {/* Inventory + summary entry points — only when approved */}
         {profile.status === "APPROVED" && (
-          <Card>
-            <CardContent className="p-5 flex items-center justify-between gap-4">
-              <div className="flex items-start gap-3">
-                <div className="w-9 h-9 rounded-lg bg-slate-900 flex items-center justify-center shrink-0">
-                  <Boxes className="w-4 h-4 text-white" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Card>
+              <CardContent className="p-5 flex items-center justify-between gap-4">
+                <div className="flex items-start gap-3">
+                  <div className="w-9 h-9 rounded-lg bg-slate-900 flex items-center justify-center shrink-0">
+                    <Boxes className="w-4 h-4 text-white" />
+                  </div>
+                  <div>
+                    <p className="font-medium text-sm">Inventory</p>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      {profile.node_type === "MANUFACTURER"
+                        ? "Register batches, dispatch, and track stock."
+                        : "Receive shipments, return stock, track holdings."}
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <p className="font-medium text-sm">Inventory</p>
-                  <p className="text-xs text-muted-foreground mt-0.5">
-                    {profile.node_type === "MANUFACTURER"
-                      ? "Register batches, dispatch to C&F agents, and track stock."
-                      : "Receive shipments, return stock, and track holdings."}
-                  </p>
+                <Link href="/dashboard/inventory">
+                  <Button size="sm">Open</Button>
+                </Link>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent className="p-5 flex items-center justify-between gap-4">
+                <div className="flex items-start gap-3">
+                  <div className="w-9 h-9 rounded-lg bg-violet-600 flex items-center justify-center shrink-0">
+                    <BarChart3 className="w-4 h-4 text-white" />
+                  </div>
+                  <div>
+                    <p className="font-medium text-sm">Stock summary</p>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      In-transit, accepted, returns and destructions — with drug + date filters.
+                    </p>
+                  </div>
                 </div>
-              </div>
-              <Link href="/dashboard/inventory">
-                <Button size="sm">Open</Button>
-              </Link>
-            </CardContent>
-          </Card>
+                <Link href="/dashboard/summary">
+                  <Button size="sm" variant="outline">View</Button>
+                </Link>
+              </CardContent>
+            </Card>
+          </div>
         )}
 
         {/* License renewal — only when approved */}
