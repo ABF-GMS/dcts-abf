@@ -22,6 +22,7 @@ from .transaction_acknowledgement import TransactionAcknowledgement
 from .stock_ledger import StockLedger
 from .stock_destruction import StockDestruction
 from .license_renewal import LicenseRenewalRequest
+from .geography_district import GeographyDistrict
 from .audit_log import AuditLog
 
 __all__ = [
@@ -48,5 +49,6 @@ __all__ = [
     "StockLedger",
     "StockDestruction",
     "LicenseRenewalRequest",
+    "GeographyDistrict",
     "AuditLog",
 ]

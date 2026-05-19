@@ -252,6 +252,21 @@ export type DestructionStatus =
   | "COMPLETED"    // Phase 2 approved — stock written off
   | "DOC_REJECTED" // Phase 2 rejected — manufacturer re-uploads
 
+// ─── Geography master ──────────────────────────────────────────────────────
+
+export interface GeographyDistrict {
+  district_id: string
+  state: string
+  name: string
+  is_active: boolean
+  created_at: string
+}
+
+export interface DistrictListResponse {
+  items: GeographyDistrict[]
+  total: number
+}
+
 // ─── License renewal ───────────────────────────────────────────────────────
 
 export type LicenseRenewalStatus = "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED"

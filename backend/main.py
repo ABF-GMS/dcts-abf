@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 
 from core.cognito import get_verifier
 from core.config import get_settings
-from routers import admin, auth, firms, inspector, inventory
+from routers import admin, auth, firms, geography, inspector, inventory
 
 settings = get_settings()
 
@@ -158,6 +158,8 @@ app.include_router(auth.router,         prefix=PREFIX)
 app.include_router(firms.router,        prefix=PREFIX)
 app.include_router(inspector.router,    prefix=PREFIX)
 app.include_router(inventory.router,    prefix=PREFIX)
+app.include_router(geography.public_router, prefix=PREFIX)
+app.include_router(geography.admin_router,  prefix=PREFIX)
 app.include_router(admin.router,        prefix=PREFIX)
 
 
