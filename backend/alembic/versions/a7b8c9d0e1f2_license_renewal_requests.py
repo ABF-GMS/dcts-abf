@@ -1,24 +1,28 @@
 """license renewal requests — table + enum
 
 Revision ID: a7b8c9d0e1f2
-Revises: f3c4a8d72516
+Revises: e5a1b2c3d4f6
 Create Date: 2026-05-18
 """
 from typing import Sequence, Union
 
 from alembic import op
 import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
 
 
 revision: str = "a7b8c9d0e1f2"
-down_revision: Union[str, Sequence[str], None] = "f3c4a8d72516"
+down_revision: Union[str, Sequence[str], None] = "e5a1b2c3d4f6"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
 
-_STATUS_ENUM = sa.Enum(
+# create_type=False so op.create_table won't try to re-create the type via the
+# before_create event. We create it explicitly in upgrade() with checkfirst=True.
+_STATUS_ENUM = postgresql.ENUM(
     "PENDING", "APPROVED", "REJECTED", "CANCELLED",
     name="license_renewal_status_enum",
+    create_type=False,
 )
 
 
@@ -44,11 +48,7 @@ def upgrade() -> None:
         sa.Column("old_license_validity",  sa.Date,        nullable=False),
         sa.Column("old_doc_s3_key",        sa.Text,        nullable=True),
 
-        sa.Column(
-            "status",
-            sa.Enum(name="license_renewal_status_enum", create_type=False),
-            nullable=False, server_default="PENDING",
-        ),
+        sa.Column("status", _STATUS_ENUM, nullable=False, server_default="PENDING"),
 
         sa.Column("submitted_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("submitted_ip", sa.String(45), nullable=False),
