@@ -215,6 +215,7 @@ export default function AdminGeographyPage() {
             <table className="w-full text-sm">
               <thead className="border-b bg-slate-50">
                 <tr>
+                  <th className="px-3 py-2.5 text-left text-xs font-medium text-muted-foreground uppercase tracking-wide w-10">#</th>
                   <th className="px-3 py-2.5 text-left text-xs font-medium text-muted-foreground uppercase tracking-wide">District</th>
                   <th className="px-3 py-2.5 text-left text-xs font-medium text-muted-foreground uppercase tracking-wide">State</th>
                   <th className="px-3 py-2.5 text-left text-xs font-medium text-muted-foreground uppercase tracking-wide">Status</th>
@@ -223,8 +224,9 @@ export default function AdminGeographyPage() {
                 </tr>
               </thead>
               <tbody className="divide-y">
-                {filtered.map((d) => (
+                {filtered.map((d, i) => (
                   <tr key={d.district_id} className="hover:bg-slate-50">
+                    <td className="px-3 py-2.5 text-xs text-muted-foreground">{i + 1}</td>
                     <td className="px-3 py-2.5 font-medium">{d.name}</td>
                     <td className="px-3 py-2.5 text-muted-foreground">{d.state}</td>
                     <td className="px-3 py-2.5">
