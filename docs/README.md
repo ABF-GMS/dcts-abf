@@ -13,6 +13,7 @@ Pick the document that matches what you need:
 | **[TECHNICAL.md](./TECHNICAL.md)** | Engineers | Architecture, tech stack, data model, every API endpoint, how to run and migrate the system. |
 | **[CREDENTIALS.md](./CREDENTIALS.md)** | Team members who need to sign in | Working logins for the Admin and Inspector accounts. **Sensitive — do not share externally.** |
 | **[WAVE-6-DASHBOARD-NOTIFICATIONS.md](./WAVE-6-DASHBOARD-NOTIFICATIONS.md)** | Engineers, PMs | Firm dashboard endpoint, stock summary page, in-app notification bell — shipped 2026-05-19. |
+| **[BACKLOG.md](./BACKLOG.md)** | Engineers, PMs | Living list of pending requirements + notification triggers (wired vs backlog). |
 
 ---
 
