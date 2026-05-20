@@ -5,18 +5,17 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import {
-  Tooltip, ResponsiveContainer,
-  AreaChart, Area,
+  ResponsiveContainer,
   PieChart, Pie, Cell,
 } from "recharts"
 import {
   AlertTriangle, Clock, AlertCircle, Pill, Building2, ChevronRight,
-  Search, Shield, FileWarning, FileBadge, Trash2, TrendingUp, TrendingDown,
-  Activity, ShieldAlert, Receipt, X, Users, RefreshCw,
+  Search, Shield, FileWarning, FileBadge, Trash2,
+  ShieldAlert, Receipt, X, Users, RefreshCw,
 } from "lucide-react"
 import { apiGet } from "@/lib/api"
 import type {
-  AdminDashboard, AdminAlerts, AdminPulse, AdminEnrolledStats,
+  AdminDashboard, AdminAlerts, AdminEnrolledStats,
   FirmListItem, FirmListResponse,
   RecentTransaction, TxnStatus, TxnType,
   AdminSearchResponse,
@@ -296,68 +295,6 @@ function ActionCenterCard({
     </div>
   )
   return href && !empty ? <Link href={href}>{body}</Link> : body
-}
-
-// ─── Pulse card ───────────────────────────────────────────────────────────────
-
-function PulseCard({ pulse }: { pulse: AdminPulse | undefined }) {
-  if (!pulse) {
-    return (
-      <div className="bg-white rounded-xl border border-gray-200 p-5">
-        <Skeleton className="h-32" />
-      </div>
-    )
-  }
-  const delta = pulse.txns_24h - pulse.txns_24h_prev
-  const pct = pulse.txns_24h_prev > 0 ? Math.round((delta / pulse.txns_24h_prev) * 100) : null
-  const up = delta >= 0
-  return (
-    <div className="bg-white rounded-xl border border-gray-200 p-5">
-      <div className="flex items-center gap-2 mb-3">
-        <Activity className="h-4 w-4 text-emerald-600" />
-        <SectionTitle>Pulse</SectionTitle>
-      </div>
-      <div className="flex items-end justify-between gap-4 mb-2">
-        <div>
-          <p className="text-3xl font-bold text-gray-900 tabular-nums leading-none">{fmt(pulse.txns_24h)}</p>
-          <p className="text-xs text-gray-500 mt-1.5">transactions · last 24h</p>
-        </div>
-        {pct !== null && (
-          <div className={`flex items-center gap-1 text-xs font-medium ${up ? "text-emerald-700" : "text-red-700"}`}>
-            {up ? <TrendingUp className="h-3.5 w-3.5" /> : <TrendingDown className="h-3.5 w-3.5" />}
-            <span>{up ? "+" : ""}{pct}% vs prev 24h</span>
-          </div>
-        )}
-        {pct === null && (
-          <div className="text-xs text-gray-400">no prior data</div>
-        )}
-      </div>
-      <ResponsiveContainer width="100%" height={64}>
-        <AreaChart data={pulse.hourly} margin={{ left: 0, right: 0, top: 6, bottom: 0 }}>
-          <defs>
-            <linearGradient id="pulseGrad" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#10b981" stopOpacity={0.45} />
-              <stop offset="100%" stopColor="#10b981" stopOpacity={0} />
-            </linearGradient>
-          </defs>
-          <Tooltip
-            content={({ active, payload }: any) => {
-              if (!active || !payload?.length) return null
-              const p = payload[0].payload
-              const hr = new Date(p.hour)
-              return (
-                <div className="bg-white border border-gray-200 rounded px-2 py-1 shadow text-[11px]">
-                  <p className="text-gray-700">{hr.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}</p>
-                  <p className="text-gray-500">{p.count} txns</p>
-                </div>
-              )
-            }}
-          />
-          <Area type="monotone" dataKey="count" stroke="#10b981" strokeWidth={1.5} fill="url(#pulseGrad)" />
-        </AreaChart>
-      </ResponsiveContainer>
-    </div>
-  )
 }
 
 // ─── Compliance Watch card ────────────────────────────────────────────────────
@@ -868,17 +805,10 @@ export default function AdminDashboardPage() {
         </div>
       </div>
 
-      {/* ── Pulse + Compliance + Firm Mix ────────────────────────────────── */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        <PulseCard pulse={data?.pulse} />
+      {/* ── Compliance + Firm Mix ────────────────────────────────────────── */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <ComplianceWatchCard alerts={data?.alerts} />
         <FirmMixCard enrolled={data?.enrolled} />
-      </div>
-
-      {/* ── Recent transactions + Firms ──────────────────────────────────── */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <RecentTransactionsWidget initialStatus={initialRecentStatus} initialSince={initialRecentSince} />
-        <FirmListWidget />
       </div>
 
       {/* ── Drug-wise quantity ───────────────────────────────────────────── */}
@@ -900,6 +830,12 @@ export default function AdminDashboardPage() {
             ))}
           </div>
         )}
+      </div>
+
+      {/* ── Recent transactions + Firms ──────────────────────────────────── */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <RecentTransactionsWidget initialStatus={initialRecentStatus} initialSince={initialRecentSince} />
+        <FirmListWidget />
       </div>
 
     </div>
