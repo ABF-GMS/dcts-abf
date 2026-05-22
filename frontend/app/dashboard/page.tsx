@@ -1,12 +1,11 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useRef, useState } from "react"
 import Link from "next/link"
-import { useRouter } from "next/navigation"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import axios from "axios"
 import { toast } from "sonner"
-import { Clock, CheckCircle2, XCircle, LogOut, Shield, RefreshCw, Boxes, ArrowLeftRight, FileBadge, Upload, ExternalLink, Package, TrendingUp, AlertTriangle, Inbox, BarChart3 } from "lucide-react"
+import { Clock, CheckCircle2, XCircle, RefreshCw, Boxes, ArrowLeftRight, FileBadge, Upload, ExternalLink, Package, TrendingUp, AlertTriangle, Inbox, BarChart3 } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -15,10 +14,9 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Separator } from "@/components/ui/separator"
 import { useAuthStore } from "@/store/auth"
-import { NotificationBell } from "@/components/NotificationBell"
 import { api, apiGet, apiPost } from "@/lib/api"
 import type {
-  FirmDashboard, FirmProfile, LicenseRenewalListResponse, LicenseRenewalRequest, LicenseRenewalStatus,
+  FirmDashboard, FirmProfile, LicenseRenewalListResponse, LicenseRenewalStatus,
   NodeStatus, RecentTransaction, TxnStatus, TxnType,
 } from "@/types"
 
@@ -46,8 +44,6 @@ function timeAgo(iso: string): string {
   const d = Math.floor(h / 24)
   return `${d}d ago`
 }
-
-// ─── License renewal ──────────────────────────────────────────────────────────
 
 const RENEWAL_STATUS_STYLE: Record<LicenseRenewalStatus, string> = {
   PENDING: "bg-amber-100 text-amber-800",
@@ -203,7 +199,7 @@ function RenewalDocLink({ s3Key, label }: { s3Key: string | null; label: string 
   )
 }
 
-function LicenseRenewalCard({ profile }: { profile: FirmProfile }) {
+export function LicenseRenewalCard({ profile }: { profile: FirmProfile }) {
   const queryClient = useQueryClient()
   const [showModal, setShowModal] = useState(false)
 
@@ -323,9 +319,9 @@ function LicenseRenewalCard({ profile }: { profile: FirmProfile }) {
   )
 }
 
-function RecentTransactionsCard({ ownNodeId }: { ownNodeId: string }) {
+function RecentTransactionsCard() {
   const { data, isLoading } = useQuery<{ items: RecentTransaction[] }>({
-    queryKey: ["firm-recent-txns", ownNodeId],
+    queryKey: ["firm-recent-txns"],
     queryFn: () => apiGet("/v1/firms/me/recent-transactions?limit=5"),
   })
   const items = data?.items ?? []
@@ -337,7 +333,9 @@ function RecentTransactionsCard({ ownNodeId }: { ownNodeId: string }) {
           <ArrowLeftRight className="h-4 w-4 text-slate-600" />
           <CardTitle className="text-base">Recent transactions</CardTitle>
         </div>
-        <span className="text-xs text-muted-foreground">last 5</span>
+        <Link href="/dashboard/transactions" className="text-xs text-violet-700 hover:underline">
+          View all
+        </Link>
       </CardHeader>
       <CardContent>
         {isLoading ? (
@@ -377,33 +375,6 @@ function RecentTransactionsCard({ ownNodeId }: { ownNodeId: string }) {
   )
 }
 
-// ─── Status helpers ───────────────────────────────────────────────────────────
-
-function StatusBadge({ status }: { status: NodeStatus }) {
-  if (status === "APPROVED") {
-    return (
-      <Badge className="bg-green-100 text-green-800 hover:bg-green-100 gap-1">
-        <CheckCircle2 className="h-3 w-3" />
-        Approved
-      </Badge>
-    )
-  }
-  if (status === "REJECTED") {
-    return (
-      <Badge variant="destructive" className="gap-1">
-        <XCircle className="h-3 w-3" />
-        Rejected
-      </Badge>
-    )
-  }
-  return (
-    <Badge variant="secondary" className="gap-1">
-      <Clock className="h-3 w-3" />
-      Pending review
-    </Badge>
-  )
-}
-
 function StatusBanner({ status, rejectionReason }: { status: NodeStatus; rejectionReason?: string | null }) {
   if (status === "PENDING") {
     return (
@@ -413,7 +384,7 @@ function StatusBanner({ status, rejectionReason }: { status: NodeStatus; rejecti
           <p className="font-medium text-amber-900">Registration under review</p>
           <p className="text-sm text-amber-700 mt-1">
             Your application has been received and is being reviewed by a Drug
-            Inspector. This typically takes 1–3 working days. You'll receive an
+            Inspector. This typically takes 1–3 working days. You&apos;ll receive an
             email once a decision is made.
           </p>
         </div>
@@ -459,8 +430,6 @@ function StatusBanner({ status, rejectionReason }: { status: NodeStatus; rejecti
   )
 }
 
-// ─── Dashboard overview (manu + C&F) ─────────────────────────────────────────
-
 function KpiTile({
   label, value, sub, Icon, accent,
 }: {
@@ -486,7 +455,7 @@ function KpiTile({
   )
 }
 
-function DashboardOverview() {
+function DashboardOverview({ profile }: { profile: FirmProfile }) {
   const { data, isLoading } = useQuery<FirmDashboard>({
     queryKey: ["firm-dashboard"],
     queryFn: () => apiGet<FirmDashboard>("/v1/firms/me/dashboard"),
@@ -516,6 +485,36 @@ function DashboardOverview() {
       ? `Expired ${-data.license.days_to_expiry}d ago`
       : `${data.license.days_to_expiry}d remaining`
 
+  const isMfr = profile.node_type === "MANUFACTURER"
+
+  // Role-aware second KPI
+  const pendingKpi = isMfr
+    ? {
+        label: "Pending outbound ACKs",
+        value: data.pending.outbound_acks,
+        sub: `${data.pending.outbound_acks} dispatch${data.pending.outbound_acks === 1 ? "" : "es"} awaiting receiver`,
+        accent: data.pending.outbound_acks > 0 ? "bg-blue-100 text-blue-700" : "bg-slate-100 text-slate-700",
+      }
+    : {
+        label: "Pending inbound ACKs",
+        value: data.pending.inbound_acks,
+        sub: `${data.pending.inbound_acks} shipment${data.pending.inbound_acks === 1 ? "" : "s"} to accept/reject`,
+        accent: data.pending.inbound_acks > 0 ? "bg-blue-100 text-blue-700" : "bg-slate-100 text-slate-700",
+      }
+
+  // Role-aware third KPI
+  const thirdKpi = isMfr
+    ? {
+        label: "Dispatched (30d)",
+        value: data.transactions.outbound_30d,
+        sub: `${data.transactions.inbound_30d} returns received`,
+      }
+    : {
+        label: "Txns (30d)",
+        value: data.transactions.outbound_30d + data.transactions.inbound_30d,
+        sub: `${data.transactions.outbound_30d} out · ${data.transactions.inbound_30d} in`,
+      }
+
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
@@ -527,16 +526,16 @@ function DashboardOverview() {
           accent="bg-slate-100 text-slate-700"
         />
         <KpiTile
-          label="Pending ACKs"
-          value={data.pending.inbound_acks + data.pending.outbound_acks}
-          sub={`${data.pending.inbound_acks} inbound · ${data.pending.outbound_acks} outbound`}
+          label={pendingKpi.label}
+          value={pendingKpi.value}
+          sub={pendingKpi.sub}
           Icon={Inbox}
-          accent={data.pending.inbound_acks > 0 ? "bg-blue-100 text-blue-700" : "bg-slate-100 text-slate-700"}
+          accent={pendingKpi.accent}
         />
         <KpiTile
-          label="Txns (30d)"
-          value={data.transactions.outbound_30d + data.transactions.inbound_30d}
-          sub={`${data.transactions.outbound_30d} out · ${data.transactions.inbound_30d} in`}
+          label={thirdKpi.label}
+          value={thirdKpi.value}
+          sub={thirdKpi.sub}
           Icon={TrendingUp}
           accent="bg-violet-100 text-violet-700"
         />
@@ -607,8 +606,6 @@ function DashboardOverview() {
   )
 }
 
-// ─── Field row ────────────────────────────────────────────────────────────────
-
 function Field({ label, value }: { label: string; value?: string | null }) {
   return (
     <div className="space-y-0.5">
@@ -618,233 +615,152 @@ function Field({ label, value }: { label: string; value?: string | null }) {
   )
 }
 
-// ─── Main page ────────────────────────────────────────────────────────────────
-
 export default function DashboardPage() {
-  const router = useRouter()
-  const { signOut, accessToken, isHydrated } = useAuthStore()
+  const { profile } = useAuthStore()
 
-  const {
-    data: profile,
-    isLoading,
-    error,
-    refetch,
-  } = useQuery<FirmProfile>({
-    queryKey: ["firm-profile"],
-    queryFn: () => apiGet<FirmProfile>("/v1/firms/me"),
-    enabled: isHydrated && !!accessToken,
-  })
+  // Layout has already gated on profile presence + non-admin; this is defensive
+  if (!profile) return null
 
-  // If auth store has no token after hydration, kick to sign-in
-  useEffect(() => {
-    if (isHydrated && !accessToken) {
-      router.replace("/sign-in")
-    }
-  }, [isHydrated, accessToken, router])
-
-  const handleSignOut = () => {
-    signOut()
-    router.replace("/sign-in")
-  }
-
-  if (!isHydrated || isLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <RefreshCw className="h-6 w-6 animate-spin text-muted-foreground" />
-      </div>
-    )
-  }
-
-  if (error || !profile) {
-    return (
-      <div className="min-h-screen flex flex-col items-center justify-center gap-4">
-        <p className="text-muted-foreground">Failed to load profile.</p>
-        <Button variant="outline" onClick={() => refetch()}>
-          Try again
-        </Button>
-      </div>
-    )
-  }
+  const isMfr = profile.node_type === "MANUFACTURER"
 
   return (
-    <div className="min-h-screen bg-slate-50">
-      {/* Top bar */}
-      <header className="sticky top-0 z-10 border-b bg-white/80 backdrop-blur">
-        <div className="max-w-4xl mx-auto px-4 h-14 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="w-7 h-7 rounded-lg bg-slate-900 flex items-center justify-center">
-              <Shield className="w-3.5 h-3.5 text-white" />
-            </div>
-            <span className="font-semibold text-sm">DCTS</span>
-          </div>
+    <div className="max-w-5xl mx-auto px-4 py-6 space-y-6">
+      <div>
+        <h1 className="text-xl font-bold">{profile.trade_name}</h1>
+        <p className="text-sm text-muted-foreground mt-0.5">
+          {isMfr ? "Manufacturer" : "C&F Agent"} ·{" "}
+          {profile.ufid ?? <span className="italic">UFID pending approval</span>}
+        </p>
+      </div>
 
-          <div className="flex items-center gap-2">
-            <StatusBadge status={profile.status} />
-            {profile.status === "APPROVED" && <NotificationBell />}
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={handleSignOut}
-              className="text-muted-foreground"
-            >
-              <LogOut className="h-4 w-4 mr-1.5" />
-              Sign out
-            </Button>
-          </div>
-        </div>
-      </header>
+      <StatusBanner status={profile.status} rejectionReason={profile.rejection_reason} />
 
-      {/* Content */}
-      <main className="max-w-4xl mx-auto px-4 py-8 space-y-6">
-        {/* Page title */}
-        <div>
-          <h1 className="text-xl font-bold">{profile.trade_name}</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">
-            {profile.node_type === "MANUFACTURER" ? "Manufacturer" : "C&F Agent"} ·{" "}
-            {profile.ufid ?? <span className="italic">UFID pending approval</span>}
-          </p>
-        </div>
+      {profile.status === "APPROVED" && <DashboardOverview profile={profile} />}
 
-        {/* Status banner */}
-        <StatusBanner status={profile.status} rejectionReason={profile.rejection_reason} />
-
-        {/* Dashboard overview — only when approved */}
-        {profile.status === "APPROVED" && <DashboardOverview />}
-
-        {/* Inventory + summary entry points — only when approved */}
-        {profile.status === "APPROVED" && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Card>
-              <CardContent className="p-5 flex items-center justify-between gap-4">
-                <div className="flex items-start gap-3">
-                  <div className="w-9 h-9 rounded-lg bg-slate-900 flex items-center justify-center shrink-0">
-                    <Boxes className="w-4 h-4 text-white" />
-                  </div>
-                  <div>
-                    <p className="font-medium text-sm">Inventory</p>
-                    <p className="text-xs text-muted-foreground mt-0.5">
-                      {profile.node_type === "MANUFACTURER"
-                        ? "Register batches, dispatch, and track stock."
-                        : "Receive shipments, return stock, track holdings."}
-                    </p>
-                  </div>
+      {profile.status === "APPROVED" && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <Card>
+            <CardContent className="p-5 flex items-center justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-lg bg-slate-900 flex items-center justify-center shrink-0">
+                  <Boxes className="w-4 h-4 text-white" />
                 </div>
-                <Link href="/dashboard/inventory">
-                  <Button size="sm">Open</Button>
-                </Link>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardContent className="p-5 flex items-center justify-between gap-4">
-                <div className="flex items-start gap-3">
-                  <div className="w-9 h-9 rounded-lg bg-violet-600 flex items-center justify-center shrink-0">
-                    <BarChart3 className="w-4 h-4 text-white" />
-                  </div>
-                  <div>
-                    <p className="font-medium text-sm">Stock summary</p>
-                    <p className="text-xs text-muted-foreground mt-0.5">
-                      In-transit, accepted, returns and destructions — with drug + date filters.
-                    </p>
-                  </div>
+                <div>
+                  <p className="font-medium text-sm">Inventory</p>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    {isMfr
+                      ? "Register batches, dispatch, and track stock."
+                      : "Receive shipments, return stock, track holdings."}
+                  </p>
                 </div>
-                <Link href="/dashboard/summary">
-                  <Button size="sm" variant="outline">View</Button>
-                </Link>
-              </CardContent>
-            </Card>
+              </div>
+              <Link href="/dashboard/inventory">
+                <Button size="sm">Open</Button>
+              </Link>
+            </CardContent>
+          </Card>
+          <Card>
+            <CardContent className="p-5 flex items-center justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-lg bg-violet-600 flex items-center justify-center shrink-0">
+                  <BarChart3 className="w-4 h-4 text-white" />
+                </div>
+                <div>
+                  <p className="font-medium text-sm">Stock summary</p>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    In-transit, accepted, returns and destructions — with drug + date filters.
+                  </p>
+                </div>
+              </div>
+              <Link href="/dashboard/summary">
+                <Button size="sm" variant="outline">View</Button>
+              </Link>
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
+      {profile.status === "APPROVED" && <LicenseRenewalCard profile={profile} />}
+
+      {profile.status === "APPROVED" && <RecentTransactionsCard />}
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Firm information</CardTitle>
+          <CardDescription>Details submitted during registration</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-5">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-4">
+            <Field label="UFID" value={profile.ufid ?? "Pending approval"} />
+            <Field label="Trade name" value={profile.trade_name} />
+            <Field label="Legal name" value={profile.legal_name} />
+            <Field label="Drug license no." value={profile.license_no} />
+            <Field label="Issuing authority" value={profile.license_authority} />
+            <Field label="License expiry" value={profile.license_validity ? new Date(profile.license_validity).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "—"} />
+            {profile.cin && <Field label="CIN" value={profile.cin} />}
+            <Field label="GSTIN" value={profile.gstin} />
+            <Field
+              label="Registered on"
+              value={new Date(profile.created_at).toLocaleDateString("en-IN", {
+                day: "numeric",
+                month: "long",
+                year: "numeric",
+              })}
+            />
           </div>
-        )}
 
-        {/* License renewal — only when approved */}
-        {profile.status === "APPROVED" && (
-          <LicenseRenewalCard profile={profile} />
-        )}
+          <Separator />
 
-        {/* Recent transactions — only when approved */}
-        {profile.status === "APPROVED" && (
-          <RecentTransactionsCard ownNodeId={profile.node_id} />
-        )}
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-4">
+            <Field label="Address" value={profile.address} />
+            <Field label="District" value={profile.district} />
+            <Field label="Pincode" value={profile.pincode} />
+            {profile.police_station && (
+              <Field label="Police station" value={profile.police_station} />
+            )}
+          </div>
 
-        {/* Firm details */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Firm information</CardTitle>
-            <CardDescription>Details submitted during registration</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-5">
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-4">
-              <Field label="UFID" value={profile.ufid ?? "Pending approval"} />
-              <Field label="Trade name" value={profile.trade_name} />
-              <Field label="Legal name" value={profile.legal_name} />
-              <Field label="Drug license no." value={profile.license_no} />
-              <Field label="Issuing authority" value={profile.license_authority} />
-              <Field label="License expiry" value={profile.license_validity ? new Date(profile.license_validity).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "—"} />
-              {profile.cin && <Field label="CIN" value={profile.cin} />}
-              <Field label="GSTIN" value={profile.gstin} />
-              <Field
-                label="Registered on"
-                value={new Date(profile.created_at).toLocaleDateString("en-IN", {
-                  day: "numeric",
-                  month: "long",
-                  year: "numeric",
-                })}
-              />
-            </div>
+          <Separator />
 
-            <Separator />
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-4">
+            <Field label="Contact person" value={profile.contact_name} />
+            <Field label="Mobile" value={profile.contact_phone} />
+            <Field label="Email" value={profile.contact_email} />
+          </div>
+        </CardContent>
+      </Card>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-4">
-              <Field label="Address" value={profile.address} />
-              <Field label="District" value={profile.district} />
-              <Field label="Pincode" value={profile.pincode} />
-              {profile.police_station && (
-                <Field label="Police station" value={profile.police_station} />
-              )}
-            </div>
-
-            <Separator />
-
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-4">
-              <Field label="Contact person" value={profile.contact_name} />
-              <Field label="Mobile" value={profile.contact_phone} />
-              <Field label="Email" value={profile.contact_email} />
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Documents */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Documents</CardTitle>
-          </CardHeader>
-          <CardContent className="grid grid-cols-2 gap-4">
-            <div className="flex items-center gap-2">
-              {profile.drug_license_doc ? (
-                <CheckCircle2 className="h-4 w-4 text-green-600 shrink-0" />
-              ) : (
-                <XCircle className="h-4 w-4 text-muted-foreground shrink-0" />
-              )}
-              <span className="text-sm">Drug License</span>
-            </div>
-            <div className="flex items-center gap-2">
-              {profile.gst_cert_doc ? (
-                <CheckCircle2 className="h-4 w-4 text-green-600 shrink-0" />
-              ) : (
-                <XCircle className="h-4 w-4 text-muted-foreground shrink-0" />
-              )}
-              <span className="text-sm">GST Certificate</span>
-            </div>
-            <div className="flex items-center gap-2">
-              {profile.cin_doc_s3_key ? (
-                <CheckCircle2 className="h-4 w-4 text-green-600 shrink-0" />
-              ) : (
-                <XCircle className="h-4 w-4 text-muted-foreground shrink-0" />
-              )}
-              <span className="text-sm">CIN Certificate</span>
-            </div>
-          </CardContent>
-        </Card>
-      </main>
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Documents</CardTitle>
+        </CardHeader>
+        <CardContent className="grid grid-cols-2 gap-4">
+          <div className="flex items-center gap-2">
+            {profile.drug_license_doc ? (
+              <CheckCircle2 className="h-4 w-4 text-green-600 shrink-0" />
+            ) : (
+              <XCircle className="h-4 w-4 text-muted-foreground shrink-0" />
+            )}
+            <span className="text-sm">Drug License</span>
+          </div>
+          <div className="flex items-center gap-2">
+            {profile.gst_cert_doc ? (
+              <CheckCircle2 className="h-4 w-4 text-green-600 shrink-0" />
+            ) : (
+              <XCircle className="h-4 w-4 text-muted-foreground shrink-0" />
+            )}
+            <span className="text-sm">GST Certificate</span>
+          </div>
+          <div className="flex items-center gap-2">
+            {profile.cin_doc_s3_key ? (
+              <CheckCircle2 className="h-4 w-4 text-green-600 shrink-0" />
+            ) : (
+              <XCircle className="h-4 w-4 text-muted-foreground shrink-0" />
+            )}
+            <span className="text-sm">CIN Certificate</span>
+          </div>
+        </CardContent>
+      </Card>
     </div>
   )
 }

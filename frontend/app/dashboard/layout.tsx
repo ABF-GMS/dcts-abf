@@ -1,0 +1,219 @@
+"use client"
+
+import { useEffect, useState } from "react"
+import Link from "next/link"
+import { usePathname, useRouter } from "next/navigation"
+import {
+  Shield,
+  LayoutDashboard,
+  Boxes,
+  ArrowLeftRight,
+  ShieldCheck,
+  LogOut,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  CheckCircle2,
+  XCircle,
+} from "lucide-react"
+import { useAuthStore } from "@/store/auth"
+import { Button } from "@/components/ui/button"
+import { Badge } from "@/components/ui/badge"
+import { NotificationBell } from "@/components/NotificationBell"
+import type { NodeStatus } from "@/types"
+
+const SIDEBAR_KEY = "firm_sidebar_collapsed"
+
+function StatusBadge({ status }: { status: NodeStatus }) {
+  if (status === "APPROVED") {
+    return (
+      <Badge className="bg-green-100 text-green-800 hover:bg-green-100 gap-1">
+        <CheckCircle2 className="h-3 w-3" />
+        Approved
+      </Badge>
+    )
+  }
+  if (status === "REJECTED") {
+    return (
+      <Badge variant="destructive" className="gap-1">
+        <XCircle className="h-3 w-3" />
+        Rejected
+      </Badge>
+    )
+  }
+  if (status === "SUSPENDED") {
+    return (
+      <Badge variant="destructive" className="gap-1">
+        <XCircle className="h-3 w-3" />
+        Suspended
+      </Badge>
+    )
+  }
+  return (
+    <Badge variant="secondary" className="gap-1">
+      <Clock className="h-3 w-3" />
+      Pending review
+    </Badge>
+  )
+}
+
+export default function DashboardLayout({ children }: { children: React.ReactNode }) {
+  const router = useRouter()
+  const pathname = usePathname()
+  const { profile, accessToken, isHydrated, fetchProfile, signOut } = useAuthStore()
+  const [loading, setLoading] = useState(true)
+  const [collapsed, setCollapsed] = useState(false)
+
+  useEffect(() => {
+    if (typeof window === "undefined") return
+    setCollapsed(window.localStorage.getItem(SIDEBAR_KEY) === "1")
+  }, [])
+
+  const toggleSidebar = () => {
+    setCollapsed((c) => {
+      const next = !c
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem(SIDEBAR_KEY, next ? "1" : "0")
+      }
+      return next
+    })
+  }
+
+  useEffect(() => {
+    if (!isHydrated) return
+    if (profile) {
+      if (profile.node_type === "ADMIN" || profile.node_type === "INSPECTOR") {
+        router.replace("/admin")
+        return
+      }
+      setLoading(false)
+      return
+    }
+    if (!accessToken) {
+      router.replace("/sign-in")
+      return
+    }
+    fetchProfile()
+      .then((p) => {
+        if (p.node_type === "ADMIN" || p.node_type === "INSPECTOR") {
+          router.replace("/admin")
+        }
+      })
+      .catch(() => router.replace("/sign-in"))
+      .finally(() => setLoading(false))
+  }, [isHydrated, profile, accessToken, fetchProfile, router])
+
+  if (!isHydrated || loading || !profile || profile.node_type === "ADMIN" || profile.node_type === "INSPECTOR") {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50">
+        <div className="h-6 w-6 rounded-full border-2 border-violet-600 border-t-transparent animate-spin" />
+      </div>
+    )
+  }
+
+  const handleSignOut = () => {
+    signOut()
+    router.push("/sign-in")
+  }
+
+  const approved = profile.status === "APPROVED"
+
+  const allNavItems = [
+    { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard, exact: true, alwaysShow: true },
+    { href: "/dashboard/inventory", label: "Inventory", icon: Boxes, alwaysShow: false },
+    { href: "/dashboard/transactions", label: "Transactions", icon: ArrowLeftRight, alwaysShow: false },
+    { href: "/dashboard/compliance", label: "Compliance", icon: ShieldCheck, alwaysShow: false },
+  ]
+  const navItems = allNavItems.filter((n) => n.alwaysShow || approved)
+
+  const roleLabel = profile.node_type === "MANUFACTURER" ? "Manufacturer" : "C&F Agent"
+
+  return (
+    <div className="min-h-screen bg-slate-50 flex">
+      <aside
+        className={`${collapsed ? "w-16" : "w-56"} shrink-0 bg-white border-r border-gray-200 flex flex-col transition-[width] duration-200 sticky top-0 h-screen`}
+      >
+        <div className={`px-3 py-5 border-b border-gray-100 flex items-center ${collapsed ? "justify-center" : "justify-start"}`}>
+          {!collapsed ? (
+            <div className="flex items-center gap-2 px-1 min-w-0">
+              <div className="h-8 w-8 rounded-lg bg-slate-900 flex items-center justify-center shrink-0">
+                <Shield className="h-4 w-4 text-white" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-gray-900 leading-none">DCTS</p>
+                <p className="text-[10px] text-gray-400 mt-0.5 truncate">{roleLabel}</p>
+              </div>
+            </div>
+          ) : (
+            <div className="h-8 w-8 rounded-lg bg-slate-900 flex items-center justify-center">
+              <Shield className="h-4 w-4 text-white" />
+            </div>
+          )}
+        </div>
+
+        <nav className="flex-1 px-2 py-4 space-y-0.5">
+          {navItems.map(({ href, label, icon: Icon, exact }) => {
+            const active = exact
+              ? pathname === href
+              : pathname === href || pathname.startsWith(href + "/")
+            return (
+              <Link
+                key={href}
+                href={href}
+                title={collapsed ? label : undefined}
+                className={`flex items-center gap-2.5 px-3 py-2 rounded-md text-sm font-medium transition-colors ${
+                  active
+                    ? "bg-violet-50 text-violet-700"
+                    : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"
+                } ${collapsed ? "justify-center" : ""}`}
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                {!collapsed && <span className="truncate">{label}</span>}
+              </Link>
+            )
+          })}
+        </nav>
+
+        <div className="px-2 py-3 border-t border-gray-100 space-y-1">
+          <button
+            onClick={toggleSidebar}
+            title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-xs text-gray-500 hover:bg-gray-100 hover:text-gray-900 ${collapsed ? "justify-center" : ""}`}
+          >
+            {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
+            {!collapsed && <span>Collapse</span>}
+          </button>
+          {!collapsed && (
+            <p className="px-3 text-[11px] text-gray-400 truncate">{profile.contact_email}</p>
+          )}
+          <Button
+            variant="ghost"
+            size="sm"
+            className={`w-full text-gray-600 hover:text-red-600 hover:bg-red-50 ${collapsed ? "justify-center px-0" : "justify-start"}`}
+            onClick={handleSignOut}
+            title={collapsed ? "Sign out" : undefined}
+          >
+            <LogOut className={`h-4 w-4 ${collapsed ? "" : "mr-2"}`} />
+            {!collapsed && "Sign out"}
+          </Button>
+        </div>
+      </aside>
+
+      <main className="flex-1 overflow-auto flex flex-col">
+        <div className="sticky top-0 z-20 bg-white/80 backdrop-blur border-b border-gray-200 h-12 flex items-center justify-between px-4">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="font-semibold text-sm truncate">{profile.trade_name}</span>
+            <span className="text-xs text-muted-foreground truncate hidden sm:inline">
+              {roleLabel} · {profile.ufid ?? "UFID pending"}
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <StatusBadge status={profile.status} />
+            {approved && <NotificationBell />}
+          </div>
+        </div>
+        <div className="flex-1">{children}</div>
+      </main>
+    </div>
+  )
+}
