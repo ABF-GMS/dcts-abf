@@ -138,3 +138,4 @@ class NotificationKindEnum(str, enum.Enum):
     # Firm lifecycle
     FIRM_APPROVED           = "FIRM_APPROVED"
     FIRM_REJECTED           = "FIRM_REJECTED"
+    FIRM_REGISTERED         = "FIRM_REGISTERED"   # Self-registration → fans out to admins

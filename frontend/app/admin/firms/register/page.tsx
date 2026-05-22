@@ -145,9 +145,10 @@ export default function InspectorRegisterPage() {
   const [loading, setLoading] = useState(false)
   const [drugFile, setDrugFile] = useState<File | null>(null)
   const [gstFile, setGstFile] = useState<File | null>(null)
+  const [cinFile, setCinFile] = useState<File | null>(null)
   const [licenseFiles, setLicenseFiles] = useState<(File | null)[]>([])
   const [premiseFiles, setPremiseFiles] = useState<File[]>([])
-  const [docErrors, setDocErrors] = useState({ drug: false, gst: false })
+  const [docErrors, setDocErrors] = useState({ drug: false, gst: false, cin: false })
   const [licenseFileErrors, setLicenseFileErrors] = useState<boolean[]>([])
   const [success, setSuccess] = useState<{ ufid: string; email: string; password: string } | null>(null)
 
@@ -163,10 +164,12 @@ export default function InspectorRegisterPage() {
   const onSubmit = async (values: FormValues) => {
     const missingDrug = !drugFile
     const missingGst = !gstFile
-    setDocErrors({ drug: missingDrug, gst: missingGst })
+    // CIN required for company-type firms (MFR / CFA). Backend will re-validate.
+    const missingCin = !cinFile
+    setDocErrors({ drug: missingDrug, gst: missingGst, cin: missingCin })
     const fileErrors = (values.additional_licenses ?? []).map((_, i) => !licenseFiles[i])
     setLicenseFileErrors(fileErrors)
-    if (missingDrug || missingGst || fileErrors.some(Boolean)) return
+    if (missingDrug || missingGst || missingCin || fileErrors.some(Boolean)) return
 
     setLoading(true)
     try {
@@ -179,9 +182,10 @@ export default function InspectorRegisterPage() {
         return res.data.data.s3_key
       }
 
-      const [drugKey, gstKey, ...restKeys] = await Promise.all([
+      const [drugKey, gstKey, cinKey, ...restKeys] = await Promise.all([
         upload(drugFile!, "drug_license"),
         upload(gstFile!, "gst_cert"),
+        upload(cinFile!, "cin_cert"),
         ...licenseFiles.map((file) => upload(file as File, "additional_license")),
         ...premiseFiles.map((file) => upload(file, "premise_photo")),
       ])
@@ -201,7 +205,7 @@ export default function InspectorRegisterPage() {
 
       const result = await apiPost<{ ufid: string; cognito_username: string; initial_password: string }>(
         "/v1/inspector/firms",
-        { ...values, drug_license_doc: drugKey, gst_cert_doc: gstKey, additional_licenses, premise_photos }
+        { ...values, drug_license_doc: drugKey, gst_cert_doc: gstKey, cin_doc_s3_key: cinKey, additional_licenses, premise_photos }
       )
       setSuccess({ ufid: result.ufid, email: result.cognito_username, password: result.initial_password })
     } catch (err: unknown) {
@@ -353,7 +357,7 @@ export default function InspectorRegisterPage() {
           <Card>
             <CardHeader>
               <CardTitle className="text-base">Documents</CardTitle>
-              <CardDescription>Both required</CardDescription>
+              <CardDescription>All three required</CardDescription>
             </CardHeader>
             <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-1">
@@ -365,6 +369,13 @@ export default function InspectorRegisterPage() {
                 <FilePicker label="GST Certificate *" file={gstFile} hasError={docErrors.gst}
                   onChange={(f) => { setGstFile(f); if (f) setDocErrors((e) => ({ ...e, gst: false })) }} />
                 {docErrors.gst && <p className="text-xs text-destructive">GST certificate is required</p>}
+              </div>
+              <div className="space-y-1 sm:col-span-2">
+                <FilePicker label="CIN Certificate *" file={cinFile} hasError={docErrors.cin}
+                  onChange={(f) => { setCinFile(f); if (f) setDocErrors((e) => ({ ...e, cin: false })) }} />
+                {docErrors.cin && (
+                  <p className="text-xs text-destructive">CIN certificate (Certificate of Incorporation) is required</p>
+                )}
               </div>
             </CardContent>
           </Card>

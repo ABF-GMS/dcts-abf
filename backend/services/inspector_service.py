@@ -244,6 +244,7 @@ class InspectorService:
             contact_email=str(payload.contact_email),
             drug_license_doc=payload.drug_license_doc,
             gst_cert_doc=payload.gst_cert_doc,
+            cin_doc_s3_key=payload.cin_doc_s3_key,
             approved_by=inspector.node_id,
             approved_at=now,
             gstin_verification_status=GstinVerificationStatusEnum.PENDING,
@@ -367,6 +368,7 @@ class InspectorService:
         node.contact_phone = payload.contact_phone
         node.drug_license_doc = payload.drug_license_doc
         node.gst_cert_doc = payload.gst_cert_doc
+        node.cin_doc_s3_key = payload.cin_doc_s3_key
         self._db.add(node)
 
         for row in node.additional_licenses:

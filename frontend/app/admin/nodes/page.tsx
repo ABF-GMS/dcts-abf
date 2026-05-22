@@ -8,6 +8,8 @@ import {
   ChevronLeft, ChevronRight, ChevronDown, ChevronUp, ChevronsUpDown,
   Pencil, Trash2, ShieldOff, ShieldCheck, XCircle,
   CheckCircle2, Clock, AlertCircle, Search, X,
+  Eye, FileText, Image as ImageIcon, MapPin, Phone, Mail,
+  Building2, BadgeCheck, AlertOctagon, Boxes, Receipt,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -167,6 +169,11 @@ function EditDrawer({
     contact_email: firm.contact_email,
     drug_license_doc: firm.drug_license_doc ?? "",
     gst_cert_doc: firm.gst_cert_doc ?? "",
+    // Preserve the existing CIN doc key so the backend validator (which
+    // requires it for MFR/CFA) doesn't reject the edit. EditDrawer doesn't
+    // surface a re-upload UI — admins use the firm's own reapply flow for
+    // document changes, or the ReviewDrawer to view the current doc.
+    cin_doc_s3_key: firm.cin_doc_s3_key ?? "",
   })
   const [saving, setSaving] = useState(false)
   const [confirmOpen, setConfirmOpen] = useState(false)
@@ -183,6 +190,7 @@ function EditDrawer({
         police_station: form.police_station || null,
         drug_license_doc: form.drug_license_doc || null,
         gst_cert_doc: form.gst_cert_doc || null,
+        cin_doc_s3_key: form.cin_doc_s3_key || null,
         additional_licenses: firm.additional_licenses,
         premise_photos: firm.premise_photos,
       })
@@ -310,6 +318,416 @@ function EditDrawer({
   )
 }
 
+// ─── Review drawer (read-only details + approve/reject) ─────────────────────
+
+const DOC_VERIFY_STYLE: Record<string, string> = {
+  VERIFIED:   "bg-green-100 text-green-700",
+  PENDING:    "bg-slate-100 text-slate-600",
+  MISMATCH:   "bg-red-100 text-red-700",
+  UNREADABLE: "bg-amber-100 text-amber-800",
+  SKIPPED:    "bg-slate-100 text-slate-500",
+  INACTIVE:   "bg-red-100 text-red-700",
+  NOT_FOUND:  "bg-red-100 text-red-700",
+  UNAVAILABLE:"bg-slate-100 text-slate-500",
+}
+
+function DocChip({ status }: { status: string }) {
+  return (
+    <span className={`text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded font-semibold ${DOC_VERIFY_STYLE[status] ?? "bg-slate-100 text-slate-600"}`}>
+      {status}
+    </span>
+  )
+}
+
+async function openDocInNewTab(key: string) {
+  try {
+    const res = await apiGet<{ url: string }>(`/v1/admin/documents/view?key=${encodeURIComponent(key)}`)
+    window.open(res.url, "_blank", "noopener")
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : "Failed to load document"
+    toast.error(msg)
+  }
+}
+
+function InfoRow({ label, value, mono }: { label: string; value: React.ReactNode; mono?: boolean }) {
+  return (
+    <div className="grid grid-cols-[120px_1fr] gap-3 py-1 text-sm">
+      <span className="text-xs text-gray-500 uppercase tracking-wide">{label}</span>
+      <span className={`text-gray-900 ${mono ? "font-mono text-xs" : ""}`}>{value || "—"}</span>
+    </div>
+  )
+}
+
+function Section({ title, icon: Icon, children }: { title: string; icon: React.ElementType; children: React.ReactNode }) {
+  return (
+    <section className="space-y-1">
+      <h3 className="text-[11px] font-semibold uppercase tracking-wide text-gray-500 flex items-center gap-1.5">
+        <Icon className="h-3.5 w-3.5" />
+        {title}
+      </h3>
+      <div className="bg-slate-50/60 border border-slate-100 rounded-lg px-3 py-2">{children}</div>
+    </section>
+  )
+}
+
+function DocCard({ label, s3Key, verification }: { label: string; s3Key: string | null; verification?: string }) {
+  return (
+    <div className="flex items-center justify-between gap-2 bg-white border border-gray-200 rounded-lg px-3 py-2.5">
+      <div className="flex items-center gap-2 min-w-0">
+        <FileText className="h-4 w-4 text-gray-400 shrink-0" />
+        <div className="min-w-0">
+          <p className="text-xs font-medium text-gray-900 truncate">{label}</p>
+          <p className="text-[10px] text-gray-400 truncate">{s3Key ?? "Not uploaded"}</p>
+        </div>
+      </div>
+      <div className="flex items-center gap-2 shrink-0">
+        {verification && <DocChip status={verification} />}
+        {s3Key ? (
+          <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => openDocInNewTab(s3Key)}>
+            <Eye className="h-3 w-3 mr-1" /> View
+          </Button>
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
+type FirmActivity = {
+  node_id: string
+  holdings: Array<{ drug_code: string; generic_name: string; schedule_class: "H" | "H1" | "X"; qty: number; batches: number }>
+  recent_transactions: Array<{
+    txn_id: string
+    txn_type: string
+    status: string
+    qty: number
+    drug_generic_name: string | null
+    drug_code: string | null
+    from_trade_name: string | null
+    to_trade_name: string | null
+    from_is_self: boolean
+    invoice_no: string
+    logged_at: string
+  }>
+}
+
+function ReviewDrawer({
+  firm,
+  onClose,
+  onApproved,
+  onRejected,
+}: {
+  firm: FirmListItem
+  onClose: () => void
+  onApproved: () => void
+  onRejected: () => void
+}) {
+  const [rejecting, setRejecting] = useState(false)
+  const [rejectReason, setRejectReason] = useState("")
+
+  const { data: activity } = useQuery<FirmActivity>({
+    queryKey: ["admin", "node-activity", firm.node_id],
+    queryFn: () => apiGet(`/v1/admin/nodes/${firm.node_id}/activity?txn_limit=6`),
+  })
+
+  const approveMut = useMutation({
+    mutationFn: () => apiPatch(`/v1/admin/nodes/${firm.node_id}/approve`),
+    onSuccess: () => { toast.success("Firm approved"); onApproved(); onClose() },
+    onError: (err: Error) => toast.error(err.message ?? "Approval failed"),
+  })
+
+  const rejectMut = useMutation({
+    mutationFn: () =>
+      apiPatch(`/v1/admin/nodes/${firm.node_id}/reject`, { reason: rejectReason.trim() }),
+    onSuccess: () => { toast.success("Firm rejected"); onRejected(); onClose() },
+    onError: (err: Error) => toast.error(err.message ?? "Rejection failed"),
+  })
+
+  const isPending = firm.status === "PENDING"
+  const validity = firm.license_validity?.slice(0, 10)
+  const validityDate = validity ? new Date(validity) : null
+  const daysToExpiry = validityDate ? Math.ceil((validityDate.getTime() - Date.now()) / 86_400_000) : null
+
+  return (
+    <>
+      <div className="fixed inset-0 z-40 bg-black/40" onClick={onClose} />
+      <div className="fixed right-0 top-0 bottom-0 z-50 w-full max-w-2xl bg-white shadow-2xl flex flex-col">
+        {/* Header */}
+        <div className="px-6 py-4 border-b border-gray-100 flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 mb-1">
+              <h2 className="text-base font-semibold text-gray-900 truncate">{firm.trade_name}</h2>
+              <StatusBadge status={firm.status} />
+            </div>
+            <p className="text-xs text-gray-500 truncate">
+              {firm.ufid ?? "—"} · {TYPE_LABELS[firm.node_type] ?? firm.node_type} ·
+              <span className="ml-1">{firm.legal_name}</span>
+            </p>
+          </div>
+          <Button variant="ghost" size="icon" onClick={onClose}><X className="h-4 w-4" /></Button>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+
+          <Section title="Identity & contact" icon={Building2}>
+            <InfoRow label="Trade name" value={firm.trade_name} />
+            <InfoRow label="Legal name" value={firm.legal_name} />
+            <InfoRow label="UFID" value={firm.ufid ?? "—"} mono />
+            <InfoRow label="Contact" value={<><Phone className="inline h-3 w-3 mr-1 text-gray-400" />{firm.contact_phone} · <Mail className="inline h-3 w-3 mx-1 text-gray-400" />{firm.contact_email}</>} />
+            <InfoRow label="Authorised" value={firm.contact_name} />
+          </Section>
+
+          <Section title="Address" icon={MapPin}>
+            <InfoRow label="Address" value={firm.address} />
+            <InfoRow label="District" value={firm.district} />
+            <InfoRow label="State" value={firm.state} />
+            <InfoRow label="Pincode" value={firm.pincode} mono />
+            <InfoRow label="Police stn." value={firm.police_station ?? "—"} />
+          </Section>
+
+          <Section title="Drug license" icon={BadgeCheck}>
+            <InfoRow label="License no." value={firm.license_no} mono />
+            <InfoRow label="Authority" value={firm.license_authority} />
+            <InfoRow
+              label="Validity"
+              value={
+                <span className={
+                  daysToExpiry !== null && daysToExpiry < 0
+                    ? "text-red-700 font-medium"
+                    : daysToExpiry !== null && daysToExpiry <= 30
+                      ? "text-amber-700 font-medium"
+                      : ""
+                }>
+                  {validity}
+                  {daysToExpiry !== null && (
+                    <span className="ml-2 text-xs text-gray-500">
+                      ({daysToExpiry < 0 ? `expired ${-daysToExpiry}d ago` : `${daysToExpiry}d to expiry`})
+                    </span>
+                  )}
+                </span>
+              }
+            />
+            <div className="pt-2">
+              <DocCard
+                label="Drug license document"
+                s3Key={firm.drug_license_doc}
+                verification={firm.drug_license_verification_status}
+              />
+            </div>
+          </Section>
+
+          <Section title="Regulatory IDs" icon={BadgeCheck}>
+            <InfoRow label="GSTIN" value={firm.gstin} mono />
+            <div className="pl-[120px] -mt-1 mb-1 flex items-center gap-2">
+              <DocChip status={firm.gstin_verification_status} />
+              {firm.gstin_verification_notes && (
+                <span className="text-[11px] text-gray-500 truncate">{firm.gstin_verification_notes}</span>
+              )}
+            </div>
+            <InfoRow label="CIN" value={firm.cin ?? "—"} mono />
+            <div className="pt-2 space-y-2">
+              <DocCard
+                label="GST certificate"
+                s3Key={firm.gst_cert_doc}
+                verification={firm.gst_cert_verification_status}
+              />
+              <DocCard
+                label="CIN certificate"
+                s3Key={firm.cin_doc_s3_key}
+              />
+            </div>
+          </Section>
+
+          {firm.additional_licenses.length > 0 && (
+            <Section title={`Additional licenses (${firm.additional_licenses.length})`} icon={FileText}>
+              <div className="space-y-2">
+                {firm.additional_licenses.map((lic) => (
+                  <div key={lic.license_id} className="bg-white border border-gray-200 rounded-lg p-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-sm font-medium text-gray-900 truncate">{lic.title}</p>
+                      <DocChip status={lic.verification_status} />
+                    </div>
+                    <p className="text-[11px] text-gray-500 mt-0.5">
+                      {lic.license_no} · {lic.license_authority ?? "—"} · validity {lic.license_validity?.slice(0, 10) ?? "—"}
+                    </p>
+                    <Button size="sm" variant="outline" className="h-7 mt-2 text-xs" onClick={() => openDocInNewTab(lic.doc_s3_key)}>
+                      <Eye className="h-3 w-3 mr-1" /> View document
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            </Section>
+          )}
+
+          {firm.premise_photos.length > 0 && (
+            <Section title={`Premise photos (${firm.premise_photos.length})`} icon={ImageIcon}>
+              <div className="grid grid-cols-3 gap-2">
+                {firm.premise_photos.map((ph) => (
+                  <button
+                    key={ph.photo_id}
+                    onClick={() => openDocInNewTab(ph.s3_key)}
+                    className="bg-white border border-gray-200 rounded-lg p-2 hover:bg-gray-50 text-left"
+                  >
+                    <div className="aspect-square bg-gray-100 rounded flex items-center justify-center mb-1.5">
+                      <ImageIcon className="h-5 w-5 text-gray-400" />
+                    </div>
+                    <p className="text-[11px] text-gray-700 truncate">{ph.caption ?? "Premise photo"}</p>
+                    <p className="text-[10px] text-violet-700 mt-0.5">View →</p>
+                  </button>
+                ))}
+              </div>
+            </Section>
+          )}
+
+          {activity && (activity.holdings.length > 0 || activity.recent_transactions.length > 0) && (
+            <Section title="Current operations" icon={Boxes}>
+              {activity.holdings.length > 0 ? (
+                <div className="mb-3">
+                  <p className="text-[11px] uppercase tracking-wide text-gray-500 mb-1.5">
+                    Stock in hand ({activity.holdings.length} {activity.holdings.length === 1 ? "drug" : "drugs"})
+                  </p>
+                  <div className="bg-white border border-gray-200 rounded-lg divide-y max-h-44 overflow-y-auto">
+                    {activity.holdings.slice(0, 8).map((h) => (
+                      <div key={h.drug_code} className="flex items-center justify-between gap-2 px-3 py-1.5 text-xs">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className={`text-[10px] px-1.5 py-0.5 rounded font-semibold ${
+                            h.schedule_class === "X" ? "bg-red-100 text-red-700"
+                              : h.schedule_class === "H1" ? "bg-amber-100 text-amber-800"
+                              : "bg-slate-100 text-slate-700"
+                          }`}>{h.schedule_class}</span>
+                          <span className="font-medium text-gray-900 truncate">{h.generic_name}</span>
+                          <span className="font-mono text-gray-400 text-[10px]">{h.drug_code}</span>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <p className="font-semibold tabular-nums text-gray-900">{h.qty.toLocaleString("en-IN")}</p>
+                          <p className="text-[10px] text-gray-400">{h.batches} {h.batches === 1 ? "batch" : "batches"}</p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <p className="text-xs text-gray-400 mb-3">No stock currently held.</p>
+              )}
+
+              <p className="text-[11px] uppercase tracking-wide text-gray-500 mb-1.5 flex items-center gap-1.5">
+                <Receipt className="h-3 w-3" /> Recent transactions
+              </p>
+              {activity.recent_transactions.length === 0 ? (
+                <p className="text-xs text-gray-400">No transactions yet.</p>
+              ) : (
+                <div className="bg-white border border-gray-200 rounded-lg divide-y">
+                  {activity.recent_transactions.map((t) => {
+                    const dir = t.from_is_self ? "out" : "in"
+                    return (
+                      <div key={t.txn_id} className="px-3 py-2 text-xs flex items-start gap-2">
+                        <span className={`text-[10px] px-1.5 py-0.5 rounded font-semibold ${
+                          dir === "out" ? "bg-blue-100 text-blue-700" : "bg-emerald-100 text-emerald-700"
+                        }`}>
+                          {dir === "out" ? "→ OUT" : "← IN"}
+                        </span>
+                        <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${
+                          t.status === "CONFIRMED" ? "bg-green-100 text-green-700"
+                            : t.status === "REJECTED" ? "bg-red-100 text-red-700"
+                            : t.status === "CANCELLED" ? "bg-gray-100 text-gray-600"
+                            : "bg-blue-100 text-blue-700"
+                        }`}>{t.status}</span>
+                        <div className="flex-1 min-w-0">
+                          <p className="text-gray-700 truncate">
+                            {dir === "out" ? t.to_trade_name : t.from_trade_name}
+                          </p>
+                          <p className="text-[10px] text-gray-500 truncate">
+                            {t.drug_generic_name ?? "—"} · {t.qty.toLocaleString("en-IN")} units
+                          </p>
+                        </div>
+                        <span className="text-[10px] text-gray-400 shrink-0">
+                          {new Date(t.logged_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}
+                        </span>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </Section>
+          )}
+
+          {firm.status === "REJECTED" && firm.rejection_reason && (
+            <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-red-700 mb-0.5 flex items-center gap-1">
+                <AlertOctagon className="h-3.5 w-3.5" /> Rejection reason
+              </p>
+              <p className="text-sm text-red-900">{firm.rejection_reason}</p>
+            </div>
+          )}
+        </div>
+
+        {/* Footer — decision bar */}
+        <div className="px-6 py-3 border-t border-gray-100 bg-white">
+          {!isPending ? (
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs text-gray-500">
+                Status is <span className="font-medium">{STATUS_LABELS[firm.status]}</span> — no decision required.
+              </p>
+              <Button variant="outline" size="sm" onClick={onClose}>Close</Button>
+            </div>
+          ) : rejecting ? (
+            <div className="space-y-2">
+              <label className="block text-xs font-medium text-gray-700">
+                Reason for rejection <span className="text-red-600">*</span>
+              </label>
+              <textarea
+                rows={3}
+                value={rejectReason}
+                onChange={(e) => setRejectReason(e.target.value)}
+                placeholder="e.g. Drug license document is not legible. Please re-upload a clear scan."
+                className="w-full border border-gray-200 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-red-500/30"
+              />
+              <div className="flex items-center justify-end gap-2">
+                <Button variant="ghost" size="sm" onClick={() => { setRejecting(false); setRejectReason("") }}>
+                  Cancel
+                </Button>
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  disabled={rejectReason.trim().length < 5 || rejectMut.isPending}
+                  onClick={() => rejectMut.mutate()}
+                >
+                  {rejectMut.isPending ? "Rejecting…" : "Confirm rejection"}
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs text-amber-700 flex items-center gap-1">
+                <Clock className="h-3.5 w-3.5" /> Review the details above before deciding.
+              </p>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="text-red-700 border-red-200 hover:bg-red-50"
+                  onClick={() => setRejecting(true)}
+                >
+                  <XCircle className="h-3.5 w-3.5 mr-1" /> Reject
+                </Button>
+                <Button
+                  size="sm"
+                  className="bg-green-600 hover:bg-green-700 text-white"
+                  onClick={() => approveMut.mutate()}
+                  disabled={approveMut.isPending}
+                >
+                  <ShieldCheck className="h-3.5 w-3.5 mr-1" />
+                  {approveMut.isPending ? "Approving…" : "Approve firm"}
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </>
+  )
+}
+
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function AdminNodesPage() {
@@ -328,6 +746,7 @@ export default function AdminNodesPage() {
 
   const [editFirm, setEditFirm] = useState<FirmListItem | null>(null)
   const [deleteFirm, setDeleteFirm] = useState<FirmListItem | null>(null)
+  const [reviewFirm, setReviewFirm] = useState<FirmListItem | null>(null)
 
   const PAGE_SIZE = 20
 
@@ -363,12 +782,6 @@ export default function AdminNodesPage() {
     mutationFn: (nodeId: string) => apiPatch(`/v1/admin/nodes/${nodeId}/suspend`),
     onSuccess: () => { toast.success("Firm suspended"); qc.invalidateQueries({ queryKey: ["admin"] }) },
     onError: (err: any) => toast.error(err.message ?? "Failed to suspend"),
-  })
-
-  const approveMut = useMutation({
-    mutationFn: (nodeId: string) => apiPatch(`/v1/admin/nodes/${nodeId}/approve`),
-    onSuccess: () => { toast.success("Firm approved"); qc.invalidateQueries({ queryKey: ["admin"] }) },
-    onError: (err: any) => toast.error(err.message ?? "Failed to approve"),
   })
 
   // ── Sort toggle ───────────────────────────────────────────────────────────
@@ -541,7 +954,11 @@ export default function AdminNodesPage() {
                 </tr>
               ) : (
                 items.map((firm) => (
-                  <tr key={firm.node_id} className="hover:bg-gray-50/50">
+                  <tr
+                    key={firm.node_id}
+                    className="hover:bg-gray-50/50 cursor-pointer"
+                    onClick={() => setReviewFirm(firm)}
+                  >
                     <td className="px-3 py-2.5 font-mono text-xs text-gray-500">{firm.ufid ?? "—"}</td>
                     <td className="px-3 py-2.5">
                       <p className="font-medium text-gray-900 truncate max-w-[160px]">{firm.trade_name}</p>
@@ -557,8 +974,19 @@ export default function AdminNodesPage() {
                     <td className="px-3 py-2.5 text-xs text-gray-500">
                       {new Date(firm.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "2-digit" })}
                     </td>
-                    <td className="px-3 py-2.5">
+                    <td className="px-3 py-2.5" onClick={(e) => e.stopPropagation()}>
                       <div className="flex items-center justify-end gap-1">
+                        {/* Review */}
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-7 w-7 text-gray-400 hover:text-violet-700"
+                          title="Review details & documents"
+                          onClick={() => setReviewFirm(firm)}
+                        >
+                          <Eye className="h-3.5 w-3.5" />
+                        </Button>
+
                         {/* Edit */}
                         <Button
                           variant="ghost"
@@ -570,21 +998,8 @@ export default function AdminNodesPage() {
                           <Pencil className="h-3.5 w-3.5" />
                         </Button>
 
-                        {/* Approve (if not already approved) */}
-                        {firm.status !== "APPROVED" && firm.node_type !== "ADMIN" && (
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="h-7 w-7 text-gray-400 hover:text-green-600"
-                            title="Approve"
-                            onClick={() => approveMut.mutate(firm.node_id)}
-                          >
-                            <ShieldCheck className="h-3.5 w-3.5" />
-                          </Button>
-                        )}
-
                         {/* Suspend (if not already suspended) */}
-                        {firm.status !== "SUSPENDED" && firm.node_type !== "ADMIN" && (
+                        {firm.status !== "SUSPENDED" && firm.node_type !== "ADMIN" && firm.status === "APPROVED" && (
                           <Button
                             variant="ghost"
                             size="icon"
@@ -635,6 +1050,16 @@ export default function AdminNodesPage() {
           </div>
         )}
       </div>
+
+      {/* Review drawer */}
+      {reviewFirm && (
+        <ReviewDrawer
+          firm={reviewFirm}
+          onClose={() => setReviewFirm(null)}
+          onApproved={() => qc.invalidateQueries({ queryKey: ["admin"] })}
+          onRejected={() => qc.invalidateQueries({ queryKey: ["admin"] })}
+        />
+      )}
 
       {/* Edit drawer */}
       {editFirm && (

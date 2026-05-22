@@ -834,6 +834,14 @@ export default function DashboardPage() {
               )}
               <span className="text-sm">GST Certificate</span>
             </div>
+            <div className="flex items-center gap-2">
+              {profile.cin_doc_s3_key ? (
+                <CheckCircle2 className="h-4 w-4 text-green-600 shrink-0" />
+              ) : (
+                <XCircle className="h-4 w-4 text-muted-foreground shrink-0" />
+              )}
+              <span className="text-sm">CIN Certificate</span>
+            </div>
           </CardContent>
         </Card>
       </main>

@@ -88,7 +88,7 @@ interface PresignedUrlResponse {
 
 async function uploadDoc(
   file: File,
-  docType: "drug_license" | "gst_cert" | "additional_license"
+  docType: "drug_license" | "gst_cert" | "cin_cert" | "additional_license"
 ): Promise<string> {
   const res = await api.post<{ success: boolean; data: PresignedUrlResponse }>(
     "/v1/firms/documents/upload-url",
@@ -219,7 +219,8 @@ export default function SignUpPage() {
   const [loading, setLoading] = useState(false)
   const [drugLicenseFile, setDrugLicenseFile] = useState<File | null>(null)
   const [gstCertFile, setGstCertFile] = useState<File | null>(null)
-  const [docErrors, setDocErrors] = useState({ drugLicense: false, gstCert: false })
+  const [cinDocFile, setCinDocFile] = useState<File | null>(null)
+  const [docErrors, setDocErrors] = useState({ drugLicense: false, gstCert: false, cinDoc: false })
   const [licenseFiles, setLicenseFiles] = useState<(File | null)[]>([])
   const [licenseFileErrors, setLicenseFileErrors] = useState<boolean[]>([])
   const [gstinCheck, setGstinCheck] = useState<GstinCheckState>({ state: "idle" })
@@ -259,20 +260,24 @@ export default function SignUpPage() {
 
     const missingDrug = !drugLicenseFile
     const missingGst = !gstCertFile
-    setDocErrors({ drugLicense: missingDrug, gstCert: missingGst })
+    // CIN cert required for company-type firms (MFR / CFA — currently the only
+    // self-registration roles). Backend will re-validate, but flag early.
+    const missingCin = !cinDocFile
+    setDocErrors({ drugLicense: missingDrug, gstCert: missingGst, cinDoc: missingCin })
 
     const fileErrors = (values.additional_licenses ?? []).map(
       (_, i) => !licenseFiles[i],
     )
     setLicenseFileErrors(fileErrors)
 
-    if (missingDrug || missingGst || fileErrors.some(Boolean)) return
+    if (missingDrug || missingGst || missingCin || fileErrors.some(Boolean)) return
 
     setLoading(true)
     try {
-      const [drugLicenseKey, gstCertKey, ...licenseKeys] = await Promise.all([
+      const [drugLicenseKey, gstCertKey, cinDocKey, ...licenseKeys] = await Promise.all([
         uploadDoc(drugLicenseFile, "drug_license"),
         uploadDoc(gstCertFile, "gst_cert"),
+        uploadDoc(cinDocFile as File, "cin_cert"),
         ...licenseFiles.map((f) =>
           uploadDoc(f as File, "additional_license"),
         ),
@@ -293,6 +298,7 @@ export default function SignUpPage() {
         node_type: nodeType,
         drug_license_doc: drugLicenseKey,
         gst_cert_doc: gstCertKey,
+        cin_doc_s3_key: cinDocKey,
         additional_licenses,
       })
 
@@ -564,7 +570,7 @@ export default function SignUpPage() {
             <Card>
               <CardHeader>
                 <CardTitle className="text-base">Documents</CardTitle>
-                <CardDescription>Both documents are required to submit your application</CardDescription>
+                <CardDescription>All three documents are required to submit your application</CardDescription>
               </CardHeader>
               <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1">
@@ -595,6 +601,21 @@ export default function SignUpPage() {
                   />
                   {docErrors.gstCert && (
                     <p className="text-xs text-destructive">GST certificate is required</p>
+                  )}
+                </div>
+                <div className="space-y-1 sm:col-span-2">
+                  <FilePicker
+                    label="CIN Certificate *"
+                    hint="Upload Certificate of Incorporation from MCA (PDF / image)"
+                    file={cinDocFile}
+                    hasError={docErrors.cinDoc}
+                    onChange={(f) => {
+                      setCinDocFile(f)
+                      if (f) setDocErrors((e) => ({ ...e, cinDoc: false }))
+                    }}
+                  />
+                  {docErrors.cinDoc && (
+                    <p className="text-xs text-destructive">CIN certificate is required for company-type firms</p>
                   )}
                 </div>
               </CardContent>

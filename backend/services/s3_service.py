@@ -23,6 +23,14 @@ ALLOWED_CONTENT_TYPES = {
     "image/png",
 }
 
+# Stub keys written by `scripts/seed_demo.py` start with this prefix.
+# They do NOT exist in any real S3 bucket — the view endpoint returns a
+# public placeholder PDF so the UI doesn't 403 when the user opens a demo
+# firm's "drug license" or "GST cert" link.
+DEMO_STUB_PREFIX = "s3://demo-dcts/"
+# Small, long-lived public PDF used as the demo placeholder.
+DEMO_PLACEHOLDER_URL = "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf"
+
 
 class S3Service:
     def __init__(self) -> None:
@@ -74,6 +82,12 @@ class S3Service:
         Generate a CloudFront signed URL so the browser can view a private document.
         expires_in: seconds until the URL expires (default 5 min).
         """
+        # Demo-data short-circuit: stub keys written by the seed script don't
+        # point at real S3 objects, so signing them would just yield a 403.
+        # Send the viewer at a public placeholder PDF instead.
+        if s3_key and s3_key.startswith(DEMO_STUB_PREFIX):
+            return DEMO_PLACEHOLDER_URL
+
         if not settings.cloudfront_domain or not settings.cloudfront_key_pair_id or not settings.cloudfront_private_key:
             raise RuntimeError("CloudFront is not configured")
 

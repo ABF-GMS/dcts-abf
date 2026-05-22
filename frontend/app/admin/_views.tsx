@@ -166,16 +166,31 @@ function FormulationModal({
     pack_size: initial?.pack_size ?? "",
     schedule_class: initial?.schedule_class ?? ("H" as ScheduleClass),
     controlled_flag: initial?.controlled_flag ?? true,
+    low_stock_threshold: initial?.low_stock_threshold?.toString() ?? "",
+    high_stock_threshold: initial?.high_stock_threshold?.toString() ?? "",
   })
 
   const set = (k: string, v: string | boolean) => setForm((f) => ({ ...f, [k]: v }))
 
+  const thresholdError = (() => {
+    const lo = form.low_stock_threshold ? Number(form.low_stock_threshold) : null
+    const hi = form.high_stock_threshold ? Number(form.high_stock_threshold) : null
+    if (lo !== null && (!Number.isFinite(lo) || lo < 0)) return "Low must be ≥ 0"
+    if (hi !== null && (!Number.isFinite(hi) || hi < 0)) return "High must be ≥ 0"
+    if (lo !== null && hi !== null && lo >= hi) return "Low must be less than High"
+    return null
+  })()
+
   const mutation = useMutation({
     mutationFn: async () => {
+      const lo = form.low_stock_threshold ? Number(form.low_stock_threshold) : null
+      const hi = form.high_stock_threshold ? Number(form.high_stock_threshold) : null
       const body = {
         ...form,
         brand_name: form.brand_name || null,
         pack_size: form.pack_size || null,
+        low_stock_threshold: lo,
+        high_stock_threshold: hi,
       }
       if (isEdit) {
         const { drug_code, ...rest } = body
@@ -237,7 +252,42 @@ function FormulationModal({
             <input className={inputCls} placeholder="10s" value={form.pack_size}
               onChange={(e) => set("pack_size", e.target.value)} />
           </div>
-          <div className="flex items-center gap-2 pt-4">
+          <div className="col-span-2 pt-2 border-t border-slate-100">
+            <p className="text-[11px] uppercase tracking-wide text-muted-foreground mb-2">
+              Stock alert thresholds (state-wide, units)
+            </p>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="text-xs font-medium">Low</label>
+                <input
+                  type="number"
+                  min={0}
+                  className={inputCls}
+                  placeholder="e.g. 2000"
+                  value={form.low_stock_threshold}
+                  onChange={(e) => set("low_stock_threshold", e.target.value)}
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium">High</label>
+                <input
+                  type="number"
+                  min={0}
+                  className={inputCls}
+                  placeholder="e.g. 15000"
+                  value={form.high_stock_threshold}
+                  onChange={(e) => set("high_stock_threshold", e.target.value)}
+                />
+              </div>
+            </div>
+            {thresholdError && (
+              <p className="text-xs text-red-600 mt-1">{thresholdError}</p>
+            )}
+            <p className="text-[11px] text-muted-foreground mt-1">
+              Leave blank to disable alerts for this molecule.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 pt-2">
             <input type="checkbox" id="controlled" checked={form.controlled_flag}
               onChange={(e) => set("controlled_flag", e.target.checked)}
               className="h-4 w-4 rounded border-input" />
@@ -248,7 +298,8 @@ function FormulationModal({
         <div className="flex gap-2 justify-end pt-2">
           <Button variant="outline" onClick={onClose} disabled={mutation.isPending}>Cancel</Button>
           <Button onClick={() => mutation.mutate()} disabled={mutation.isPending ||
-            !form.drug_code || !form.generic_name || !form.formulation || !form.strength}>
+            !form.drug_code || !form.generic_name || !form.formulation || !form.strength ||
+            !!thresholdError}>
             {mutation.isPending && <RefreshCw className="mr-2 h-3 w-3 animate-spin" />}
             {isEdit ? "Save changes" : "Add formulation"}
           </Button>
@@ -329,6 +380,8 @@ export function FormulationsTable() {
                   <SortTh<Formulation> label="Pack Size" field="pack_size" {...thProps} />
                   <SortTh<Formulation> label="Schedule" field="schedule_class" {...thProps} />
                   <th className="px-3 py-2.5 text-left text-xs font-medium text-muted-foreground uppercase tracking-wide">Controlled</th>
+                  <th className="px-3 py-2.5 text-right text-xs font-medium text-muted-foreground uppercase tracking-wide">Low</th>
+                  <th className="px-3 py-2.5 text-right text-xs font-medium text-muted-foreground uppercase tracking-wide">High</th>
                   <th className="px-3 py-2.5 w-20" />
                 </tr>
               </thead>
@@ -345,6 +398,12 @@ export function FormulationsTable() {
                       {f.controlled_flag
                         ? <CheckCircle2 className="h-4 w-4 text-green-600" />
                         : <XCircle className="h-4 w-4 text-muted-foreground" />}
+                    </td>
+                    <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">
+                      {f.low_stock_threshold?.toLocaleString("en-IN") ?? "—"}
+                    </td>
+                    <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">
+                      {f.high_stock_threshold?.toLocaleString("en-IN") ?? "—"}
                     </td>
                     <td className="px-3 py-2.5">
                       <div className="flex gap-1 justify-end">

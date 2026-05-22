@@ -91,6 +91,10 @@ class NodeRegistry(Base, TimestampMixin):
     # ── Documents ────────────────────────────────────────────
     drug_license_doc: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     gst_cert_doc: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # CIN (Certificate of Incorporation) PDF — required for company-type firms.
+    # Nullable so legacy rows stay valid; enforcement happens in the registration
+    # schema for new sign-ups.
+    cin_doc_s3_key: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     # ── Created-by (manufacturer-initiated C&F agent creation) ───
     # NULL for self-registered and inspector-created firms.

@@ -12,6 +12,7 @@ import {
   AlertTriangle, Clock, AlertCircle, Pill, Building2, ChevronRight,
   Search, Shield, FileWarning, FileBadge, Trash2,
   ShieldAlert, Receipt, X, Users, RefreshCw,
+  ArrowDownToLine, ArrowUpFromLine,
 } from "lucide-react"
 import { apiGet } from "@/lib/api"
 import type {
@@ -19,6 +20,7 @@ import type {
   FirmListItem, FirmListResponse,
   RecentTransaction, TxnStatus, TxnType,
   AdminSearchResponse,
+  StockAlertBucket, StockAlertsResponse,
 } from "@/types"
 
 // ─── Data fetching ────────────────────────────────────────────────────────────
@@ -295,6 +297,29 @@ function ActionCenterCard({
     </div>
   )
   return href && !empty ? <Link href={href}>{body}</Link> : body
+}
+
+// ─── Stock alert ActionCenter card (LOW / HIGH counts) ──────────────────────
+
+function StockAlertCard({ bucket }: { bucket: Exclude<StockAlertBucket, "STOCKOUT"> }) {
+  const { data, isLoading } = useQuery<StockAlertsResponse>({
+    queryKey: ["admin", "stock-alerts-summary"],
+    queryFn: () => apiGet("/v1/admin/stock/alerts"),
+    refetchInterval: 60_000,
+  })
+  if (isLoading) return <Skeleton className="h-32" />
+  const count = data?.counts[bucket] ?? 0
+  const isHigh = bucket === "HIGH"
+  return (
+    <ActionCenterCard
+      icon={isHigh ? ArrowUpFromLine : ArrowDownToLine}
+      label={isHigh ? "HIGH stock alerts" : "LOW stock alerts"}
+      count={count}
+      href={`/admin/stocks/alerts?bucket=${bucket}`}
+      tone={isHigh ? "urgent" : "warn"}
+      sub={isHigh ? "above per-drug threshold" : "below per-drug threshold"}
+    />
+  )
 }
 
 // ─── Compliance Watch card ────────────────────────────────────────────────────
@@ -750,14 +775,34 @@ export default function AdminDashboardPage() {
       {/* ── Search ────────────────────────────────────────────────────────── */}
       <SearchBar />
 
+      {/* ── Empty-state banner (no firms, no data) ──────────────────────── */}
+      {!isLoading && data && (data.enrolled?.total ?? 0) === 0 && (
+        <div className="rounded-xl border border-violet-200 bg-violet-50 p-5 flex items-start gap-3">
+          <Shield className="h-5 w-5 text-violet-700 shrink-0 mt-0.5" />
+          <div className="flex-1">
+            <p className="text-sm font-semibold text-violet-900">
+              No firms registered yet
+            </p>
+            <p className="text-xs text-violet-800 mt-1 max-w-3xl">
+              The dashboard will fill in as firms self-register and start trading. For a
+              development demo, run the seed script — it generates a year of synthetic
+              activity across all three districts.
+            </p>
+            <code className="mt-2 inline-block text-[11px] bg-white border border-violet-200 px-2 py-1 rounded text-violet-900">
+              docker compose exec backend uv run python scripts/seed_demo.py --reset --yes
+            </code>
+          </div>
+        </div>
+      )}
+
       {/* ── Action Center ────────────────────────────────────────────────── */}
       <div>
         <div className="mb-3">
           <SectionTitle>Action Center</SectionTitle>
         </div>
-        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           {isLoading ? (
-            Array.from({ length: 5 }).map((_, i) => <Skeleton key={i} className="h-32" />)
+            Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-32" />)
           ) : (
             <>
               <ActionCenterCard
@@ -792,16 +837,20 @@ export default function AdminDashboardPage() {
                 tone="warn"
                 sub="warn firm before it expires"
               />
-              <ActionCenterCard
-                icon={AlertTriangle}
-                label="Anomalies (24h)"
-                count={data?.alerts.anomalies_24h ?? 0}
-                href="/admin?recent_status=ANOMALIES&recent_since=1#recent-txns"
-                tone="warn"
-                sub="rejected or cancelled txns"
-              />
             </>
           )}
+        </div>
+        <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 mt-3">
+          <StockAlertCard bucket="HIGH" />
+          <StockAlertCard bucket="LOW" />
+          <ActionCenterCard
+            icon={AlertTriangle}
+            label="Anomalies (24h)"
+            count={data?.alerts.anomalies_24h ?? 0}
+            href="/admin?recent_status=ANOMALIES&recent_since=1#recent-txns"
+            tone="warn"
+            sub="rejected or cancelled txns"
+          />
         </div>
       </div>
 

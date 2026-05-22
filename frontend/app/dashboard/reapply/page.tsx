@@ -72,7 +72,7 @@ interface PresignedUrlResponse {
 
 async function uploadDoc(
   file: File,
-  docType: "drug_license" | "gst_cert" | "additional_license",
+  docType: "drug_license" | "gst_cert" | "cin_cert" | "additional_license",
 ): Promise<string> {
   const res = await api.post<{ success: boolean; data: PresignedUrlResponse }>(
     "/v1/firms/documents/upload-url",
@@ -207,7 +207,8 @@ export default function ReapplyPage() {
   const [loading, setLoading] = useState(false)
   const [drugLicenseFile, setDrugLicenseFile] = useState<File | null>(null)
   const [gstCertFile, setGstCertFile] = useState<File | null>(null)
-  const [docErrors, setDocErrors] = useState({ drugLicense: false, gstCert: false })
+  const [cinDocFile, setCinDocFile] = useState<File | null>(null)
+  const [docErrors, setDocErrors] = useState({ drugLicense: false, gstCert: false, cinDoc: false })
   const [gstinCheck, setGstinCheck] = useState<GstinCheckState>({ state: "idle" })
 
   // Per-license: replacement file (null = keep existing key on the row)
@@ -298,24 +299,30 @@ export default function ReapplyPage() {
 
     const missingDrug = !drugLicenseFile && !profile.drug_license_doc
     const missingGst = !gstCertFile && !profile.gst_cert_doc
-    setDocErrors({ drugLicense: missingDrug, gstCert: missingGst })
+    // CIN cert is required for company-type firms (MFR / CFA — currently the
+    // only reapply-eligible roles). Reuse existing if firm already had one.
+    const missingCin = !cinDocFile && !profile.cin_doc_s3_key
+    setDocErrors({ drugLicense: missingDrug, gstCert: missingGst, cinDoc: missingCin })
 
     const fileErrors = (values.additional_licenses ?? []).map(
       (_, i) => !licenseFiles[i] && !existingLicenseKeys[i],
     )
     setLicenseFileErrors(fileErrors)
 
-    if (missingDrug || missingGst || fileErrors.some(Boolean)) return
+    if (missingDrug || missingGst || missingCin || fileErrors.some(Boolean)) return
 
     setLoading(true)
     try {
-      const [drugKey, gstKey] = await Promise.all([
+      const [drugKey, gstKey, cinKey] = await Promise.all([
         drugLicenseFile
           ? uploadDoc(drugLicenseFile, "drug_license")
           : Promise.resolve(profile.drug_license_doc!),
         gstCertFile
           ? uploadDoc(gstCertFile, "gst_cert")
           : Promise.resolve(profile.gst_cert_doc!),
+        cinDocFile
+          ? uploadDoc(cinDocFile, "cin_cert")
+          : Promise.resolve(profile.cin_doc_s3_key!),
       ])
 
       const licenseKeys = await Promise.all(
@@ -342,6 +349,7 @@ export default function ReapplyPage() {
         contact_email: "",
         drug_license_doc: drugKey,
         gst_cert_doc: gstKey,
+        cin_doc_s3_key: cinKey,
         additional_licenses,
       })
 
@@ -580,6 +588,21 @@ export default function ReapplyPage() {
                   />
                   {docErrors.gstCert && (
                     <p className="text-xs text-destructive">GST certificate is required</p>
+                  )}
+                </div>
+                <div className="space-y-1 sm:col-span-2">
+                  <FilePicker
+                    label="CIN Certificate *"
+                    currentKey={profile?.cin_doc_s3_key}
+                    file={cinDocFile}
+                    hasError={docErrors.cinDoc}
+                    onChange={(f) => {
+                      setCinDocFile(f)
+                      if (f) setDocErrors((e) => ({ ...e, cinDoc: false }))
+                    }}
+                  />
+                  {docErrors.cinDoc && (
+                    <p className="text-xs text-destructive">CIN certificate is required</p>
                   )}
                 </div>
               </CardContent>

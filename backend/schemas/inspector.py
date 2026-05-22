@@ -35,6 +35,7 @@ class FirmListItem(BaseModel):
     contact_phone: str
     drug_license_doc: str | None
     gst_cert_doc: str | None
+    cin_doc_s3_key: str | None = None
     gstin_verification_status: GstinVerificationStatusEnum
     gstin_verification_notes: str | None
     drug_license_verification_status: DocVerificationStatusEnum
@@ -87,6 +88,8 @@ class FormulationItem(BaseModel):
     pack_size: str | None
     schedule_class: ScheduleClassEnum
     controlled_flag: bool
+    low_stock_threshold: int | None
+    high_stock_threshold: int | None
     created_at: datetime
     updated_at: datetime
 
@@ -107,6 +110,8 @@ class FormulationCreate(BaseModel):
     pack_size: str | None = None
     schedule_class: ScheduleClassEnum
     controlled_flag: bool = True
+    low_stock_threshold: int | None = None
+    high_stock_threshold: int | None = None
 
 
 class FormulationUpdate(BaseModel):
@@ -117,6 +122,10 @@ class FormulationUpdate(BaseModel):
     pack_size: str | None = None
     schedule_class: ScheduleClassEnum | None = None
     controlled_flag: bool | None = None
+    # Pass `null` to clear an existing threshold. Service treats
+    # "field absent" and "field set to null" differently.
+    low_stock_threshold: int | None = None
+    high_stock_threshold: int | None = None
 
 
 class GstinReverifyResponse(BaseModel):

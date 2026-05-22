@@ -35,6 +35,7 @@ const KIND_META: Record<NotificationKind, { Icon: typeof Bell; tint: string }> =
   RENEWAL_REJECTED:          { Icon: FileBadge,     tint: "text-red-600 bg-red-50" },
   FIRM_APPROVED:             { Icon: Building2,     tint: "text-green-600 bg-green-50" },
   FIRM_REJECTED:             { Icon: Building2,     tint: "text-red-600 bg-red-50" },
+  FIRM_REGISTERED:           { Icon: Building2,     tint: "text-violet-600 bg-violet-50" },
 }
 
 function timeAgo(iso: string): string {

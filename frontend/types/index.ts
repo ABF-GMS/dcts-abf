@@ -55,6 +55,7 @@ export interface FirmProfile {
   contact_email: string
   drug_license_doc: string | null
   gst_cert_doc: string | null
+  cin_doc_s3_key: string | null
   gstin_verification_status: GstinVerificationStatus
   gstin_verification_notes: string | null
   drug_license_verification_status: DocVerificationStatus
@@ -87,6 +88,7 @@ export interface FirmListItem {
   contact_phone: string
   drug_license_doc: string | null
   gst_cert_doc: string | null
+  cin_doc_s3_key: string | null
   gstin_verification_status: GstinVerificationStatus
   gstin_verification_notes: string | null
   drug_license_verification_status: DocVerificationStatus
@@ -116,6 +118,8 @@ export interface Formulation {
   pack_size: string | null
   schedule_class: ScheduleClass
   controlled_flag: boolean
+  low_stock_threshold: number | null
+  high_stock_threshold: number | null
   created_at: string
   updated_at: string
 }
@@ -282,6 +286,7 @@ export type NotificationKind =
   | "RENEWAL_REJECTED"
   | "FIRM_APPROVED"
   | "FIRM_REJECTED"
+  | "FIRM_REGISTERED"
 
 export interface NotificationItem {
   notification_id: string
@@ -523,4 +528,80 @@ export interface DestructionRequest {
   phase2_reviewed_by: string | null
   phase2_reviewed_at: string | null
   phase2_review_notes: string | null
+}
+
+// ─── Admin · stocks & insights (Wave 7) ─────────────────────────────────────
+
+export interface DistrictTopDrug {
+  drug_code: string
+  generic_name: string
+  schedule_class: ScheduleClass
+  qty: number
+}
+
+export interface DistrictStockRow {
+  district: string
+  total_qty: number
+  distinct_batches: number
+  firm_count: number
+  schedule_split: Record<string, number>
+  top_drugs: DistrictTopDrug[]
+}
+
+export interface DistrictStockResponse {
+  items: DistrictStockRow[]
+  filters: { drug_code: string | null; schedule_class: string | null }
+}
+
+export type StockAlertBucket = "STOCKOUT" | "LOW" | "HIGH"
+
+export interface StockAlertRow {
+  node_id: string
+  ufid: string | null
+  trade_name: string
+  district: string
+  node_type: NodeType
+  drug_code: string
+  generic_name: string
+  schedule_class: ScheduleClass
+  qty_in_hand: number
+  low_threshold: number | null
+  high_threshold: number | null
+  bucket: StockAlertBucket
+}
+
+export interface StockAlertsResponse {
+  items: StockAlertRow[]
+  counts: Record<StockAlertBucket, number>
+}
+
+export type TrendMetric =
+  | "dispatched_qty"
+  | "accepted_qty"
+  | "destroyed_qty"
+  | "anomaly_rate"
+  | "schedule_x_share"
+
+export interface TrendPoint {
+  bucket: string
+  value: number
+}
+
+export interface TrendResponse {
+  metric: TrendMetric
+  interval: "day" | "week"
+  filters: Record<string, string | null>
+  series: TrendPoint[]
+}
+
+export interface FlowCell {
+  from_district: string
+  to_district: string
+  qty: number
+}
+
+export interface FlowResponse {
+  districts: string[]
+  cells: FlowCell[]
+  filters: Record<string, string | null>
 }

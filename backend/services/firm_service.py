@@ -15,6 +15,7 @@ from models.enums import (
     GstinVerificationStatusEnum,
     NodeStatusEnum,
     NodeTypeEnum,
+    NotificationKindEnum,
 )
 from models.firm_license import FirmLicense
 from models.node_registry import NodeRegistry
@@ -26,6 +27,7 @@ from schemas.firms import (
     FirmRegisterResponse,
 )
 from services.cognito_service import CognitoService
+from services.notification_service import notify
 
 logger = logging.getLogger(__name__)
 
@@ -108,6 +110,7 @@ class FirmService:
             contact_email=str(payload.contact_email),
             drug_license_doc=payload.drug_license_doc,
             gst_cert_doc=payload.gst_cert_doc,
+            cin_doc_s3_key=payload.cin_doc_s3_key,
             gstin_verification_status=GstinVerificationStatusEnum.PENDING,
             drug_license_verification_status=DocVerificationStatusEnum.PENDING,
             gst_cert_verification_status=DocVerificationStatusEnum.PENDING,
@@ -154,6 +157,24 @@ class FirmService:
         )
         self._db.add(audit)
         await self._db.flush()
+
+        # Fan out a FIRM_REGISTERED notification to every admin so the
+        # /admin Action Center doesn't silently accumulate pending firms.
+        admin_ids = (await self._db.execute(
+            select(NodeRegistry.node_id).where(NodeRegistry.node_type == NodeTypeEnum.ADMIN)
+        )).scalars().all()
+        for admin_id in admin_ids:
+            await notify(
+                self._db,
+                node_id=admin_id,
+                kind=NotificationKindEnum.FIRM_REGISTERED,
+                title=f"New firm registered · {payload.trade_name}",
+                body=(
+                    f"{payload.node_type.value} from {payload.district} submitted an application. "
+                    "Open the Firms page to review documents and approve or reject."
+                ),
+                link="/admin/nodes?status=PENDING",
+            )
 
         logger.info("Firm registered: node_id=%s type=%s", node_id, payload.node_type.value)
 
@@ -209,6 +230,7 @@ class FirmService:
         node.contact_phone = payload.contact_phone
         node.drug_license_doc = payload.drug_license_doc
         node.gst_cert_doc = payload.gst_cert_doc
+        node.cin_doc_s3_key = payload.cin_doc_s3_key
         node.status = NodeStatusEnum.PENDING
         node.rejection_reason = None
         # Reset verification — fresh data needs a fresh check

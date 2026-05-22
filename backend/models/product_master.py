@@ -1,5 +1,5 @@
 from typing import Optional
-from sqlalchemy import String, Boolean, Enum as SAEnum
+from sqlalchemy import String, Boolean, Integer, Enum as SAEnum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from .base import Base, TimestampMixin
 from .enums import ScheduleClassEnum
@@ -34,6 +34,11 @@ class ProductMaster(Base, TimestampMixin):
     controlled_flag: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default="true"
     )
+
+    # State-wide stock alert thresholds, admin-managed.
+    # NULL = no alert configured. Enforced low < high via CHECK constraint.
+    low_stock_threshold: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    high_stock_threshold: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
     # ── Relationships ────────────────────────────────────────
     batches: Mapped[list["BatchRegistry"]] = relationship(

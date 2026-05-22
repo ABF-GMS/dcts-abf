@@ -102,6 +102,13 @@ class FirmBaseRequest(BaseModel):
 
     drug_license_doc: str = Field(description="S3 key of uploaded drug license")
     gst_cert_doc: str = Field(description="S3 key of uploaded GST certificate")
+    # S3 key of the Certificate of Incorporation PDF.
+    # Required for company-type firms (MFR/CFA). Validation in
+    # `cin_doc_required_for_companies` mirrors the rule on `cin`.
+    cin_doc_s3_key: str | None = Field(
+        default=None,
+        description="S3 key of uploaded CIN (Certificate of Incorporation) document",
+    )
 
     additional_licenses: list[FirmLicenseInput] = Field(
         default_factory=list,
@@ -157,6 +164,15 @@ class FirmBaseRequest(BaseModel):
             raise ValueError(
                 f"CIN is required for {self.node_type.value}. "
                 "Retailers and Hospitals may leave it empty."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def cin_doc_required_for_companies(self) -> "FirmBaseRequest":
+        if self.node_type in CIN_REQUIRED_TYPES and not self.cin_doc_s3_key:
+            raise ValueError(
+                f"CIN certificate (PDF) is required for {self.node_type.value}. "
+                "Upload the Certificate of Incorporation issued by MCA."
             )
         return self
 
@@ -257,6 +273,7 @@ class FirmProfileResponse(BaseModel):
 
     drug_license_doc: str | None
     gst_cert_doc: str | None
+    cin_doc_s3_key: str | None
 
     gstin_verification_status: GstinVerificationStatusEnum
     gstin_verification_notes: str | None
@@ -295,7 +312,7 @@ class FirmReapplyResponse(BaseModel):
 class PresignedUrlRequest(BaseModel):
     filename: str = Field(max_length=255)
     content_type: str
-    doc_type: str = Field(pattern="^(drug_license|gst_cert|additional_license|premise_photo|license_renewal)$")
+    doc_type: str = Field(pattern="^(drug_license|gst_cert|cin_cert|additional_license|premise_photo|license_renewal)$")
 
 
 class PresignedUrlResponse(BaseModel):

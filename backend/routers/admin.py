@@ -593,6 +593,7 @@ async def update_node(
     node.contact_phone = body.contact_phone
     node.drug_license_doc = body.drug_license_doc
     node.gst_cert_doc = body.gst_cert_doc
+    node.cin_doc_s3_key = body.cin_doc_s3_key
     db.add(node)
 
     for row in node.additional_licenses:
@@ -765,6 +766,127 @@ async def _get_any_node(node_id: str, db: AsyncSession) -> NodeRegistry:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
                             detail={"code": "NODE_NOT_FOUND", "message": f"No node with id {node_id}"})
     return node
+
+
+# ── Per-firm activity (used by the Review drawer) ─────────────────────────────
+
+
+@router.get(
+    "/nodes/{node_id}/activity",
+    response_model=ApiResponse[dict],
+    summary="Stock holdings + recent transactions for a single firm",
+)
+async def admin_node_activity(
+    node_id: str,
+    txn_limit: int = Query(default=8, ge=1, le=50),
+    admin: NodeRegistry = _admin_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Returns a compact activity summary used by the firm Review drawer:
+      * stock holdings — qty_in_hand per drug, rolled across batches
+      * recent_transactions — last N rows from transaction_log where this firm
+        is the sender OR receiver
+    """
+    await _get_any_node(node_id, db)
+
+    # Holdings — sum qty_in_hand across batches per drug.
+    holdings_q = (
+        select(
+            ProductMaster.drug_code,
+            ProductMaster.generic_name,
+            ProductMaster.schedule_class,
+            func.sum(StockLedger.qty_in_hand).label("qty"),
+            func.count(StockLedger.batch_id).label("batches"),
+        )
+        .select_from(StockLedger)
+        .join(ProductMaster, ProductMaster.drug_code == StockLedger.drug_code)
+        .where(StockLedger.node_id == node_id)
+        .where(StockLedger.qty_in_hand > 0)
+        .group_by(ProductMaster.drug_code, ProductMaster.generic_name, ProductMaster.schedule_class)
+        .order_by(func.sum(StockLedger.qty_in_hand).desc())
+    )
+    holdings = [
+        {
+            "drug_code": r.drug_code,
+            "generic_name": r.generic_name,
+            "schedule_class": r.schedule_class.value,
+            "qty": int(r.qty or 0),
+            "batches": int(r.batches or 0),
+        }
+        for r in (await db.execute(holdings_q)).all()
+    ]
+
+    # Recent transactions — last N where this node is sender or receiver.
+    from_node = aliased(NodeRegistry)
+    to_node = aliased(NodeRegistry)
+    txn_q = (
+        select(
+            TransactionLog,
+            ProductMaster.generic_name.label("drug_name"),
+            from_node.trade_name.label("from_name"),
+            to_node.trade_name.label("to_name"),
+        )
+        .join(ProductMaster, ProductMaster.drug_code == TransactionLog.drug_code)
+        .join(from_node, from_node.node_id == TransactionLog.from_node_id)
+        .join(to_node, to_node.node_id == TransactionLog.to_node_id)
+        .where(
+            (TransactionLog.from_node_id == node_id)
+            | (TransactionLog.to_node_id == node_id)
+        )
+        .order_by(TransactionLog.logged_at.desc())
+        .limit(txn_limit)
+    )
+    txns = []
+    for txn, drug_name, from_name, to_name in (await db.execute(txn_q)).all():
+        txns.append({
+            "txn_id": txn.txn_id,
+            "txn_type": txn.txn_type.value,
+            "status": txn.status.value,
+            "qty": txn.qty,
+            "drug_generic_name": drug_name,
+            "drug_code": txn.drug_code,
+            "from_trade_name": from_name,
+            "to_trade_name": to_name,
+            "from_is_self": txn.from_node_id == node_id,
+            "invoice_no": txn.invoice_no,
+            "logged_at": txn.logged_at.isoformat(),
+        })
+
+    return ApiResponse.ok({
+        "node_id": node_id,
+        "holdings": holdings,
+        "recent_transactions": txns,
+    })
+
+
+# ── Document viewing ──────────────────────────────────────────────────────────
+
+
+@router.get(
+    "/documents/view",
+    response_model=ApiResponse[dict],
+    summary="Admin: short-lived CloudFront URL for any document key",
+)
+async def admin_document_view_url(
+    key: str,
+    admin: NodeRegistry = _admin_dep,
+):
+    """
+    Mirror of `/v1/inspector/documents/view`. Demo-stub keys
+    (written by `scripts/seed_demo.py`) are short-circuited to a public
+    placeholder PDF inside the S3 service.
+    """
+    from services.s3_service import get_s3_service
+    s3 = get_s3_service()
+    try:
+        view_url = s3.generate_cloudfront_view_url(key)
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"code": "VIEW_URL_ERROR", "message": str(exc)},
+        ) from exc
+    return ApiResponse.ok({"url": view_url, "expires_in": 300})
 
 
 # ── License renewal review (admin) ────────────────────────────────────────────
