@@ -204,14 +204,15 @@ function EditDrawer({
     }
   }
 
-  const Field = ({ label, k, type = "text" }: { label: string; k: string; type?: string }) => (
+  const Field = ({ label, k, type = "text", disabled = false }: { label: string; k: string; type?: string; disabled?: boolean }) => (
     <div>
       <label className="block text-xs font-medium text-gray-600 mb-1">{label}</label>
       <Input
         type={type}
         value={(form as any)[k]}
         onChange={set(k)}
-        className="text-sm"
+        disabled={disabled}
+        className={`text-sm ${disabled ? "bg-gray-50 text-gray-500" : ""}`}
       />
     </div>
   )
@@ -252,9 +253,9 @@ function EditDrawer({
           </div>
           <div className="grid grid-cols-2 gap-3">
             <Field label="License Validity" k="license_validity" type="date" />
-            <Field label="CIN" k="cin" />
+            <Field label="CIN" k="cin" disabled />
           </div>
-          <Field label="GSTIN" k="gstin" />
+          <Field label="GSTIN" k="gstin" disabled />
           <Field label="Address" k="address" />
           <div className="grid grid-cols-2 gap-3">
             <Field label="District" k="district" />
