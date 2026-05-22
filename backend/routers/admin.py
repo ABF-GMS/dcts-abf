@@ -15,7 +15,7 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy import asc, case, desc, func, select
+from sqlalchemy import asc, case, desc, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
@@ -31,6 +31,7 @@ from models.enums import (
     NodeTypeEnum,
     NotificationKindEnum,
     TxnStatusEnum,
+    TxnTypeEnum,
 )
 from models.license_renewal import LicenseRenewalRequest
 from models.node_registry import NodeRegistry
@@ -79,21 +80,39 @@ async def get_dashboard(
     admin: NodeRegistry = _admin_dep,
     db: AsyncSession = Depends(get_db),
 ):
-    # Enrolled counts
+    # Enrolled counts — firms only (ADMIN / INSPECTOR are not "firms").
+    _FIRM_TYPES = [NodeTypeEnum.MANUFACTURER, NodeTypeEnum.CF_AGENT]
+
     by_type_rows = (await db.execute(
         select(NodeRegistry.node_type, func.count().label("cnt"))
+        .where(NodeRegistry.node_type.in_(_FIRM_TYPES))
         .group_by(NodeRegistry.node_type)
     )).all()
     by_type = {r.node_type.value: r.cnt for r in by_type_rows}
 
     by_status_rows = (await db.execute(
         select(NodeRegistry.status, func.count().label("cnt"))
-        .where(NodeRegistry.node_type.in_([NodeTypeEnum.MANUFACTURER, NodeTypeEnum.CF_AGENT]))
+        .where(NodeRegistry.node_type.in_(_FIRM_TYPES))
         .group_by(NodeRegistry.status)
     )).all()
     by_status = {r.status.value: r.cnt for r in by_status_rows}
 
     total_enrolled = sum(by_type.values())
+
+    # Onboarding ratio per role: APPROVED out of total ever registered.
+    onboarding_rows = (await db.execute(
+        select(NodeRegistry.node_type, NodeRegistry.status, func.count().label("cnt"))
+        .where(NodeRegistry.node_type.in_(_FIRM_TYPES))
+        .group_by(NodeRegistry.node_type, NodeRegistry.status)
+    )).all()
+    onboarding: dict[str, dict[str, int]] = {
+        NodeTypeEnum.MANUFACTURER.value: {"approved": 0, "pending": 0, "rejected": 0, "suspended": 0, "total": 0},
+        NodeTypeEnum.CF_AGENT.value: {"approved": 0, "pending": 0, "rejected": 0, "suspended": 0, "total": 0},
+    }
+    for r in onboarding_rows:
+        bucket = onboarding[r.node_type.value]
+        bucket[r.status.value.lower()] = bucket.get(r.status.value.lower(), 0) + r.cnt
+        bucket["total"] += r.cnt
 
     # Stock
     total_stock = (await db.execute(
@@ -271,6 +290,7 @@ async def get_dashboard(
             "total": total_enrolled,
             "by_type": by_type,
             "by_status": by_status,
+            "onboarding": onboarding,
         },
         "stock": {
             "total_qty_in_hand": int(total_stock),
@@ -365,6 +385,95 @@ async def admin_recent_transactions(
         for r in rows
     ]
     return ApiResponse.ok({"items": items})
+
+
+# ── All transactions (filterable, paginated) ──────────────────────────────────
+
+@router.get(
+    "/transactions",
+    summary="All system transactions with drug / district / firm / status filters",
+)
+async def admin_transactions(
+    drug_code: str | None = Query(default=None, description="Filter by molecule (product_master.drug_code)."),
+    district: str | None = Query(default=None, description="Match txns where sender OR receiver is in this district."),
+    firm_node_id: str | None = Query(default=None, description="Match txns where this firm is sender OR receiver."),
+    txn_type: TxnTypeEnum | None = Query(default=None),
+    status_filter: TxnStatusEnum | None = Query(default=None, alias="status"),
+    date_from: date | None = Query(default=None, alias="from"),
+    date_to: date | None = Query(default=None, alias="to"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=25, ge=1, le=100),
+    admin: NodeRegistry = _admin_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    FromNode = aliased(NodeRegistry)
+    ToNode = aliased(NodeRegistry)
+
+    base = (
+        select(TransactionLog, FromNode, ToNode, ProductMaster.generic_name)
+        .join(FromNode, FromNode.node_id == TransactionLog.from_node_id)
+        .join(ToNode, ToNode.node_id == TransactionLog.to_node_id)
+        .join(ProductMaster, ProductMaster.drug_code == TransactionLog.drug_code)
+    )
+
+    filters = []
+    if drug_code:
+        filters.append(TransactionLog.drug_code == drug_code)
+    if district:
+        filters.append(or_(FromNode.district == district, ToNode.district == district))
+    if firm_node_id:
+        filters.append(or_(
+            TransactionLog.from_node_id == firm_node_id,
+            TransactionLog.to_node_id == firm_node_id,
+        ))
+    if txn_type is not None:
+        filters.append(TransactionLog.txn_type == txn_type)
+    if status_filter is not None:
+        filters.append(TransactionLog.status == status_filter)
+    if date_from:
+        filters.append(TransactionLog.logged_at >= datetime.combine(date_from, datetime.min.time(), tzinfo=UTC))
+    if date_to:
+        filters.append(TransactionLog.logged_at <= datetime.combine(date_to, datetime.max.time(), tzinfo=UTC))
+
+    if filters:
+        base = base.where(*filters)
+
+    total = (await db.execute(
+        select(func.count()).select_from(base.subquery())
+    )).scalar_one()
+
+    rows = (await db.execute(
+        base.order_by(desc(TransactionLog.logged_at))
+        .limit(page_size)
+        .offset((page - 1) * page_size)
+    )).all()
+
+    items = [
+        {
+            "txn_id": t.txn_id,
+            "txn_type": t.txn_type.value,
+            "status": t.status.value,
+            "qty": int(t.qty),
+            "logged_at": t.logged_at.isoformat(),
+            "drug_code": t.drug_code,
+            "drug_generic_name": generic_name,
+            "from_trade_name": fn.trade_name,
+            "from_ufid": fn.ufid,
+            "from_district": fn.district,
+            "from_node_type": fn.node_type.value,
+            "to_trade_name": tn.trade_name,
+            "to_ufid": tn.ufid,
+            "to_district": tn.district,
+            "to_node_type": tn.node_type.value,
+        }
+        for (t, fn, tn, generic_name) in rows
+    ]
+    return ApiResponse.ok({
+        "items": items,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+    })
 
 
 # ── Global search ─────────────────────────────────────────────────────────────
@@ -495,10 +604,13 @@ async def list_nodes(
     admin: NodeRegistry = _admin_dep,
     db: AsyncSession = Depends(get_db),
 ):
-    q = select(NodeRegistry)
+    # "Firms" excludes ADMIN / INSPECTOR — those are platform users, not firms.
+    q = select(NodeRegistry).where(
+        NodeRegistry.node_type.in_([NodeTypeEnum.MANUFACTURER, NodeTypeEnum.CF_AGENT])
+    )
     if status_filter:
         q = q.where(NodeRegistry.status == status_filter)
-    if type_filter:
+    if type_filter and type_filter in (NodeTypeEnum.MANUFACTURER, NodeTypeEnum.CF_AGENT):
         q = q.where(NodeRegistry.node_type == type_filter)
     if region == "punjab":
         q = q.where(NodeRegistry.state == "Punjab")

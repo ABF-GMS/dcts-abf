@@ -18,6 +18,7 @@ import {
   Boxes,
   AlertOctagon,
   LineChart,
+  ArrowLeftRight,
 } from "lucide-react"
 import { useAuthStore } from "@/store/auth"
 import { Button } from "@/components/ui/button"
@@ -85,6 +86,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const navItems = [
     { href: "/admin", label: "Dashboard", icon: LayoutDashboard, exact: true },
     { href: "/admin/insights", label: "Insights", icon: LineChart },
+    { href: "/admin/transactions", label: "Transactions", icon: ArrowLeftRight },
     { href: "/admin/stocks/districts", label: "District Stocks", icon: Boxes },
     { href: "/admin/stocks/alerts", label: "Stock Alerts", icon: AlertOctagon },
     { href: "/admin/nodes", label: "All Firms", icon: Users },

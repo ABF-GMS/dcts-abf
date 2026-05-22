@@ -416,10 +416,44 @@ export interface LicenseRenewalListResponse {
 
 // ─── Admin dashboard ────────────────────────────────────────────────────────
 
+export interface AdminOnboardingStat {
+  approved: number
+  pending: number
+  rejected: number
+  suspended: number
+  total: number
+}
+
 export interface AdminEnrolledStats {
   total: number
   by_type: Record<string, number>
   by_status: Record<string, number>
+  onboarding: Record<string, AdminOnboardingStat>
+}
+
+export interface AdminTransaction {
+  txn_id: string
+  txn_type: TxnType
+  status: TxnStatus
+  qty: number
+  logged_at: string
+  drug_code: string
+  drug_generic_name: string
+  from_trade_name: string
+  from_ufid: string | null
+  from_district: string
+  from_node_type: string
+  to_trade_name: string
+  to_ufid: string | null
+  to_district: string
+  to_node_type: string
+}
+
+export interface AdminTransactionsResponse {
+  items: AdminTransaction[]
+  total: number
+  page: number
+  page_size: number
 }
 
 export interface AdminStockByManufacturer {

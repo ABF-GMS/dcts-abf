@@ -12,7 +12,7 @@ import {
   AlertTriangle, Clock, AlertCircle, Pill, Building2, ChevronRight,
   Search, Shield, FileWarning, FileBadge, Trash2,
   ShieldAlert, Receipt, X, Users, RefreshCw,
-  ArrowDownToLine, ArrowUpFromLine,
+  ArrowDownToLine, ArrowUpFromLine, UserPlus,
 } from "lucide-react"
 import { apiGet } from "@/lib/api"
 import type {
@@ -488,6 +488,52 @@ function FirmMixLegendRow({ color, label, value, total }: {
   )
 }
 
+// ─── Onboarding Progress ──────────────────────────────────────────────────────
+
+function OnboardingCard({ enrolled }: { enrolled: AdminEnrolledStats | undefined }) {
+  if (!enrolled) {
+    return (
+      <div className="bg-white rounded-xl border border-gray-200 p-5">
+        <Skeleton className="h-32" />
+      </div>
+    )
+  }
+  
+  const mfr = enrolled.onboarding["MANUFACTURER"]
+  const cfa = enrolled.onboarding["CF_AGENT"]
+
+  return (
+    <div className="bg-white rounded-xl border border-gray-200 p-5">
+      <div className="flex items-center gap-2 mb-3">
+        <UserPlus className="h-4 w-4 text-emerald-600" />
+        <SectionTitle>Onboarding Progress</SectionTitle>
+      </div>
+
+      <div className="space-y-5 mt-5">
+        <OnboardingRow label="Manufacturers" stat={mfr} color="bg-violet-600" />
+        <OnboardingRow label="C&F Agents" stat={cfa} color="bg-blue-600" />
+      </div>
+    </div>
+  )
+}
+
+function OnboardingRow({ label, stat, color }: { label: string; stat: any; color: string }) {
+  const approved = stat?.approved ?? 0
+  const total = stat?.total ?? 0
+  const pct = total > 0 ? Math.round((approved / total) * 100) : 0
+  return (
+    <div>
+      <div className="flex justify-between text-xs mb-1.5">
+        <span className="font-medium text-gray-700">{label}</span>
+        <span className="text-gray-500"><strong className="text-gray-900">{approved}</strong> of {total}</span>
+      </div>
+      <div className="h-2 w-full bg-gray-100 rounded-full overflow-hidden">
+        <div className={`h-full ${color} rounded-full transition-all`} style={{ width: `${pct}%` }} />
+      </div>
+    </div>
+  )
+}
+
 // ─── Recent transactions widget (filterable) ──────────────────────────────────
 
 function RecentTxnRow({ txn }: { txn: RecentTransaction }) {
@@ -854,10 +900,11 @@ export default function AdminDashboardPage() {
         </div>
       </div>
 
-      {/* ── Compliance + Firm Mix ────────────────────────────────────────── */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      {/* ── Compliance + Firm Mix + Onboarding ───────────────────────────── */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <ComplianceWatchCard alerts={data?.alerts} />
         <FirmMixCard enrolled={data?.enrolled} />
+        <OnboardingCard enrolled={data?.enrolled} />
       </div>
 
       {/* ── Drug-wise quantity ───────────────────────────────────────────── */}
