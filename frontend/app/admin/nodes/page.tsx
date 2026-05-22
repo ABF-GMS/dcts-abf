@@ -6,7 +6,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import {
   ChevronLeft, ChevronRight, ChevronDown, ChevronUp, ChevronsUpDown,
-  Pencil, Trash2, ShieldOff, ShieldCheck, XCircle,
+  Pencil, Trash2, ShieldOff, ShieldCheck, RotateCcw, XCircle,
   CheckCircle2, Clock, AlertCircle, Search, X,
   Eye, FileText, Image as ImageIcon, MapPin, Phone, Mail,
   Building2, BadgeCheck, AlertOctagon, Boxes, Receipt,
@@ -784,6 +784,12 @@ export default function AdminNodesPage() {
     onError: (err: any) => toast.error(err.message ?? "Failed to suspend"),
   })
 
+  const reinstateMut = useMutation({
+    mutationFn: (nodeId: string) => apiPatch(`/v1/admin/nodes/${nodeId}/reinstate`),
+    onSuccess: () => { toast.success("Firm reinstated"); qc.invalidateQueries({ queryKey: ["admin"] }) },
+    onError: (err: any) => toast.error(err.message ?? "Failed to reinstate"),
+  })
+
   // ── Sort toggle ───────────────────────────────────────────────────────────
   const toggleSort = (k: string) => {
     if (sortBy === k) setSortDir((d) => (d === "asc" ? "desc" : "asc"))
@@ -998,16 +1004,31 @@ export default function AdminNodesPage() {
                           <Pencil className="h-3.5 w-3.5" />
                         </Button>
 
-                        {/* Suspend (if not already suspended) */}
-                        {firm.status !== "SUSPENDED" && firm.node_type !== "ADMIN" && firm.status === "APPROVED" && (
+                        {/* Suspend (if approved) */}
+                        {firm.node_type !== "ADMIN" && firm.status === "APPROVED" && (
                           <Button
                             variant="ghost"
                             size="icon"
                             className="h-7 w-7 text-gray-400 hover:text-amber-600"
                             title="Suspend"
                             onClick={() => suspendMut.mutate(firm.node_id)}
+                            disabled={suspendMut.isPending}
                           >
                             <ShieldOff className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
+
+                        {/* Reinstate (if suspended) */}
+                        {firm.node_type !== "ADMIN" && firm.status === "SUSPENDED" && (
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-7 w-7 text-gray-400 hover:text-green-600"
+                            title="Reinstate"
+                            onClick={() => reinstateMut.mutate(firm.node_id)}
+                            disabled={reinstateMut.isPending}
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
                           </Button>
                         )}
 

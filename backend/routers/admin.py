@@ -706,6 +706,26 @@ async def suspend_node(
     return ApiResponse.ok({"node_id": node_id, "status": "SUSPENDED"})
 
 
+@router.patch("/nodes/{node_id}/reinstate", summary="Reinstate a suspended node (SUSPENDED → APPROVED)")
+async def reinstate_node(
+    node_id: str,
+    admin: NodeRegistry = _admin_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    node = await _get_any_node(node_id, db)
+    if node.status != NodeStatusEnum.SUSPENDED:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "NOT_SUSPENDED",
+                    "message": f"Node is in status {node.status.value}; only SUSPENDED nodes can be reinstated"},
+        )
+    node.status = NodeStatusEnum.APPROVED
+    db.add(node)
+    await db.commit()
+    logger.info("Admin reinstated node: node_id=%s by=%s", node_id, admin.node_id)
+    return ApiResponse.ok({"node_id": node_id, "status": "APPROVED"})
+
+
 @router.patch("/nodes/{node_id}/approve", summary="Approve a node")
 async def approve_node(
     node_id: str,
