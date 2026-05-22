@@ -313,22 +313,53 @@ export interface FirmDashboardStockByDrug {
   qty: number
 }
 
+export interface FirmDashboardLowStockDrug {
+  drug_code: string
+  generic_name: string
+  qty: number
+  low_stock_threshold: number
+}
+
+export interface FirmDashboardHighStockDrug {
+  drug_code: string
+  generic_name: string
+  qty: number
+  high_stock_threshold: number
+}
+
 export interface FirmDashboard {
   stock: {
     total_qty_in_hand: number
     distinct_batches: number
     expiring_soon_batches: number
     expired_in_hand_batches: number
+    expiring_90d_batches: number
+    expiring_90d_qty: number
     by_drug: FirmDashboardStockByDrug[]
   }
   transactions: {
     total: number
     outbound_30d: number
     inbound_30d: number
+    outbound_qty_7d: number
+    outbound_qty_prev_7d: number
+    inbound_qty_7d: number
+    inbound_qty_prev_7d: number
   }
   pending: {
     inbound_acks: number
     outbound_acks: number
+    returns_initiated_outbound: number
+    rejected_outbound_30d: number
+  }
+  destruction: {
+    doc_pending: number
+    doc_rejected: number
+    pending_review: number
+  }
+  alerts: {
+    low_stock_drugs: FirmDashboardLowStockDrug[]
+    high_stock_drugs: FirmDashboardHighStockDrug[]
   }
   license: {
     validity: string | null

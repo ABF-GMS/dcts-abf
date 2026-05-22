@@ -5,14 +5,13 @@ import Link from "next/link"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import axios from "axios"
 import { toast } from "sonner"
-import { Clock, CheckCircle2, XCircle, RefreshCw, Boxes, ArrowLeftRight, FileBadge, Upload, ExternalLink, Package, TrendingUp, AlertTriangle, Inbox, BarChart3 } from "lucide-react"
+import { Clock, CheckCircle2, XCircle, RefreshCw, Boxes, ArrowLeftRight, FileBadge, Upload, ExternalLink, Package, TrendingUp, TrendingDown, AlertTriangle, AlertOctagon, Inbox, BarChart3, Trash2, RotateCcw, CalendarClock } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Separator } from "@/components/ui/separator"
 import { useAuthStore } from "@/store/auth"
 import { api, apiGet, apiPost } from "@/lib/api"
 import type {
@@ -435,7 +434,7 @@ function KpiTile({
 }: {
   label: string
   value: string | number
-  sub?: string
+  sub?: React.ReactNode
   Icon: typeof Package
   accent: string
 }) {
@@ -453,6 +452,48 @@ function KpiTile({
       </CardContent>
     </Card>
   )
+}
+
+function pctDelta(curr: number, prev: number): string {
+  if (curr === 0 && prev === 0) return "—"
+  if (prev === 0) return "new"
+  const pct = Math.round(((curr - prev) / prev) * 100)
+  return (pct >= 0 ? "+" : "") + pct + "% vs prior 7d"
+}
+
+function deltaTone(curr: number, prev: number): string {
+  if (curr === 0 && prev === 0) return "text-muted-foreground"
+  if (prev === 0) return "text-violet-700"
+  return curr >= prev ? "text-green-700" : "text-red-700"
+}
+
+function ActionTile({
+  label, value, sub, Icon, accent, href, tone,
+}: {
+  label: string
+  value: string | number
+  sub?: React.ReactNode
+  Icon: typeof Package
+  accent: string
+  href?: string
+  tone?: "red" | "amber" | "neutral"
+}) {
+  const border = tone === "red" ? "border-red-200" : tone === "amber" ? "border-amber-200" : ""
+  const body = (
+    <Card className={border}>
+      <CardContent className="p-4 flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-xs text-muted-foreground truncate">{label}</p>
+          <p className="text-xl font-bold mt-0.5 leading-none">{value}</p>
+          {sub && <p className="text-[11px] text-muted-foreground mt-1.5">{sub}</p>}
+        </div>
+        <div className={`shrink-0 w-9 h-9 rounded-lg flex items-center justify-center ${accent}`}>
+          <Icon className="w-4 h-4" />
+        </div>
+      </CardContent>
+    </Card>
+  )
+  return href ? <Link href={href} className="block">{body}</Link> : body
 }
 
 function DashboardOverview({ profile }: { profile: FirmProfile }) {
@@ -487,65 +528,189 @@ function DashboardOverview({ profile }: { profile: FirmProfile }) {
 
   const isMfr = profile.node_type === "MANUFACTURER"
 
-  // Role-aware second KPI
-  const pendingKpi = isMfr
-    ? {
-        label: "Pending outbound ACKs",
-        value: data.pending.outbound_acks,
-        sub: `${data.pending.outbound_acks} dispatch${data.pending.outbound_acks === 1 ? "" : "es"} awaiting receiver`,
-        accent: data.pending.outbound_acks > 0 ? "bg-blue-100 text-blue-700" : "bg-slate-100 text-slate-700",
-      }
-    : {
-        label: "Pending inbound ACKs",
-        value: data.pending.inbound_acks,
-        sub: `${data.pending.inbound_acks} shipment${data.pending.inbound_acks === 1 ? "" : "s"} to accept/reject`,
-        accent: data.pending.inbound_acks > 0 ? "bg-blue-100 text-blue-700" : "bg-slate-100 text-slate-700",
-      }
+  const licenseExpiryValue = data.license.validity
+    ? new Date(data.license.validity).toLocaleDateString("en-IN", { day: "numeric", month: "short" })
+    : "—"
 
-  // Role-aware third KPI
-  const thirdKpi = isMfr
-    ? {
-        label: "Dispatched (30d)",
-        value: data.transactions.outbound_30d,
-        sub: `${data.transactions.inbound_30d} returns received`,
-      }
-    : {
-        label: "Txns (30d)",
-        value: data.transactions.outbound_30d + data.transactions.inbound_30d,
-        sub: `${data.transactions.outbound_30d} out · ${data.transactions.inbound_30d} in`,
-      }
+  // ── Hero KPI tiles (role-aware) ──
+  const heroTiles = isMfr
+    ? [
+        {
+          label: "Pending outbound ACKs",
+          value: data.pending.outbound_acks,
+          sub: "INITIATED dispatches awaiting receiver",
+          Icon: Inbox,
+          accent: data.pending.outbound_acks > 0
+            ? "bg-red-100 text-red-700"
+            : "bg-slate-100 text-slate-700",
+        },
+        {
+          label: "Dispatched (7d)",
+          value: data.transactions.outbound_qty_7d.toLocaleString("en-IN"),
+          sub: (
+            <span className={deltaTone(data.transactions.outbound_qty_7d, data.transactions.outbound_qty_prev_7d)}>
+              {pctDelta(data.transactions.outbound_qty_7d, data.transactions.outbound_qty_prev_7d)}
+            </span>
+          ),
+          Icon: data.transactions.outbound_qty_7d >= data.transactions.outbound_qty_prev_7d ? TrendingUp : TrendingDown,
+          accent: "bg-violet-100 text-violet-700",
+        },
+        {
+          label: "Expiring stock (≤90d)",
+          value: data.stock.expiring_90d_batches,
+          sub: `${data.stock.expiring_90d_qty.toLocaleString("en-IN")} units`,
+          Icon: CalendarClock,
+          accent: data.stock.expiring_90d_batches > 0
+            ? "bg-amber-100 text-amber-700"
+            : "bg-slate-100 text-slate-700",
+        },
+        {
+          label: "License expiry",
+          value: licenseExpiryValue,
+          sub: expirySub,
+          Icon: FileBadge,
+          accent: expiryAccent,
+        },
+      ]
+    : [
+        {
+          label: "Pending inbound ACKs",
+          value: data.pending.inbound_acks,
+          sub: "INITIATED inbounds awaiting your accept",
+          Icon: Inbox,
+          accent: data.pending.inbound_acks > 0
+            ? "bg-red-100 text-red-700"
+            : "bg-slate-100 text-slate-700",
+        },
+        {
+          label: "Stock on hand",
+          value: data.stock.total_qty_in_hand.toLocaleString("en-IN"),
+          sub: `${data.stock.distinct_batches} batch${data.stock.distinct_batches === 1 ? "" : "es"}`,
+          Icon: Package,
+          accent: "bg-slate-100 text-slate-700",
+        },
+        {
+          label: "Expiring stock (≤90d)",
+          value: data.stock.expiring_90d_batches,
+          sub: `${data.stock.expiring_90d_qty.toLocaleString("en-IN")} units`,
+          Icon: CalendarClock,
+          accent: data.stock.expiring_90d_batches > 0
+            ? "bg-amber-100 text-amber-700"
+            : "bg-slate-100 text-slate-700",
+        },
+        {
+          label: "License expiry",
+          value: licenseExpiryValue,
+          sub: expirySub,
+          Icon: FileBadge,
+          accent: expiryAccent,
+        },
+      ]
+
+  // ── Action strip ──
+  const lowFirst = data.alerts.low_stock_drugs[0]
+  const highFirst = data.alerts.high_stock_drugs[0]
+  const destructionsActionable = data.destruction.doc_pending + data.destruction.doc_rejected
+
+  const actionTiles: React.ReactNode[] = isMfr
+    ? [
+        <ActionTile
+          key="rejected"
+          label="Rejected by receivers (30d)"
+          value={data.pending.rejected_outbound_30d}
+          sub={<span>Open Transactions →</span>}
+          Icon={XCircle}
+          accent={data.pending.rejected_outbound_30d > 0 ? "bg-red-100 text-red-700" : "bg-slate-100 text-slate-600"}
+          href="/dashboard/transactions?status=REJECTED&direction=outbound"
+          tone={data.pending.rejected_outbound_30d > 0 ? "red" : "neutral"}
+        />,
+        <ActionTile
+          key="destruction"
+          label="Destructions needing action"
+          value={destructionsActionable}
+          sub={
+            <span>
+              {data.destruction.doc_pending} awaiting review · {data.destruction.doc_rejected} rejected
+            </span>
+          }
+          Icon={Trash2}
+          accent={destructionsActionable > 0 ? "bg-amber-100 text-amber-700" : "bg-slate-100 text-slate-600"}
+          href="/dashboard/compliance"
+          tone={destructionsActionable > 0 ? "amber" : "neutral"}
+        />,
+        <ActionTile
+          key="lowstock"
+          label="Stock-out alerts"
+          value={data.alerts.low_stock_drugs.length}
+          sub={
+            lowFirst ? (
+              <span className="truncate block">
+                {lowFirst.generic_name}: {lowFirst.qty.toLocaleString("en-IN")} / {lowFirst.low_stock_threshold.toLocaleString("en-IN")} threshold
+              </span>
+            ) : "No low-stock drugs"
+          }
+          Icon={AlertOctagon}
+          accent={data.alerts.low_stock_drugs.length > 0 ? "bg-red-100 text-red-700" : "bg-slate-100 text-slate-600"}
+          tone={data.alerts.low_stock_drugs.length > 0 ? "red" : "neutral"}
+        />,
+      ]
+    : [
+        <ActionTile
+          key="inbound"
+          label="Inbound (7d)"
+          value={data.transactions.inbound_qty_7d.toLocaleString("en-IN") + " units"}
+          sub={
+            <span className={deltaTone(data.transactions.inbound_qty_7d, data.transactions.inbound_qty_prev_7d)}>
+              {pctDelta(data.transactions.inbound_qty_7d, data.transactions.inbound_qty_prev_7d)}
+            </span>
+          }
+          Icon={data.transactions.inbound_qty_7d >= data.transactions.inbound_qty_prev_7d ? TrendingUp : TrendingDown}
+          accent="bg-violet-100 text-violet-700"
+        />,
+        <ActionTile
+          key="returns"
+          label="Returns initiated"
+          value={data.pending.returns_initiated_outbound}
+          sub="RETURN txns still INITIATED to MFR"
+          Icon={RotateCcw}
+          accent={data.pending.returns_initiated_outbound > 0 ? "bg-amber-100 text-amber-700" : "bg-slate-100 text-slate-600"}
+          href="/dashboard/transactions?txn_type=RETURN"
+          tone={data.pending.returns_initiated_outbound > 0 ? "amber" : "neutral"}
+        />,
+        <ActionTile
+          key="highstock"
+          label="High-stock alerts"
+          value={data.alerts.high_stock_drugs.length}
+          sub={
+            highFirst ? (
+              <span className="truncate block">
+                {highFirst.generic_name}: {highFirst.qty.toLocaleString("en-IN")} / {highFirst.high_stock_threshold.toLocaleString("en-IN")} threshold
+              </span>
+            ) : "No high-stock drugs"
+          }
+          Icon={AlertTriangle}
+          accent={data.alerts.high_stock_drugs.length > 0 ? "bg-amber-100 text-amber-700" : "bg-slate-100 text-slate-600"}
+          tone={data.alerts.high_stock_drugs.length > 0 ? "amber" : "neutral"}
+        />,
+      ]
 
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <KpiTile
-          label="Stock on hand"
-          value={data.stock.total_qty_in_hand.toLocaleString("en-IN")}
-          sub={`${data.stock.distinct_batches} batch${data.stock.distinct_batches === 1 ? "" : "es"}`}
-          Icon={Package}
-          accent="bg-slate-100 text-slate-700"
-        />
-        <KpiTile
-          label={pendingKpi.label}
-          value={pendingKpi.value}
-          sub={pendingKpi.sub}
-          Icon={Inbox}
-          accent={pendingKpi.accent}
-        />
-        <KpiTile
-          label={thirdKpi.label}
-          value={thirdKpi.value}
-          sub={thirdKpi.sub}
-          Icon={TrendingUp}
-          accent="bg-violet-100 text-violet-700"
-        />
-        <KpiTile
-          label="License expiry"
-          value={data.license.validity ? new Date(data.license.validity).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : "—"}
-          sub={expirySub}
-          Icon={FileBadge}
-          accent={expiryAccent}
-        />
+        {heroTiles.map((t) => (
+          <KpiTile
+            key={t.label}
+            label={t.label}
+            value={t.value}
+            sub={t.sub}
+            Icon={t.Icon}
+            accent={t.accent}
+          />
+        ))}
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        {actionTiles}
       </div>
 
       {(data.stock.expiring_soon_batches > 0 || data.stock.expired_in_hand_batches > 0) && (
@@ -602,15 +767,6 @@ function DashboardOverview({ profile }: { profile: FirmProfile }) {
           )}
         </CardContent>
       </Card>
-    </div>
-  )
-}
-
-function Field({ label, value }: { label: string; value?: string | null }) {
-  return (
-    <div className="space-y-0.5">
-      <p className="text-xs text-muted-foreground">{label}</p>
-      <p className="text-sm font-medium">{value || "—"}</p>
     </div>
   )
 }
@@ -683,84 +839,6 @@ export default function DashboardPage() {
       {profile.status === "APPROVED" && <LicenseRenewalCard profile={profile} />}
 
       {profile.status === "APPROVED" && <RecentTransactionsCard />}
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Firm information</CardTitle>
-          <CardDescription>Details submitted during registration</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-5">
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-4">
-            <Field label="UFID" value={profile.ufid ?? "Pending approval"} />
-            <Field label="Trade name" value={profile.trade_name} />
-            <Field label="Legal name" value={profile.legal_name} />
-            <Field label="Drug license no." value={profile.license_no} />
-            <Field label="Issuing authority" value={profile.license_authority} />
-            <Field label="License expiry" value={profile.license_validity ? new Date(profile.license_validity).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "—"} />
-            {profile.cin && <Field label="CIN" value={profile.cin} />}
-            <Field label="GSTIN" value={profile.gstin} />
-            <Field
-              label="Registered on"
-              value={new Date(profile.created_at).toLocaleDateString("en-IN", {
-                day: "numeric",
-                month: "long",
-                year: "numeric",
-              })}
-            />
-          </div>
-
-          <Separator />
-
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-4">
-            <Field label="Address" value={profile.address} />
-            <Field label="District" value={profile.district} />
-            <Field label="Pincode" value={profile.pincode} />
-            {profile.police_station && (
-              <Field label="Police station" value={profile.police_station} />
-            )}
-          </div>
-
-          <Separator />
-
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-4">
-            <Field label="Contact person" value={profile.contact_name} />
-            <Field label="Mobile" value={profile.contact_phone} />
-            <Field label="Email" value={profile.contact_email} />
-          </div>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Documents</CardTitle>
-        </CardHeader>
-        <CardContent className="grid grid-cols-2 gap-4">
-          <div className="flex items-center gap-2">
-            {profile.drug_license_doc ? (
-              <CheckCircle2 className="h-4 w-4 text-green-600 shrink-0" />
-            ) : (
-              <XCircle className="h-4 w-4 text-muted-foreground shrink-0" />
-            )}
-            <span className="text-sm">Drug License</span>
-          </div>
-          <div className="flex items-center gap-2">
-            {profile.gst_cert_doc ? (
-              <CheckCircle2 className="h-4 w-4 text-green-600 shrink-0" />
-            ) : (
-              <XCircle className="h-4 w-4 text-muted-foreground shrink-0" />
-            )}
-            <span className="text-sm">GST Certificate</span>
-          </div>
-          <div className="flex items-center gap-2">
-            {profile.cin_doc_s3_key ? (
-              <CheckCircle2 className="h-4 w-4 text-green-600 shrink-0" />
-            ) : (
-              <XCircle className="h-4 w-4 text-muted-foreground shrink-0" />
-            )}
-            <span className="text-sm">CIN Certificate</span>
-          </div>
-        </CardContent>
-      </Card>
     </div>
   )
 }

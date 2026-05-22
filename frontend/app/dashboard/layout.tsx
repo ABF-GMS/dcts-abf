@@ -9,6 +9,7 @@ import {
   Boxes,
   ArrowLeftRight,
   ShieldCheck,
+  UserCircle,
   LogOut,
   ChevronLeft,
   ChevronRight,
@@ -123,6 +124,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     { href: "/dashboard/inventory", label: "Inventory", icon: Boxes, alwaysShow: false },
     { href: "/dashboard/transactions", label: "Transactions", icon: ArrowLeftRight, alwaysShow: false },
     { href: "/dashboard/compliance", label: "Compliance", icon: ShieldCheck, alwaysShow: false },
+    { href: "/dashboard/profile", label: "Profile", icon: UserCircle, alwaysShow: true },
   ]
   const navItems = allNavItems.filter((n) => n.alwaysShow || approved)
 

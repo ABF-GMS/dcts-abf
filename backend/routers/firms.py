@@ -18,6 +18,7 @@ from core.database import get_db
 from core.deps import get_current_node
 from models.batch_registry import BatchRegistry
 from models.enums import (
+    DestructionStatusEnum,
     GstinVerificationStatusEnum,
     LicenseRenewalStatusEnum,
     TxnStatusEnum,
@@ -179,7 +180,10 @@ async def my_dashboard(
     db: AsyncSession = Depends(get_db),
 ):
     today = datetime.now(UTC).date()
-    last_30 = datetime.now(UTC) - timedelta(days=30)
+    now_utc = datetime.now(UTC)
+    last_30 = now_utc - timedelta(days=30)
+    last_7 = now_utc - timedelta(days=7)
+    prev_7_start = now_utc - timedelta(days=14)
 
     # ── Stock ──
     total_stock = (await db.execute(
@@ -283,12 +287,138 @@ async def my_dashboard(
     if node.license_validity:
         days_to_expiry = (node.license_validity - today).days
 
+    # ── Expiring stock within 90 days (batches + units) ──
+    expiring_90d_row = (await db.execute(
+        select(
+            func.count().label("batches"),
+            func.coalesce(func.sum(StockLedger.qty_in_hand), 0).label("qty"),
+        )
+        .select_from(StockLedger)
+        .join(BatchRegistry, BatchRegistry.batch_id == StockLedger.batch_id)
+        .where(
+            StockLedger.node_id == node.node_id,
+            StockLedger.qty_in_hand > 0,
+            BatchRegistry.expiry_date >= today,
+            BatchRegistry.expiry_date <= today + timedelta(days=90),
+        )
+    )).one()
+    expiring_90d_batches = int(expiring_90d_row.batches)
+    expiring_90d_qty = int(expiring_90d_row.qty or 0)
+
+    # ── Outbound / inbound qty (7d vs prev 7d), CONFIRMED only ──
+    async def _txn_qty(direction: str, since: datetime, until: datetime | None = None) -> int:
+        col = TransactionLog.from_node_id if direction == "out" else TransactionLog.to_node_id
+        clauses = [
+            col == node.node_id,
+            TransactionLog.status == TxnStatusEnum.CONFIRMED,
+            TransactionLog.logged_at >= since,
+        ]
+        if until is not None:
+            clauses.append(TransactionLog.logged_at < until)
+        return int((await db.execute(
+            select(func.coalesce(func.sum(TransactionLog.qty), 0))
+            .select_from(TransactionLog)
+            .where(*clauses)
+        )).scalar_one() or 0)
+
+    outbound_qty_7d = await _txn_qty("out", last_7)
+    outbound_qty_prev_7d = await _txn_qty("out", prev_7_start, last_7)
+    inbound_qty_7d = await _txn_qty("in", last_7)
+    inbound_qty_prev_7d = await _txn_qty("in", prev_7_start, last_7)
+
+    # ── Returns initiated outbound (caller is the from-node) ──
+    returns_initiated_outbound = (await db.execute(
+        select(func.count()).select_from(TransactionLog)
+        .where(
+            TransactionLog.from_node_id == node.node_id,
+            TransactionLog.txn_type == TxnTypeEnum.RETURN,
+            TransactionLog.status == TxnStatusEnum.INITIATED,
+        )
+    )).scalar_one()
+
+    rejected_outbound_30d = (await db.execute(
+        select(func.count()).select_from(TransactionLog)
+        .where(
+            TransactionLog.from_node_id == node.node_id,
+            TransactionLog.status == TxnStatusEnum.REJECTED,
+            TransactionLog.logged_at >= last_30,
+        )
+    )).scalar_one()
+
+    # ── Destruction counts ──
+    destruction_doc_pending = (await db.execute(
+        select(func.count()).select_from(StockDestruction)
+        .where(
+            StockDestruction.node_id == node.node_id,
+            StockDestruction.status == DestructionStatusEnum.DOC_PENDING,
+        )
+    )).scalar_one()
+    destruction_doc_rejected = (await db.execute(
+        select(func.count()).select_from(StockDestruction)
+        .where(
+            StockDestruction.node_id == node.node_id,
+            StockDestruction.status == DestructionStatusEnum.DOC_REJECTED,
+        )
+    )).scalar_one()
+    destruction_pending_review = (await db.execute(
+        select(func.count()).select_from(StockDestruction)
+        .where(
+            StockDestruction.node_id == node.node_id,
+            StockDestruction.status == DestructionStatusEnum.PENDING,
+        )
+    )).scalar_one()
+
+    # ── Stock threshold alerts (per drug, own stock only) ──
+    threshold_rows = (await db.execute(
+        select(
+            ProductMaster.drug_code,
+            ProductMaster.generic_name,
+            ProductMaster.low_stock_threshold,
+            ProductMaster.high_stock_threshold,
+            func.coalesce(func.sum(StockLedger.qty_in_hand), 0).label("qty"),
+        )
+        .join(BatchRegistry, BatchRegistry.drug_code == ProductMaster.drug_code)
+        .join(StockLedger, StockLedger.batch_id == BatchRegistry.batch_id)
+        .where(StockLedger.node_id == node.node_id)
+        .group_by(
+            ProductMaster.drug_code,
+            ProductMaster.generic_name,
+            ProductMaster.low_stock_threshold,
+            ProductMaster.high_stock_threshold,
+        )
+    )).all()
+
+    low_stock_drugs = []
+    high_stock_drugs = []
+    for r in threshold_rows:
+        qty = int(r.qty or 0)
+        if r.low_stock_threshold is not None and qty < int(r.low_stock_threshold):
+            low_stock_drugs.append({
+                "drug_code": r.drug_code,
+                "generic_name": r.generic_name,
+                "qty": qty,
+                "low_stock_threshold": int(r.low_stock_threshold),
+            })
+        if r.high_stock_threshold is not None and qty > int(r.high_stock_threshold):
+            high_stock_drugs.append({
+                "drug_code": r.drug_code,
+                "generic_name": r.generic_name,
+                "qty": qty,
+                "high_stock_threshold": int(r.high_stock_threshold),
+            })
+    low_stock_drugs.sort(key=lambda d: d["qty"])
+    high_stock_drugs.sort(key=lambda d: -d["qty"])
+    low_stock_drugs = low_stock_drugs[:5]
+    high_stock_drugs = high_stock_drugs[:5]
+
     return ApiResponse.ok({
         "stock": {
             "total_qty_in_hand": int(total_stock),
             "distinct_batches": int(distinct_batches),
             "expiring_soon_batches": int(expiring_soon),
             "expired_in_hand_batches": int(expired_in_hand),
+            "expiring_90d_batches": expiring_90d_batches,
+            "expiring_90d_qty": expiring_90d_qty,
             "by_drug": [
                 {
                     "drug_code": r.drug_code,
@@ -303,10 +433,25 @@ async def my_dashboard(
             "total": int(txn_total),
             "outbound_30d": int(outbound_30d),
             "inbound_30d": int(inbound_30d),
+            "outbound_qty_7d": outbound_qty_7d,
+            "outbound_qty_prev_7d": outbound_qty_prev_7d,
+            "inbound_qty_7d": inbound_qty_7d,
+            "inbound_qty_prev_7d": inbound_qty_prev_7d,
         },
         "pending": {
             "inbound_acks": int(pending_inbound),
             "outbound_acks": int(pending_outbound),
+            "returns_initiated_outbound": int(returns_initiated_outbound),
+            "rejected_outbound_30d": int(rejected_outbound_30d),
+        },
+        "destruction": {
+            "doc_pending": int(destruction_doc_pending),
+            "doc_rejected": int(destruction_doc_rejected),
+            "pending_review": int(destruction_pending_review),
+        },
+        "alerts": {
+            "low_stock_drugs": low_stock_drugs,
+            "high_stock_drugs": high_stock_drugs,
         },
         "license": {
             "validity": node.license_validity.isoformat() if node.license_validity else None,
