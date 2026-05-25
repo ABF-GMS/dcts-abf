@@ -59,8 +59,6 @@ export default function FormulationMasterPage() {
                 <tr>
                   <th className="px-3 py-2.5 text-left text-xs font-medium text-muted-foreground uppercase tracking-wide">Code</th>
                   <th className="px-3 py-2.5 text-left text-xs font-medium text-muted-foreground uppercase tracking-wide">Generic Name</th>
-                  <th className="px-3 py-2.5 text-left text-xs font-medium text-muted-foreground uppercase tracking-wide">Formulation</th>
-                  <th className="px-3 py-2.5 text-left text-xs font-medium text-muted-foreground uppercase tracking-wide">Strength</th>
                   <th className="px-3 py-2.5 text-left text-xs font-medium text-muted-foreground uppercase tracking-wide">Pack Size</th>
                   <th className="px-3 py-2.5 text-left text-xs font-medium text-muted-foreground uppercase tracking-wide">Schedule</th>
                   <th className="px-3 py-2.5 text-left text-xs font-medium text-muted-foreground uppercase tracking-wide">Controlled</th>
@@ -71,8 +69,6 @@ export default function FormulationMasterPage() {
                   <tr key={f.drug_code} className="hover:bg-slate-50">
                     <td className="px-3 py-2.5 font-mono text-xs text-muted-foreground">{f.drug_code}</td>
                     <td className="px-3 py-2.5 font-medium">{f.generic_name}</td>
-                    <td className="px-3 py-2.5 text-muted-foreground">{f.formulation}</td>
-                    <td className="px-3 py-2.5">{f.strength}</td>
                     <td className="px-3 py-2.5 text-muted-foreground">{f.pack_size ?? "—"}</td>
                     <td className="px-3 py-2.5">
                       <Badge variant="outline" className="text-[10px]">{f.schedule_class}</Badge>

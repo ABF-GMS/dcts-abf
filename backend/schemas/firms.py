@@ -316,7 +316,7 @@ class FirmReapplyResponse(BaseModel):
 class PresignedUrlRequest(BaseModel):
     filename: str = Field(max_length=255)
     content_type: str
-    doc_type: str = Field(pattern="^(drug_license|gst_cert|cin_cert|additional_license|premise_photo|license_renewal)$")
+    doc_type: str = Field(pattern="^(drug_license|gst_cert|cin_cert|additional_license|premise_photo|license_renewal|mfr_formulation_doc)$")
 
 
 class PresignedUrlResponse(BaseModel):

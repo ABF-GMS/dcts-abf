@@ -640,3 +640,133 @@ async def inspector_renewal_doc_url(
             detail={"code": "VIEW_URL_ERROR", "message": str(exc)},
         ) from exc
     return ApiResponse.ok({"url": view_url, "expires_in": 300})
+
+
+# ── Per-MFR formulations (inspector + admin review, district-scoped) ────────
+
+from models.enums import MfrFormulationStatusEnum as _MFStat
+from schemas.manufacturer_formulations import (
+    MfrFormulationListResponse as _MFList,
+    MfrFormulationResponse as _MFResp,
+    MfrFormulationReviewRequest as _MFReview,
+)
+from services import manufacturer_formulation_service as _mfr_form
+
+
+@router.get(
+    "/formulations/manufacturer",
+    response_model=ApiResponse[_MFList],
+    summary="List per-MFR formulation submissions in the inspector's district (admins see all)",
+)
+async def inspector_list_mfr_formulations(
+    status_filter: _MFStat | None = Query(default=None, alias="status"),
+    inspector: NodeRegistry = _inspector_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    return ApiResponse.ok(
+        await _mfr_form.reviewer_list(db, inspector, status=status_filter)
+    )
+
+
+@router.patch(
+    "/formulations/manufacturer/{formulation_id}/approve",
+    response_model=ApiResponse[_MFResp],
+    summary="Approve a PENDING per-MFR formulation",
+)
+async def inspector_approve_mfr_formulation(
+    formulation_id: str,
+    body: _MFReview,
+    inspector: NodeRegistry = _inspector_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        result = await _mfr_form.reviewer_approve(db, inspector, formulation_id, body.notes)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail={"code": "OUT_OF_DISTRICT", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail={"code": "INVALID_STATE", "message": str(exc)}) from exc
+    await db.commit()
+    return ApiResponse.ok(result)
+
+
+@router.patch(
+    "/formulations/manufacturer/{formulation_id}/reject",
+    response_model=ApiResponse[_MFResp],
+    summary="Reject a PENDING per-MFR formulation",
+)
+async def inspector_reject_mfr_formulation(
+    formulation_id: str,
+    body: _MFReview,
+    inspector: NodeRegistry = _inspector_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        result = await _mfr_form.reviewer_reject(db, inspector, formulation_id, body.notes)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail={"code": "OUT_OF_DISTRICT", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail={"code": "INVALID_STATE", "message": str(exc)}) from exc
+    await db.commit()
+    return ApiResponse.ok(result)
+
+
+@router.patch(
+    "/formulations/manufacturer/{formulation_id}/suspend",
+    response_model=ApiResponse[_MFResp],
+    summary="Suspend an ACTIVE per-MFR formulation",
+)
+async def inspector_suspend_mfr_formulation(
+    formulation_id: str,
+    body: _MFReview,
+    inspector: NodeRegistry = _inspector_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        result = await _mfr_form.reviewer_suspend(db, inspector, formulation_id, body.notes)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail={"code": "OUT_OF_DISTRICT", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail={"code": "INVALID_STATE", "message": str(exc)}) from exc
+    await db.commit()
+    return ApiResponse.ok(result)
+
+
+@router.patch(
+    "/formulations/manufacturer/{formulation_id}/reinstate",
+    response_model=ApiResponse[_MFResp],
+    summary="Reinstate a SUSPENDED per-MFR formulation",
+)
+async def inspector_reinstate_mfr_formulation(
+    formulation_id: str,
+    body: _MFReview,
+    inspector: NodeRegistry = _inspector_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        result = await _mfr_form.reviewer_reinstate(db, inspector, formulation_id, body.notes)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail={"code": "OUT_OF_DISTRICT", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail={"code": "INVALID_STATE", "message": str(exc)}) from exc
+    await db.commit()
+    return ApiResponse.ok(result)

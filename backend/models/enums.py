@@ -26,6 +26,53 @@ class ScheduleClassEnum(str, enum.Enum):
     X   = "X"
 
 
+class DosageFormEnum(str, enum.Enum):
+    """Fixed list of dosage forms accepted on manufacturer_formulation."""
+    TABLET      = "TABLET"
+    CAPSULE     = "CAPSULE"
+    SYRUP       = "SYRUP"
+    SUSPENSION  = "SUSPENSION"
+    INJECTION   = "INJECTION"
+    VIAL        = "VIAL"
+    AMPOULE     = "AMPOULE"
+    DROPS       = "DROPS"
+    OINTMENT    = "OINTMENT"
+    CREAM       = "CREAM"
+    POWDER      = "POWDER"
+    INHALER     = "INHALER"
+    PATCH       = "PATCH"
+
+
+class StrengthUnitEnum(str, enum.Enum):
+    """Fixed list of strength units accepted on manufacturer_formulation."""
+    MG          = "MG"
+    MCG         = "MCG"
+    G           = "G"
+    ML          = "ML"
+    IU          = "IU"
+    MG_PER_ML   = "MG_PER_ML"
+    MCG_PER_ML  = "MCG_PER_ML"
+    MG_PER_G    = "MG_PER_G"
+    PERCENT     = "PERCENT"
+
+
+class MfrFormulationStatusEnum(str, enum.Enum):
+    """Lifecycle for a manufacturer-registered formulation.
+
+    PENDING   → newly submitted by MFR, awaiting inspector approval.
+    ACTIVE    → approved + doc unexpired; batches can be registered.
+    EXPIRED   → doc_expires_at < today (nightly cron); MFR must re-upload
+                and re-submit. Batch creation is hard-blocked.
+    SUSPENDED → inspector / admin pulled it offline; batch creation blocked.
+    REJECTED  → inspector rejected the submission; MFR can re-submit.
+    """
+    PENDING     = "PENDING"
+    ACTIVE      = "ACTIVE"
+    EXPIRED     = "EXPIRED"
+    SUSPENDED   = "SUSPENDED"
+    REJECTED    = "REJECTED"
+
+
 class TxnTypeEnum(str, enum.Enum):
     SALE        = "SALE"
     TRANSFER    = "TRANSFER"

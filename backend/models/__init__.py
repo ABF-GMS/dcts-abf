@@ -9,14 +9,18 @@ from .enums import (
     ReturnReasonCodeEnum,
     AuditActionEnum,
     DocVerificationStatusEnum,
+    DosageFormEnum,
     GstinVerificationStatusEnum,
     LicenseRenewalStatusEnum,
+    MfrFormulationStatusEnum,
     NotificationKindEnum,
+    StrengthUnitEnum,
 )
 from .node_registry import NodeRegistry
 from .firm_license import FirmLicense
 from .firm_premise_photo import FirmPremisePhoto
 from .product_master import ProductMaster
+from .manufacturer_formulation import ManufacturerFormulation
 from .batch_registry import BatchRegistry
 from .transaction_log import TransactionLog
 from .transaction_acknowledgement import TransactionAcknowledgement
@@ -45,7 +49,11 @@ __all__ = [
     "FirmLicense",
     "FirmPremisePhoto",
     "ProductMaster",
+    "ManufacturerFormulation",
     "BatchRegistry",
+    "DosageFormEnum",
+    "StrengthUnitEnum",
+    "MfrFormulationStatusEnum",
     "TransactionLog",
     "TransactionAcknowledgement",
     "StockLedger",

@@ -50,10 +50,20 @@ class BatchRegistry(Base, TimestampMixin):
         nullable=False,
     )
 
+    # The MFR's registered (active) formulation this batch was produced under.
+    # The drug_code column below is denormalised from formulation for fast
+    # molecule-level analytics; the FK on drug_code → product_master is dropped
+    # in the migration (formulation already carries that FK).
+    mfr_formulation_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("manufacturer_formulation.formulation_id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
     drug_code: Mapped[str] = mapped_column(
         String(20),
-        ForeignKey("product_master.drug_code", ondelete="RESTRICT"),
         nullable=False,
+        index=True,
     )
 
     # Manufacturer's own batch number (not our UUID — their internal reference)
@@ -76,7 +86,13 @@ class BatchRegistry(Base, TimestampMixin):
         "NodeRegistry", back_populates="batches"
     )
     drug: Mapped["ProductMaster"] = relationship(
-        "ProductMaster", back_populates="batches"
+        "ProductMaster",
+        primaryjoin="ProductMaster.drug_code == foreign(BatchRegistry.drug_code)",
+        viewonly=True,
+        lazy="select",
+    )
+    formulation: Mapped["ManufacturerFormulation"] = relationship(
+        "ManufacturerFormulation", back_populates="batches"
     )
     transactions: Mapped[list["TransactionLog"]] = relationship(
         "TransactionLog", back_populates="batch", lazy="select"

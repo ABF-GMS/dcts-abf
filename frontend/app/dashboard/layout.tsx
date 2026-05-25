@@ -10,6 +10,7 @@ import {
   ArrowLeftRight,
   ShieldCheck,
   Pill,
+  FlaskConical,
   UserCircle,
   LogOut,
   ChevronLeft,
@@ -126,6 +127,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     { href: "/dashboard/inventory", label: "Inventory", icon: Boxes, alwaysShow: false, mfrOnly: false },
     { href: "/dashboard/transactions", label: "Transactions", icon: ArrowLeftRight, alwaysShow: false, mfrOnly: false },
     { href: "/dashboard/formulations", label: "Formulation Master", icon: Pill, alwaysShow: false, mfrOnly: true },
+    { href: "/dashboard/my-formulations", label: "My Formulations", icon: FlaskConical, alwaysShow: false, mfrOnly: true },
     { href: "/dashboard/compliance", label: "Compliance", icon: ShieldCheck, alwaysShow: false, mfrOnly: false },
     { href: "/dashboard/profile", label: "Profile", icon: UserCircle, alwaysShow: true, mfrOnly: false },
   ]

@@ -336,7 +336,7 @@ function BatchesSection() {
 
   const [showForm, setShowForm] = useState(false)
   const [form, setForm] = useState({
-    drug_code: "",
+    mfr_formulation_id: "",
     batch_no: "",
     brand_name: "",
     mfg_date: "",
@@ -345,16 +345,16 @@ function BatchesSection() {
     num_packs: "",
   })
 
-  const products = useQuery({
-    queryKey: ["inventory", "products"],
-    queryFn: () => inventoryApi.listProducts(),
+  const activeFormulations = useQuery({
+    queryKey: ["inventory", "active-formulations"],
+    queryFn: () => inventoryApi.listActiveFormulations(),
     enabled: showForm,
   })
 
   const create = useMutation({
     mutationFn: () =>
       inventoryApi.registerBatch({
-        drug_code: form.drug_code,
+        mfr_formulation_id: form.mfr_formulation_id,
         batch_no: form.batch_no.trim(),
         brand_name: form.brand_name.trim() || null,
         mfg_date: form.mfg_date,
@@ -366,7 +366,7 @@ function BatchesSection() {
       toast.success("Batch registered")
       setShowForm(false)
       setForm({
-        drug_code: "",
+        mfr_formulation_id: "",
         batch_no: "",
         brand_name: "",
         mfg_date: "",
@@ -382,7 +382,7 @@ function BatchesSection() {
 
   const totalUnits = Number(form.pack_size) * Number(form.num_packs)
   const formValid =
-    form.drug_code &&
+    form.mfr_formulation_id &&
     form.batch_no.trim() &&
     form.mfg_date &&
     form.expiry_date &&
@@ -415,23 +415,29 @@ function BatchesSection() {
           </CardHeader>
           <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="md:col-span-2">
-              <Label>Drug</Label>
+              <Label>Formulation</Label>
               <Select
-                value={form.drug_code}
-                onValueChange={(v) => setForm({ ...form, drug_code: v })}
+                value={form.mfr_formulation_id}
+                onValueChange={(v) => setForm({ ...form, mfr_formulation_id: v })}
               >
                 <SelectTrigger>
-                  <SelectValue placeholder="Select a notified molecule" />
+                  <SelectValue placeholder="Select one of your active formulations" />
                 </SelectTrigger>
                 <SelectContent>
-                  {(products.data ?? []).map((p) => (
-                    <SelectItem key={p.drug_code} value={p.drug_code}>
-                      {p.generic_name} · {p.strength} ({p.formulation}) ·{" "}
-                      Sched. {p.schedule_class}
+                  {(activeFormulations.data?.items ?? []).map((opt) => (
+                    <SelectItem key={opt.formulation_id} value={opt.formulation_id}>
+                      {opt.label} · Sched. {opt.schedule_class}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
+              {activeFormulations.data && activeFormulations.data.total === 0 && (
+                <p className="text-xs text-amber-700 mt-1">
+                  No active formulations yet. Submit one from
+                  {" "}<a className="underline" href="/dashboard/my-formulations">My Formulations</a>
+                  {" "}and wait for inspector approval.
+                </p>
+              )}
             </div>
             <div>
               <Label>Batch number</Label>

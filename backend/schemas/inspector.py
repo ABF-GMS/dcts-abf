@@ -80,11 +80,10 @@ class InspectorRejectResponse(BaseModel):
 # ── Formulations ──────────────────────────────────────────────────────────────
 
 class FormulationItem(BaseModel):
+    """Molecule master entry. Phase 3 moved dosage/strength to per-MFR rows."""
     drug_code: str
     generic_name: str
     brand_name: str | None
-    formulation: str
-    strength: str
     pack_size: str | None
     schedule_class: ScheduleClassEnum
     controlled_flag: bool
@@ -105,8 +104,6 @@ class FormulationCreate(BaseModel):
     drug_code: str
     generic_name: str
     brand_name: str | None = None
-    formulation: str
-    strength: str
     pack_size: str | None = None
     schedule_class: ScheduleClassEnum
     controlled_flag: bool = True
@@ -117,13 +114,9 @@ class FormulationCreate(BaseModel):
 class FormulationUpdate(BaseModel):
     generic_name: str | None = None
     brand_name: str | None = None
-    formulation: str | None = None
-    strength: str | None = None
     pack_size: str | None = None
     schedule_class: ScheduleClassEnum | None = None
     controlled_flag: bool | None = None
-    # Pass `null` to clear an existing threshold. Service treats
-    # "field absent" and "field set to null" differently.
     low_stock_threshold: int | None = None
     high_stock_threshold: int | None = None
 

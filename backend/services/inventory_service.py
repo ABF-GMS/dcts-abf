@@ -123,11 +123,32 @@ class InventoryService:
             raise _bad("ROLE_FORBIDDEN", "Only manufacturers can register batches",
                        http=status.HTTP_403_FORBIDDEN)
 
-        # Drug must exist in the master list.
-        drug = await self._db.get(ProductMaster, payload.drug_code)
+        # The batch's formulation must (a) exist, (b) belong to this MFR,
+        # and (c) be ACTIVE. Phase 3 hard-blocks creation in any other state.
+        from models.manufacturer_formulation import ManufacturerFormulation
+        from models.enums import MfrFormulationStatusEnum
+        formulation = await self._db.get(ManufacturerFormulation, payload.mfr_formulation_id)
+        if formulation is None:
+            raise _bad("UNKNOWN_FORMULATION",
+                       f"formulation_id {payload.mfr_formulation_id} not found",
+                       field="mfr_formulation_id", http=status.HTTP_404_NOT_FOUND)
+        if formulation.mfr_node_id != manufacturer.node_id:
+            raise _bad("FORMULATION_FORBIDDEN",
+                       "This formulation does not belong to your firm",
+                       field="mfr_formulation_id", http=status.HTTP_403_FORBIDDEN)
+        if formulation.status != MfrFormulationStatusEnum.ACTIVE:
+            raise _bad(
+                "FORMULATION_NOT_ACTIVE",
+                f"Formulation is {formulation.status.value}; only ACTIVE formulations can register batches.",
+                field="mfr_formulation_id",
+                http=status.HTTP_409_CONFLICT,
+            )
+
+        # Drug is denormalised onto the batch from the formulation.
+        drug = await self._db.get(ProductMaster, formulation.drug_code)
         if drug is None:
-            raise _bad("UNKNOWN_DRUG", f"drug_code {payload.drug_code} not in product master",
-                       field="drug_code", http=status.HTTP_404_NOT_FOUND)
+            raise _bad("UNKNOWN_DRUG", f"drug_code {formulation.drug_code} not in product master",
+                       http=status.HTTP_404_NOT_FOUND)
 
         batch_id = str(ulid.new())
         now = _now()
@@ -138,7 +159,8 @@ class InventoryService:
         batch = BatchRegistry(
             batch_id=batch_id,
             manufacturer_id=manufacturer.node_id,
-            drug_code=payload.drug_code,
+            mfr_formulation_id=formulation.formulation_id,
+            drug_code=formulation.drug_code,
             batch_no=payload.batch_no,
             brand_name=payload.brand_name,
             mfg_date=payload.mfg_date,
@@ -154,7 +176,7 @@ class InventoryService:
             ledger_id=str(ulid.new()),
             node_id=manufacturer.node_id,
             batch_id=batch_id,
-            drug_code=payload.drug_code,
+            drug_code=formulation.drug_code,
             qty_in_hand=qty_produced,
             last_txn_id=None,
             last_updated=now,
@@ -169,7 +191,8 @@ class InventoryService:
             entity_id=batch_id,
             old_value=None,
             new_value={
-                "drug_code": payload.drug_code,
+                "drug_code": formulation.drug_code,
+                "mfr_formulation_id": formulation.formulation_id,
                 "batch_no": payload.batch_no,
                 "pack_size": payload.pack_size,
                 "num_packs": payload.num_packs,

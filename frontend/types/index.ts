@@ -114,8 +114,6 @@ export interface Formulation {
   drug_code: string
   generic_name: string
   brand_name: string | null
-  formulation: string
-  strength: string
   pack_size: string | null
   schedule_class: ScheduleClass
   controlled_flag: boolean
@@ -312,6 +310,85 @@ export interface AdminCreateInspectorResponse {
   status: "APPROVED"
   cognito_username: string
   initial_password: string
+}
+
+// ─── Manufacturer formulations (Phase 3) ────────────────────────────────────
+
+export type DosageForm =
+  | "TABLET" | "CAPSULE" | "SYRUP" | "SUSPENSION" | "INJECTION"
+  | "VIAL" | "AMPOULE" | "DROPS" | "OINTMENT" | "CREAM"
+  | "POWDER" | "INHALER" | "PATCH"
+
+export type StrengthUnit =
+  | "MG" | "MCG" | "G" | "ML" | "IU"
+  | "MG_PER_ML" | "MCG_PER_ML" | "MG_PER_G" | "PERCENT"
+
+export type MfrFormulationStatus =
+  | "PENDING" | "ACTIVE" | "EXPIRED" | "SUSPENDED" | "REJECTED"
+
+export const DOSAGE_FORMS: DosageForm[] = [
+  "TABLET", "CAPSULE", "SYRUP", "SUSPENSION", "INJECTION",
+  "VIAL", "AMPOULE", "DROPS", "OINTMENT", "CREAM",
+  "POWDER", "INHALER", "PATCH",
+]
+
+export const STRENGTH_UNITS: StrengthUnit[] = [
+  "MG", "MCG", "G", "ML", "IU",
+  "MG_PER_ML", "MCG_PER_ML", "MG_PER_G", "PERCENT",
+]
+
+export interface MfrFormulation {
+  formulation_id: string
+  mfr_node_id: string
+  trade_name: string | null
+  drug_code: string
+  generic_name: string | null
+  schedule_class: ScheduleClass | null
+  dosage_form: DosageForm
+  strength_value: string  // serialized Decimal
+  strength_unit: StrengthUnit
+  doc_s3_key: string
+  doc_expires_at: string
+  status: MfrFormulationStatus
+  reviewed_by: string | null
+  reviewed_at: string | null
+  review_notes: string | null
+  created_at: string
+}
+
+export interface MfrFormulationListResponse {
+  items: MfrFormulation[]
+  total: number
+}
+
+export interface MfrFormulationCreateRequest {
+  drug_code: string
+  dosage_form: DosageForm
+  strength_value: string
+  strength_unit: StrengthUnit
+  doc_s3_key: string
+  doc_expires_at: string
+}
+
+export interface MfrFormulationReuploadRequest {
+  doc_s3_key: string
+  doc_expires_at: string
+}
+
+export interface ActiveFormulationOption {
+  formulation_id: string
+  drug_code: string
+  generic_name: string
+  dosage_form: DosageForm
+  strength_value: string
+  strength_unit: StrengthUnit
+  schedule_class: ScheduleClass
+  label: string
+}
+
+export interface ActiveFormulationsResponse {
+  items: ActiveFormulationOption[]
+  total: number
 }
 
 // ─── Notifications ──────────────────────────────────────────────────────────

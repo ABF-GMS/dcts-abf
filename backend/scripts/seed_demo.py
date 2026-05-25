@@ -49,15 +49,19 @@ from models.enums import (  # noqa: E402
     AckReasonCodeEnum,
     DestructionStatusEnum,
     DocVerificationStatusEnum,
+    DosageFormEnum,
     GstinVerificationStatusEnum,
     LicenseRenewalStatusEnum,
+    MfrFormulationStatusEnum,
     NodeStatusEnum,
     NodeTypeEnum,
+    StrengthUnitEnum,
     TxnStatusEnum,
     TxnTypeEnum,
 )
 from models.firm_premise_photo import FirmPremisePhoto  # noqa: E402
 from models.geography_district import GeographyDistrict  # noqa: E402
+from models.manufacturer_formulation import ManufacturerFormulation  # noqa: E402
 from models.license_renewal import LicenseRenewalRequest  # noqa: E402
 from models.node_registry import NodeRegistry  # noqa: E402
 from models.notification import Notification  # noqa: E402
@@ -243,6 +247,7 @@ async def wipe_demo(db: AsyncSession) -> None:
         await db.execute(delete(StockDestruction).where(StockDestruction.node_id.in_(demo_ids)))
         await db.execute(delete(LicenseRenewalRequest).where(LicenseRenewalRequest.node_id.in_(demo_ids)))
         await db.execute(delete(BatchRegistry).where(BatchRegistry.manufacturer_id.in_(demo_ids)))
+        await db.execute(delete(ManufacturerFormulation).where(ManufacturerFormulation.mfr_node_id.in_(demo_ids)))
         await db.execute(delete(FirmPremisePhoto).where(FirmPremisePhoto.node_id.in_(demo_ids)))
         await db.execute(delete(NodeRegistry).where(NodeRegistry.node_id.in_(demo_ids)))
     finally:
@@ -518,17 +523,62 @@ async def adjust_a_few_license_expiries(db: AsyncSession) -> None:
 async def create_batches(
     db: AsyncSession, mfrs: list[NodeRegistry]
 ) -> dict[str, list[BatchRegistry]]:
-    """For each manufacturer, create batches across a random subset of drugs."""
+    """For each manufacturer, create batches across a random subset of drugs.
+
+    Phase 3: each batch must reference an ACTIVE manufacturer_formulation row.
+    We pre-create one ACTIVE formulation per (mfr, drug) pair, then point
+    batches at it.
+    """
+    from decimal import Decimal as _Decimal
+
     products = (await db.execute(select(ProductMaster))).scalars().all()
     products_list = list(products)
     by_mfr: dict[str, list[BatchRegistry]] = defaultdict(list)
     today = date.today()
     total = 0
 
+    # Deterministic-ish pick of (dosage, strength) per drug — enough variety
+    # without committing to real-world clinical accuracy.
+    _DOSAGES = list(DosageFormEnum)
+    _STRENGTHS = [
+        (_Decimal("0.25"), StrengthUnitEnum.MG),
+        (_Decimal("0.5"),  StrengthUnitEnum.MG),
+        (_Decimal("5"),    StrengthUnitEnum.MG),
+        (_Decimal("10"),   StrengthUnitEnum.MG),
+        (_Decimal("25"),   StrengthUnitEnum.MG),
+        (_Decimal("50"),   StrengthUnitEnum.MG),
+        (_Decimal("100"),  StrengthUnitEnum.MG),
+        (_Decimal("250"),  StrengthUnitEnum.MG),
+    ]
+
     for mfr in mfrs:
         # Each mfr handles 5-10 distinct drugs
         my_drugs = SEED_RNG.sample(products_list, k=SEED_RNG.randint(5, 10))
+        # Pre-seed an ACTIVE formulation per (mfr, drug) — required by the
+        # batch FK. Approval trail is set as "approved by an inspector long
+        # ago" with the doc expiring 11–18 months out.
+        drug_to_formulation: dict[str, ManufacturerFormulation] = {}
         for drug in my_drugs:
+            strength_value, strength_unit = SEED_RNG.choice(_STRENGTHS)
+            formulation = ManufacturerFormulation(
+                formulation_id=str(ulid.new()),
+                mfr_node_id=mfr.node_id,
+                drug_code=drug.drug_code,
+                dosage_form=SEED_RNG.choice(_DOSAGES),
+                strength_value=strength_value,
+                strength_unit=strength_unit,
+                doc_s3_key=f"demo/formulations/{mfr.node_id}-{drug.drug_code}.pdf",
+                doc_expires_at=today + timedelta(days=SEED_RNG.randint(330, 540)),
+                status=MfrFormulationStatusEnum.ACTIVE,
+                reviewed_at=datetime.now(UTC) - timedelta(days=SEED_RNG.randint(10, 90)),
+                review_notes="Seed: auto-approved",
+            )
+            db.add(formulation)
+            drug_to_formulation[drug.drug_code] = formulation
+        await db.flush()
+
+        for drug in my_drugs:
+            formulation_id = drug_to_formulation[drug.drug_code].formulation_id
             # 3-6 batches per drug for this mfr, spread over the last 14 months
             for _ in range(SEED_RNG.randint(3, 6)):
                 mfg_days_ago = SEED_RNG.randint(30, 420)
@@ -548,6 +598,7 @@ async def create_batches(
                 batch = BatchRegistry(
                     batch_id=str(ulid.new()),
                     manufacturer_id=mfr.node_id,
+                    mfr_formulation_id=formulation_id,
                     drug_code=drug.drug_code,
                     batch_no=f"B{mfr.node_id[-4:]}-{drug.drug_code[-3:]}-{SEED_RNG.randint(1000, 9999)}",
                     brand_name=None,

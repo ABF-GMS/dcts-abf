@@ -295,8 +295,6 @@ async def list_products(
             "drug_code": p.drug_code,
             "generic_name": p.generic_name,
             "brand_name": p.brand_name,
-            "formulation": p.formulation,
-            "strength": p.strength,
             "pack_size": p.pack_size,
             "schedule_class": p.schedule_class.value,
         }

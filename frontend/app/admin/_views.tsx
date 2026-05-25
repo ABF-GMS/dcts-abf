@@ -161,8 +161,6 @@ function FormulationModal({
     drug_code: initial?.drug_code ?? "",
     generic_name: initial?.generic_name ?? "",
     brand_name: initial?.brand_name ?? "",
-    formulation: initial?.formulation ?? "",
-    strength: initial?.strength ?? "",
     pack_size: initial?.pack_size ?? "",
     schedule_class: initial?.schedule_class ?? ("H" as ScheduleClass),
     controlled_flag: initial?.controlled_flag ?? true,
@@ -237,20 +235,14 @@ function FormulationModal({
             <input className={inputCls} placeholder="Optional" value={form.brand_name}
               onChange={(e) => set("brand_name", e.target.value)} />
           </div>
-          <div className="space-y-1">
-            <label className="text-xs font-medium">Formulation *</label>
-            <input className={inputCls} placeholder="Tablet / Injection" value={form.formulation}
-              onChange={(e) => set("formulation", e.target.value)} />
-          </div>
-          <div className="space-y-1">
-            <label className="text-xs font-medium">Strength *</label>
-            <input className={inputCls} placeholder="300 mg" value={form.strength}
-              onChange={(e) => set("strength", e.target.value)} />
-          </div>
-          <div className="space-y-1">
+          <div className="col-span-2 space-y-1">
             <label className="text-xs font-medium">Pack size</label>
             <input className={inputCls} placeholder="10s" value={form.pack_size}
               onChange={(e) => set("pack_size", e.target.value)} />
+            <p className="text-[11px] text-muted-foreground">
+              Dosage form &amp; strength now live on per-MFR formulations (see
+              the firm's <em>My Formulations</em> page).
+            </p>
           </div>
           <div className="col-span-2 pt-2 border-t border-slate-100">
             <p className="text-[11px] uppercase tracking-wide text-muted-foreground mb-2">
@@ -298,7 +290,7 @@ function FormulationModal({
         <div className="flex gap-2 justify-end pt-2">
           <Button variant="outline" onClick={onClose} disabled={mutation.isPending}>Cancel</Button>
           <Button onClick={() => mutation.mutate()} disabled={mutation.isPending ||
-            !form.drug_code || !form.generic_name || !form.formulation || !form.strength ||
+            !form.drug_code || !form.generic_name ||
             !!thresholdError}>
             {mutation.isPending && <RefreshCw className="mr-2 h-3 w-3 animate-spin" />}
             {isEdit ? "Save changes" : "Add formulation"}
@@ -375,8 +367,6 @@ export function FormulationsTable() {
                 <tr>
                   <SortTh<Formulation> label="Code" field="drug_code" {...thProps} />
                   <SortTh<Formulation> label="Generic Name" field="generic_name" {...thProps} />
-                  <SortTh<Formulation> label="Formulation" field="formulation" {...thProps} />
-                  <SortTh<Formulation> label="Strength" field="strength" {...thProps} />
                   <SortTh<Formulation> label="Pack Size" field="pack_size" {...thProps} />
                   <SortTh<Formulation> label="Schedule" field="schedule_class" {...thProps} />
                   <th className="px-3 py-2.5 text-left text-xs font-medium text-muted-foreground uppercase tracking-wide">Controlled</th>
@@ -390,8 +380,6 @@ export function FormulationsTable() {
                   <tr key={f.drug_code} className="hover:bg-slate-50">
                     <td className="px-3 py-2.5 font-mono text-xs text-muted-foreground">{f.drug_code}</td>
                     <td className="px-3 py-2.5 font-medium">{f.generic_name}</td>
-                    <td className="px-3 py-2.5 text-muted-foreground">{f.formulation}</td>
-                    <td className="px-3 py-2.5">{f.strength}</td>
                     <td className="px-3 py-2.5 text-muted-foreground">{f.pack_size ?? "—"}</td>
                     <td className="px-3 py-2.5"><ScheduleBadge cls={f.schedule_class} /></td>
                     <td className="px-3 py-2.5">

@@ -47,6 +47,15 @@ from schemas.license_renewal import (
     LicenseRenewalResponse,
     LicenseRenewalSubmitRequest,
 )
+from models.enums import MfrFormulationStatusEnum, NodeTypeEnum
+from schemas.manufacturer_formulations import (
+    ActiveFormulationsResponse,
+    MfrFormulationCreateRequest,
+    MfrFormulationListResponse,
+    MfrFormulationResponse,
+    MfrFormulationReuploadRequest,
+)
+from services import manufacturer_formulation_service as mfr_form
 from services.cognito_service import get_cognito_service
 from services.firm_service import FirmService
 from services.gstin_service import get_gstin_service
@@ -836,3 +845,117 @@ async def cancel_my_license_renewal(
     await db.commit()
     await db.refresh(renewal)
     return ApiResponse.ok(LicenseRenewalResponse.model_validate(renewal))
+
+
+# ── Per-MFR formulations (firm self-service) ────────────────────────────────
+
+@router.get(
+    "/me/mfr-formulations",
+    response_model=ApiResponse[MfrFormulationListResponse],
+    summary="List the MFR's own formulation submissions (any status)",
+)
+async def list_my_mfr_formulations(
+    node: NodeRegistry = Depends(require_approved),
+    db: AsyncSession = Depends(get_db),
+):
+    if node.node_type != NodeTypeEnum.MANUFACTURER:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail={"code": "ROLE_FORBIDDEN",
+                                    "message": "Only manufacturers can manage formulations"})
+    return ApiResponse.ok(await mfr_form.mfr_list(db, node))
+
+
+@router.get(
+    "/me/mfr-formulations/active",
+    response_model=ApiResponse[ActiveFormulationsResponse],
+    summary="Active formulations available for batch creation (dropdown source)",
+)
+async def list_my_active_mfr_formulations(
+    node: NodeRegistry = Depends(require_approved),
+    db: AsyncSession = Depends(get_db),
+):
+    if node.node_type != NodeTypeEnum.MANUFACTURER:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail={"code": "ROLE_FORBIDDEN",
+                                    "message": "Only manufacturers can manage formulations"})
+    return ApiResponse.ok(await mfr_form.active_options_for_mfr(db, node))
+
+
+@router.post(
+    "/me/mfr-formulations",
+    response_model=ApiResponse[MfrFormulationResponse],
+    status_code=status.HTTP_201_CREATED,
+    summary="Submit a new formulation for inspector approval",
+)
+async def create_my_mfr_formulation(
+    body: MfrFormulationCreateRequest,
+    node: NodeRegistry = Depends(require_approved),
+    db: AsyncSession = Depends(get_db),
+):
+    if node.node_type != NodeTypeEnum.MANUFACTURER:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail={"code": "ROLE_FORBIDDEN",
+                                    "message": "Only manufacturers can register formulations"})
+    try:
+        result = await mfr_form.mfr_create(db, node, body)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail={"code": "UNKNOWN_DRUG", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail={"code": "FORMULATION_CONFLICT", "message": str(exc)}) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail={"code": "ROLE_FORBIDDEN", "message": str(exc)}) from exc
+    await db.commit()
+    return ApiResponse.ok(result)
+
+
+@router.patch(
+    "/me/mfr-formulations/{formulation_id}/reupload",
+    response_model=ApiResponse[MfrFormulationResponse],
+    summary="Re-upload doc for an EXPIRED or REJECTED formulation (returns to PENDING)",
+)
+async def reupload_my_mfr_formulation(
+    formulation_id: str,
+    body: MfrFormulationReuploadRequest,
+    node: NodeRegistry = Depends(require_approved),
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        result = await mfr_form.mfr_reupload(db, node, formulation_id, body)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail={"code": "FORBIDDEN", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail={"code": "FORMULATION_CONFLICT", "message": str(exc)}) from exc
+    await db.commit()
+    return ApiResponse.ok(result)
+
+
+@router.delete(
+    "/me/mfr-formulations/{formulation_id}",
+    summary="Withdraw a PENDING formulation submission",
+)
+async def withdraw_my_mfr_formulation(
+    formulation_id: str,
+    node: NodeRegistry = Depends(require_approved),
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        await mfr_form.mfr_withdraw(db, node, formulation_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail={"code": "FORBIDDEN", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail={"code": "FORMULATION_CONFLICT", "message": str(exc)}) from exc
+    await db.commit()
+    return ApiResponse.ok({"deleted": formulation_id})

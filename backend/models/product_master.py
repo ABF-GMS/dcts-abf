@@ -21,8 +21,9 @@ class ProductMaster(Base, TimestampMixin):
     )
     generic_name: Mapped[str] = mapped_column(String(255), nullable=False)
     brand_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
-    formulation: Mapped[str] = mapped_column(String(255), nullable=False)  # Tablet, Injection etc.
-    strength: Mapped[str] = mapped_column(String(100), nullable=False)     # 0.25mg, 10mg/ml etc.
+    # Phase 3: dosage form + strength now live on manufacturer_formulation —
+    # each MFR registers their own. ProductMaster is the canonical molecule
+    # list only.
     pack_size: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
 
     schedule_class: Mapped[ScheduleClassEnum] = mapped_column(
@@ -40,7 +41,5 @@ class ProductMaster(Base, TimestampMixin):
     low_stock_threshold: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     high_stock_threshold: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
-    # ── Relationships ────────────────────────────────────────
-    batches: Mapped[list["BatchRegistry"]] = relationship(
-        "BatchRegistry", back_populates="drug", lazy="select"
-    )
+    # Note: BatchRegistry now FKs through manufacturer_formulation, so we no
+    # longer expose a `batches` relationship from ProductMaster.
