@@ -597,10 +597,10 @@ export interface DestructionRequest {
 
 // ─── Admin · stocks & insights (Wave 7) ─────────────────────────────────────
 
-export interface DistrictTopDrug {
-  drug_code: string
-  generic_name: string
-  schedule_class: ScheduleClass
+export interface EntityHolding {
+  node_id: string
+  trade_name: string
+  node_type: NodeType
   qty: number
 }
 
@@ -610,11 +610,26 @@ export interface DistrictStockRow {
   distinct_batches: number
   firm_count: number
   schedule_split: Record<string, number>
-  top_drugs: DistrictTopDrug[]
+  entities: EntityHolding[]
 }
 
 export interface DistrictStockResponse {
   items: DistrictStockRow[]
+  filters: { drug_code: string | null; schedule_class: string | null }
+}
+
+export interface ManufacturerStockRow {
+  node_id: string
+  trade_name: string
+  district: string
+  total_qty: number
+  distinct_batches: number
+  distinct_drugs: number
+  schedule_split: Record<string, number>
+}
+
+export interface ManufacturerStockResponse {
+  items: ManufacturerStockRow[]
   filters: { drug_code: string | null; schedule_class: string | null }
 }
 

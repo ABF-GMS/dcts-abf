@@ -6,6 +6,7 @@ import { Boxes, ChevronDown, ChevronRight } from "lucide-react"
 import { apiGet } from "@/lib/api"
 import type {
   DistrictStockResponse,
+  EntityHolding,
   Formulation,
   FormulationListResponse,
   ScheduleClass,
@@ -21,6 +22,48 @@ const SCHED_COLOR: Record<ScheduleClass, string> = {
 
 function fmt(n: number) {
   return n.toLocaleString("en-IN")
+}
+
+const MFR_COLOR = "bg-violet-500"
+const CFA_COLOR = "bg-teal-500"
+
+function EntityStackBar({ entities }: { entities: EntityHolding[] }) {
+  const total = entities.reduce((s, e) => s + e.qty, 0)
+  if (!entities.length || total === 0) {
+    return <p className="text-xs text-gray-400">No firms hold stock under these filters.</p>
+  }
+  const mfrTotal = entities.filter((e) => e.node_type === "MANUFACTURER").reduce((s, e) => s + e.qty, 0)
+  const cfaTotal = entities.filter((e) => e.node_type === "CF_AGENT").reduce((s, e) => s + e.qty, 0)
+  return (
+    <div className="space-y-2">
+      <div className="flex w-full h-6 rounded-md overflow-hidden border border-gray-200">
+        {entities.map((e) => {
+          const pct = (e.qty / total) * 100
+          const color = e.node_type === "MANUFACTURER" ? MFR_COLOR : CFA_COLOR
+          return (
+            <div
+              key={e.node_id}
+              className={`${color} h-full hover:brightness-110 transition`}
+              style={{ width: `${pct}%` }}
+              title={`${e.trade_name} · ${e.node_type === "MANUFACTURER" ? "MFR" : "C&F"} · ${fmt(e.qty)} (${pct.toFixed(1)}%)`}
+            />
+          )
+        })}
+      </div>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-gray-600">
+        <span className="flex items-center gap-1.5">
+          <span className={`h-2.5 w-2.5 rounded-sm ${MFR_COLOR}`} />
+          MFRs · <span className="font-semibold tabular-nums text-gray-900">{fmt(mfrTotal)}</span>
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span className={`h-2.5 w-2.5 rounded-sm ${CFA_COLOR}`} />
+          C&amp;F · <span className="font-semibold tabular-nums text-gray-900">{fmt(cfaTotal)}</span>
+        </span>
+        <span className="text-gray-400">·</span>
+        <span className="text-gray-500">{entities.length} firm{entities.length === 1 ? "" : "s"}</span>
+      </div>
+    </div>
+  )
 }
 
 export default function AdminDistrictStocksPage() {
@@ -172,31 +215,9 @@ export default function AdminDistrictStocksPage() {
                         <td />
                         <td colSpan={5} className="px-3 py-3">
                           <p className="text-[11px] uppercase tracking-wide text-gray-500 mb-2">
-                            Top 5 drugs in {row.district}
+                            Stock holders in {row.district}
                           </p>
-                          {row.top_drugs.length === 0 ? (
-                            <p className="text-xs text-gray-400">—</p>
-                          ) : (
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5">
-                              {row.top_drugs.map((d) => (
-                                <div
-                                  key={d.drug_code}
-                                  className="flex items-center justify-between gap-2 text-xs py-1"
-                                >
-                                  <div className="flex items-center gap-2 min-w-0">
-                                    <span className={`text-[10px] px-1.5 py-0.5 rounded font-semibold ${SCHED_COLOR[d.schedule_class]}`}>
-                                      {d.schedule_class}
-                                    </span>
-                                    <span className="font-medium text-gray-900 truncate">
-                                      {d.generic_name}
-                                    </span>
-                                    <span className="font-mono text-gray-400 text-[10px]">{d.drug_code}</span>
-                                  </div>
-                                  <span className="tabular-nums font-semibold">{fmt(d.qty)}</span>
-                                </div>
-                              ))}
-                            </div>
-                          )}
+                          <EntityStackBar entities={row.entities} />
                         </td>
                       </tr>
                     )}

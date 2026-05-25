@@ -44,10 +44,10 @@ _admin_dep = Depends(require_roles(NodeTypeEnum.ADMIN))
 # ─── Schemas ─────────────────────────────────────────────────────────────────
 
 
-class DistrictTopDrug(BaseModel):
-    drug_code: str
-    generic_name: str
-    schedule_class: ScheduleClassEnum
+class EntityHolding(BaseModel):
+    node_id: str
+    trade_name: str
+    node_type: NodeTypeEnum
     qty: int
 
 
@@ -57,11 +57,26 @@ class DistrictStockRow(BaseModel):
     distinct_batches: int
     firm_count: int
     schedule_split: dict[str, int]   # {"H": 12000, "H1": 4000, "X": 800}
-    top_drugs: list[DistrictTopDrug]
+    entities: list[EntityHolding]
 
 
 class DistrictStockResponse(BaseModel):
     items: list[DistrictStockRow]
+    filters: dict[str, str | None]
+
+
+class ManufacturerStockRow(BaseModel):
+    node_id: str
+    trade_name: str
+    district: str
+    total_qty: int
+    distinct_batches: int
+    distinct_drugs: int
+    schedule_split: dict[str, int]
+
+
+class ManufacturerStockResponse(BaseModel):
+    items: list[ManufacturerStockRow]
     filters: dict[str, str | None]
 
 
@@ -163,6 +178,7 @@ async def stock_by_district(
     admin: NodeRegistry = _admin_dep,
     db: AsyncSession = Depends(get_db),
 ):
+    stock_node_types = [NodeTypeEnum.MANUFACTURER, NodeTypeEnum.CF_AGENT]
     base = (
         select(
             NodeRegistry.district.label("district"),
@@ -174,6 +190,7 @@ async def stock_by_district(
         .join(ProductMaster, StockLedger.drug_code == ProductMaster.drug_code)
         .where(NodeRegistry.state == "Punjab")
         .where(NodeRegistry.status == NodeStatusEnum.APPROVED)
+        .where(NodeRegistry.node_type.in_(stock_node_types))
         .where(StockLedger.qty_in_hand > 0)
         .group_by(NodeRegistry.district)
     )
@@ -195,6 +212,7 @@ async def stock_by_district(
         .join(ProductMaster, StockLedger.drug_code == ProductMaster.drug_code)
         .where(NodeRegistry.state == "Punjab")
         .where(NodeRegistry.status == NodeStatusEnum.APPROVED)
+        .where(NodeRegistry.node_type.in_(stock_node_types))
         .where(StockLedger.qty_in_hand > 0)
         .group_by(NodeRegistry.district, ProductMaster.schedule_class)
     )
@@ -204,34 +222,39 @@ async def stock_by_district(
     for d, sc, qty in (await db.execute(split_q)).all():
         splits.setdefault(d, {})[sc.value] = int(qty or 0)
 
-    # Top 5 drugs per district (one query, post-process to top-N per district)
-    top_q = (
+    # Per-district entity breakdown: every MFR / C&F firm holding stock,
+    # ordered by qty desc within each district.
+    ent_q = (
         select(
             NodeRegistry.district,
-            ProductMaster.drug_code,
-            ProductMaster.generic_name,
-            ProductMaster.schedule_class,
+            NodeRegistry.node_id,
+            NodeRegistry.trade_name,
+            NodeRegistry.node_type,
             func.sum(StockLedger.qty_in_hand).label("qty"),
         )
         .join(NodeRegistry, StockLedger.node_id == NodeRegistry.node_id)
         .join(ProductMaster, StockLedger.drug_code == ProductMaster.drug_code)
         .where(NodeRegistry.state == "Punjab")
         .where(NodeRegistry.status == NodeStatusEnum.APPROVED)
+        .where(NodeRegistry.node_type.in_(
+            [NodeTypeEnum.MANUFACTURER, NodeTypeEnum.CF_AGENT]
+        ))
         .where(StockLedger.qty_in_hand > 0)
-        .group_by(NodeRegistry.district, ProductMaster.drug_code,
-                  ProductMaster.generic_name, ProductMaster.schedule_class)
+        .group_by(
+            NodeRegistry.district, NodeRegistry.node_id,
+            NodeRegistry.trade_name, NodeRegistry.node_type,
+        )
+        .having(func.sum(StockLedger.qty_in_hand) > 0)
         .order_by(NodeRegistry.district, func.sum(StockLedger.qty_in_hand).desc())
     )
     if drug_code:
-        top_q = top_q.where(StockLedger.drug_code == drug_code)
+        ent_q = ent_q.where(StockLedger.drug_code == drug_code)
     if schedule_class:
-        top_q = top_q.where(ProductMaster.schedule_class == schedule_class)
-    tops: dict[str, list[DistrictTopDrug]] = {}
-    for d, code, name, sc, qty in (await db.execute(top_q)).all():
-        if len(tops.setdefault(d, [])) >= 5:
-            continue
-        tops[d].append(DistrictTopDrug(
-            drug_code=code, generic_name=name, schedule_class=sc, qty=int(qty or 0),
+        ent_q = ent_q.where(ProductMaster.schedule_class == schedule_class)
+    entities: dict[str, list[EntityHolding]] = {}
+    for d, nid, name, ntype, qty in (await db.execute(ent_q)).all():
+        entities.setdefault(d, []).append(EntityHolding(
+            node_id=nid, trade_name=name, node_type=ntype, qty=int(qty or 0),
         ))
 
     items = [
@@ -241,12 +264,92 @@ async def stock_by_district(
             distinct_batches=int(r.distinct_batches or 0),
             firm_count=int(r.firm_count or 0),
             schedule_split=splits.get(r.district, {}),
-            top_drugs=tops.get(r.district, []),
+            entities=entities.get(r.district, []),
         )
         for r in rows
     ]
     items.sort(key=lambda r: r.total_qty, reverse=True)
     return ApiResponse.ok(DistrictStockResponse(
+        items=items,
+        filters={
+            "drug_code": drug_code,
+            "schedule_class": schedule_class.value if schedule_class else None,
+        },
+    ))
+
+
+# ─── 1b. Manufacturer-wise stocks ────────────────────────────────────────────
+
+
+@router.get(
+    "/stock/by-manufacturer",
+    response_model=ApiResponse[ManufacturerStockResponse],
+    summary="Manufacturer-ranked stock-in-hand summary",
+)
+async def stock_by_manufacturer(
+    drug_code: str | None = Query(None),
+    schedule_class: ScheduleClassEnum | None = Query(None),
+    admin: NodeRegistry = _admin_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    base = (
+        select(
+            NodeRegistry.node_id.label("node_id"),
+            NodeRegistry.trade_name.label("trade_name"),
+            NodeRegistry.district.label("district"),
+            func.sum(StockLedger.qty_in_hand).label("total_qty"),
+            func.count(func.distinct(StockLedger.batch_id)).label("distinct_batches"),
+            func.count(func.distinct(StockLedger.drug_code)).label("distinct_drugs"),
+        )
+        .join(NodeRegistry, StockLedger.node_id == NodeRegistry.node_id)
+        .join(ProductMaster, StockLedger.drug_code == ProductMaster.drug_code)
+        .where(NodeRegistry.state == "Punjab")
+        .where(NodeRegistry.status == NodeStatusEnum.APPROVED)
+        .where(NodeRegistry.node_type == NodeTypeEnum.MANUFACTURER)
+        .where(StockLedger.qty_in_hand > 0)
+        .group_by(NodeRegistry.node_id, NodeRegistry.trade_name, NodeRegistry.district)
+    )
+    if drug_code:
+        base = base.where(StockLedger.drug_code == drug_code)
+    if schedule_class:
+        base = base.where(ProductMaster.schedule_class == schedule_class)
+
+    rows = (await db.execute(base)).all()
+
+    split_q = (
+        select(
+            NodeRegistry.node_id,
+            ProductMaster.schedule_class,
+            func.sum(StockLedger.qty_in_hand).label("qty"),
+        )
+        .join(NodeRegistry, StockLedger.node_id == NodeRegistry.node_id)
+        .join(ProductMaster, StockLedger.drug_code == ProductMaster.drug_code)
+        .where(NodeRegistry.state == "Punjab")
+        .where(NodeRegistry.status == NodeStatusEnum.APPROVED)
+        .where(NodeRegistry.node_type == NodeTypeEnum.MANUFACTURER)
+        .where(StockLedger.qty_in_hand > 0)
+        .group_by(NodeRegistry.node_id, ProductMaster.schedule_class)
+    )
+    if drug_code:
+        split_q = split_q.where(StockLedger.drug_code == drug_code)
+    splits: dict[str, dict[str, int]] = {}
+    for nid, sc, qty in (await db.execute(split_q)).all():
+        splits.setdefault(nid, {})[sc.value] = int(qty or 0)
+
+    items = [
+        ManufacturerStockRow(
+            node_id=r.node_id,
+            trade_name=r.trade_name,
+            district=r.district,
+            total_qty=int(r.total_qty or 0),
+            distinct_batches=int(r.distinct_batches or 0),
+            distinct_drugs=int(r.distinct_drugs or 0),
+            schedule_split=splits.get(r.node_id, {}),
+        )
+        for r in rows
+    ]
+    items.sort(key=lambda r: r.total_qty, reverse=True)
+    return ApiResponse.ok(ManufacturerStockResponse(
         items=items,
         filters={
             "drug_code": drug_code,
