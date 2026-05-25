@@ -44,16 +44,47 @@ STRENGTH_UNITS = (
 MFR_FORMULATION_STATUSES = ("PENDING", "ACTIVE", "EXPIRED", "SUSPENDED", "REJECTED")
 
 
-def upgrade() -> None:
-    bind = op.get_bind()
+def _create_enum_if_missing(name: str, values: tuple[str, ...]) -> None:
+    """Create a PG enum type idempotently.
 
-    # ── New enums ────────────────────────────────────────────────────────────
-    dosage_form = sa.Enum(*DOSAGE_FORMS, name="dosage_form_enum")
-    strength_unit = sa.Enum(*STRENGTH_UNITS, name="strength_unit_enum")
-    mfr_status = sa.Enum(*MFR_FORMULATION_STATUSES, name="mfr_formulation_status_enum")
-    dosage_form.create(bind, checkfirst=True)
-    strength_unit.create(bind, checkfirst=True)
-    mfr_status.create(bind, checkfirst=True)
+    `sa.Enum(...).create(..., checkfirst=True)` works in isolation, but
+    `op.create_table` re-emits a bare CREATE TYPE for any referenced enum
+    (it ignores checkfirst). Using a DO/EXCEPTION block makes the create
+    safe even if a previous run of this migration failed mid-flight and
+    left the enum behind.
+    """
+    quoted = ", ".join(f"'{v}'" for v in values)
+    op.execute(
+        f"""
+        DO $$
+        BEGIN
+            CREATE TYPE {name} AS ENUM ({quoted});
+        EXCEPTION WHEN duplicate_object THEN NULL;
+        END $$;
+        """
+    )
+
+
+def upgrade() -> None:
+    # ── New enums (idempotent — survives a partial previous attempt) ─────────
+    _create_enum_if_missing("dosage_form_enum", DOSAGE_FORMS)
+    _create_enum_if_missing("strength_unit_enum", STRENGTH_UNITS)
+    _create_enum_if_missing("mfr_formulation_status_enum", MFR_FORMULATION_STATUSES)
+
+    # Column-level references with create_type=False — the enum already
+    # exists by the time create_table runs, and we explicitly do NOT want
+    # SQLAlchemy to re-emit a bare CREATE TYPE here.
+    dosage_form = sa.Enum(
+        *DOSAGE_FORMS, name="dosage_form_enum", create_type=False,
+    )
+    strength_unit = sa.Enum(
+        *STRENGTH_UNITS, name="strength_unit_enum", create_type=False,
+    )
+    mfr_status = sa.Enum(
+        *MFR_FORMULATION_STATUSES,
+        name="mfr_formulation_status_enum",
+        create_type=False,
+    )
 
     # ── manufacturer_formulation table ───────────────────────────────────────
     op.create_table(
