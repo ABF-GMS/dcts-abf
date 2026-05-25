@@ -697,7 +697,10 @@ async def update_node(
     node.cin = body.cin
     node.gstin = body.gstin
     node.address = body.address
-    node.district = body.district
+    from services.firm_service import resolve_district as _resolve_district
+    _gd = await _resolve_district(db, body.district_id)
+    node.district = _gd.name
+    node.district_id = _gd.district_id
     node.state = body.state
     node.pincode = body.pincode
     node.police_station = body.police_station

@@ -312,6 +312,7 @@ def _build_firm(
     node_type: NodeTypeEnum,
     trade_name: str,
     district: str,
+    district_id: str,
     status: NodeStatusEnum,
     license_validity: date,
     license_no: str,
@@ -339,6 +340,7 @@ def _build_firm(
         legal_name=f"{trade_name} Pvt Ltd",
         address=f"{SEED_RNG.randint(1, 250)} Industrial Area Phase {SEED_RNG.randint(1, 8)}, {district}",
         district=district,
+        district_id=district_id,
         state="Punjab",
         pincode=PUNJAB_PINCODES[district],
         police_station=PUNJAB_POLICE[district],
@@ -351,6 +353,14 @@ def _build_firm(
         approved_at=approved_at,
         rejection_reason=None,
     )
+
+
+async def _district_id_map(db: AsyncSession) -> dict[str, str]:
+    """name → district_id for the Punjab districts the demo banners use."""
+    rows = (await db.execute(
+        select(GeographyDistrict).where(GeographyDistrict.state == "Punjab")
+    )).scalars().all()
+    return {r.name: r.district_id for r in rows}
 
 
 async def create_firms(
@@ -368,6 +378,7 @@ async def create_firms(
     cfa_seq = 0
     name_idx_mfr = 0
     name_idx_cfa = 0
+    district_ids = await _district_id_map(db)
 
     for district in DEMO_BANNER_DISTRICTS:
         for _ in range(MFR_PER_DISTRICT):
@@ -381,6 +392,7 @@ async def create_firms(
                 node_type=NodeTypeEnum.MANUFACTURER,
                 trade_name=trade,
                 district=district,
+                district_id=district_ids[district],
                 status=NodeStatusEnum.APPROVED,
                 license_validity=validity,
                 license_no=f"PB-MFG-{SEED_RNG.randint(10000, 99999)}",
@@ -411,6 +423,7 @@ async def create_firms(
                 node_type=NodeTypeEnum.CF_AGENT,
                 trade_name=trade,
                 district=district,
+                district_id=district_ids[district],
                 status=NodeStatusEnum.APPROVED,
                 license_validity=validity,
                 license_no=f"PB-CFA-{SEED_RNG.randint(10000, 99999)}",
@@ -434,6 +447,7 @@ async def sprinkle_edge_case_firms(db: AsyncSession, admin: NodeRegistry) -> Non
     """
     today = date.today()
     added = 0
+    district_ids = await _district_id_map(db)
 
     # 3 pending approvals (no UFID, status=PENDING, recently registered)
     for i in range(3):
@@ -443,6 +457,7 @@ async def sprinkle_edge_case_firms(db: AsyncSession, admin: NodeRegistry) -> Non
             node_type=SEED_RNG.choice([NodeTypeEnum.MANUFACTURER, NodeTypeEnum.CF_AGENT]),
             trade_name=f"Pending Applicant {i+1} {district[:3]}",
             district=district,
+            district_id=district_ids[district],
             status=NodeStatusEnum.PENDING,
             license_validity=today + timedelta(days=365),
             license_no=f"PB-PEND-{SEED_RNG.randint(10000, 99999)}",
@@ -464,6 +479,7 @@ async def sprinkle_edge_case_firms(db: AsyncSession, admin: NodeRegistry) -> Non
             node_type=NodeTypeEnum.CF_AGENT,
             trade_name=f"Bad-Docs C&F {i+1} {district[:3]}",
             district=district,
+            district_id=district_ids[district],
             status=NodeStatusEnum.APPROVED,
             license_validity=today + timedelta(days=600),
             license_no=f"PB-BADDOC-{SEED_RNG.randint(10000, 99999)}",

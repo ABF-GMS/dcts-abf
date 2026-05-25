@@ -47,6 +47,7 @@ export interface FirmProfile {
   gstin: string
   address: string
   district: string
+  district_id: string
   state: string
   pincode: string
   police_station: string | null

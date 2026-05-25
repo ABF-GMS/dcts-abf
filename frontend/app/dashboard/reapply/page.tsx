@@ -23,7 +23,7 @@ import { Separator } from "@/components/ui/separator"
 import { useAuthStore } from "@/store/auth"
 import { api, apiGet, apiPut } from "@/lib/api"
 import { INDIAN_STATES, DEFAULT_STATE } from "@/lib/states"
-import type { FirmProfile, GstinVerificationStatus } from "@/types"
+import type { DistrictListResponse, FirmProfile, GeographyDistrict, GstinVerificationStatus } from "@/types"
 
 const CIN_REGEX = /^[LU][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}$/
 
@@ -50,7 +50,7 @@ const baseSchema = z.object({
     .string()
     .regex(/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/, "Invalid GSTIN format"),
   address: z.string().min(5, "Address is required"),
-  district: z.string().min(2, "District is required"),
+  district_id: z.string().min(1, "Select a district"),
   state: z.string().min(2, "State is required"),
   pincode: z.string().regex(/^[1-9][0-9]{5}$/, "Invalid 6-digit pincode"),
   police_station: z.string().optional(),
@@ -222,6 +222,13 @@ export default function ReapplyPage() {
     enabled: isHydrated && !!accessToken,
   })
 
+  const { data: districtsResp } = useQuery<DistrictListResponse>({
+    queryKey: ["geo", "districts", "Punjab"],
+    queryFn: () => apiGet<DistrictListResponse>("/v1/geography/districts?state=Punjab"),
+    staleTime: 5 * 60_000,
+  })
+  const districts: GeographyDistrict[] = districtsResp?.items ?? []
+
   const isCF = profile?.node_type === "CF_AGENT"
 
   const {
@@ -260,7 +267,7 @@ export default function ReapplyPage() {
       cin: profile.cin ?? "",
       gstin: profile.gstin,
       address: profile.address,
-      district: profile.district,
+      district_id: profile.district_id,
       state: profile.state ?? DEFAULT_STATE,
       pincode: profile.pincode,
       police_station: profile.police_station ?? "",
@@ -495,9 +502,18 @@ export default function ReapplyPage() {
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label htmlFor="district">District *</Label>
-                  <Input id="district" {...register("district")} />
-                  {formErrors.district && <p className="text-xs text-destructive">{formErrors.district.message}</p>}
+                  <Label htmlFor="district_id">District *</Label>
+                  <select
+                    id="district_id"
+                    className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-base md:text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                    {...register("district_id")}
+                  >
+                    <option value="" disabled>Select district…</option>
+                    {districts.map((d) => (
+                      <option key={d.district_id} value={d.district_id}>{d.name}</option>
+                    ))}
+                  </select>
+                  {formErrors.district_id && <p className="text-xs text-destructive">{formErrors.district_id.message}</p>}
                 </div>
 
                 <div className="space-y-1.5">

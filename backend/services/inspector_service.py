@@ -18,6 +18,7 @@ from models.enums import (
 from models.batch_registry import BatchRegistry
 from models.firm_license import FirmLicense
 from models.firm_premise_photo import FirmPremisePhoto
+from models.geography_district import GeographyDistrict
 from models.node_registry import NodeRegistry
 from models.product_master import ProductMaster
 from models.stock_ledger import StockLedger
@@ -45,6 +46,7 @@ from services.firm_service import (
     _new_license_rows,
     generate_temp_password,
     generate_ufid,
+    resolve_district,
 )
 
 logger = logging.getLogger(__name__)
@@ -220,6 +222,7 @@ class InspectorService:
         node_id = str(ulid.new())
         ufid = generate_ufid(payload.node_type)
         now = datetime.now(UTC)
+        district = await resolve_district(self._db, payload.district_id)
 
         node = NodeRegistry(
             node_id=node_id,
@@ -235,7 +238,8 @@ class InspectorService:
             trade_name=payload.trade_name,
             legal_name=payload.legal_name,
             address=payload.address,
-            district=payload.district,
+            district=district.name,
+            district_id=district.district_id,
             state=payload.state,
             pincode=payload.pincode,
             police_station=payload.police_station,
@@ -360,7 +364,9 @@ class InspectorService:
         node.cin = payload.cin
         node.gstin = payload.gstin
         node.address = payload.address
-        node.district = payload.district
+        _district = await resolve_district(self._db, payload.district_id)
+        node.district = _district.name
+        node.district_id = _district.district_id
         node.state = payload.state
         node.pincode = payload.pincode
         node.police_station = payload.police_station

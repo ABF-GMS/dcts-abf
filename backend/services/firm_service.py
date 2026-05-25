@@ -18,6 +18,7 @@ from models.enums import (
     NotificationKindEnum,
 )
 from models.firm_license import FirmLicense
+from models.geography_district import GeographyDistrict
 from models.node_registry import NodeRegistry
 from schemas.firms import (
     FirmLicenseInput,
@@ -44,6 +45,22 @@ def generate_ufid(node_type: NodeTypeEnum) -> str:
     date_part = datetime.now(UTC).strftime("%Y%m%d")
     random_part = ulid.new().str[-5:].upper()
     return f"{prefix}-{date_part}-{random_part}"
+
+
+async def resolve_district(db: AsyncSession, district_id: str) -> GeographyDistrict:
+    """Look up a district by id; raise ValueError if not found or inactive.
+
+    Callers use the returned row to populate both `node.district_id` and the
+    denormalised `node.district` name column.
+    """
+    gd = (await db.execute(
+        select(GeographyDistrict).where(GeographyDistrict.district_id == district_id)
+    )).scalar_one_or_none()
+    if gd is None:
+        raise ValueError(f"Unknown district_id: {district_id}")
+    if not gd.is_active:
+        raise ValueError(f"District is inactive: {gd.name}")
+    return gd
 
 
 def generate_temp_password(length: int = 12) -> str:
@@ -84,6 +101,8 @@ class FirmService:
     ) -> FirmRegisterResponse:
         await self._assert_unique(payload)
 
+        district = await resolve_district(self._db, payload.district_id)
+
         # node_id is an internal ULID — never shown to the firm.
         # The public UFID (MFR-YYYYMMDD-XXXXX) is assigned at approval.
         node_id = str(ulid.new())
@@ -101,7 +120,8 @@ class FirmService:
             trade_name=payload.trade_name,
             legal_name=payload.legal_name,
             address=payload.address,
-            district=payload.district,
+            district=district.name,
+            district_id=district.district_id,
             state=payload.state,
             pincode=payload.pincode,
             police_station=payload.police_station,
@@ -170,7 +190,7 @@ class FirmService:
                 kind=NotificationKindEnum.FIRM_REGISTERED,
                 title=f"New firm registered · {payload.trade_name}",
                 body=(
-                    f"{payload.node_type.value} from {payload.district} submitted an application. "
+                    f"{payload.node_type.value} from {district.name} submitted an application. "
                     "Open the Firms page to review documents and approve or reject."
                 ),
                 link="/admin/nodes?status=PENDING",
@@ -222,7 +242,9 @@ class FirmService:
         node.cin = payload.cin
         node.gstin = payload.gstin
         node.address = payload.address
-        node.district = payload.district
+        _reapply_district = await resolve_district(self._db, payload.district_id)
+        node.district = _reapply_district.name
+        node.district_id = _reapply_district.district_id
         node.state = payload.state
         node.pincode = payload.pincode
         node.police_station = payload.police_station

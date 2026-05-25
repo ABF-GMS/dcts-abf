@@ -91,7 +91,10 @@ class FirmBaseRequest(BaseModel):
     gstin: str = Field(min_length=15, max_length=15)
 
     address: str = Field(min_length=10, max_length=500)
-    district: str = Field(min_length=2, max_length=100)
+    district_id: str = Field(
+        min_length=1, max_length=36,
+        description="UUID of a row in geography_district (use /v1/geography/districts).",
+    )
     state: str = Field(default="Punjab", min_length=2, max_length=100)
     pincode: str = Field(min_length=6, max_length=6)
     police_station: str | None = Field(default=None, max_length=100)
@@ -263,6 +266,7 @@ class FirmProfileResponse(BaseModel):
 
     address: str
     district: str
+    district_id: str
     state: str
     pincode: str
     police_station: str | None

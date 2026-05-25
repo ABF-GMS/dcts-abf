@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useRef } from "react"
+import { useState, useRef, useEffect } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useFieldArray, useForm } from "react-hook-form"
@@ -16,7 +16,8 @@ import { Label } from "@/components/ui/label"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Separator } from "@/components/ui/separator"
-import { api, apiPost } from "@/lib/api"
+import { api, apiGet, apiPost } from "@/lib/api"
+import type { DistrictListResponse, GeographyDistrict } from "@/types"
 
 // ─── Schema ───────────────────────────────────────────────────────────────────
 
@@ -36,7 +37,7 @@ const schema = z.object({
     ),
   gstin: z.string().regex(/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/, "Invalid GSTIN"),
   address: z.string().min(5, "Required"),
-  district: z.string().min(2, "Required"),
+  district_id: z.string().min(1, "Select a district"),
   pincode: z.string().regex(/^[1-9][0-9]{5}$/, "Invalid pincode"),
   police_station: z.string().optional(),
   contact_name: z.string().min(2, "Required"),
@@ -151,6 +152,13 @@ export default function InspectorRegisterPage() {
   const [docErrors, setDocErrors] = useState({ drug: false, gst: false, cin: false })
   const [licenseFileErrors, setLicenseFileErrors] = useState<boolean[]>([])
   const [success, setSuccess] = useState<{ ufid: string; email: string; password: string } | null>(null)
+  const [districts, setDistricts] = useState<GeographyDistrict[]>([])
+
+  useEffect(() => {
+    apiGet<DistrictListResponse>("/v1/geography/districts?state=Punjab")
+      .then((res) => setDistricts(res.items))
+      .catch(() => setDistricts([]))
+  }, [])
 
   const { register, handleSubmit, control, formState: { errors } } = useForm<FormInput, unknown, FormValues>({
     resolver: zodResolver(schema),
@@ -312,8 +320,22 @@ export default function InspectorRegisterPage() {
                 <Input id="address" placeholder="Plot 12, Industrial Area, Ludhiana" {...register("address")} />
                 {fe.address && <p className="text-xs text-destructive">{fe.address.message}</p>}
               </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="district_id">District *</Label>
+                <select
+                  id="district_id"
+                  className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-base md:text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                  {...register("district_id")}
+                  defaultValue=""
+                >
+                  <option value="" disabled>Select district…</option>
+                  {districts.map((d) => (
+                    <option key={d.district_id} value={d.district_id}>{d.name}</option>
+                  ))}
+                </select>
+                {fe.district_id && <p className="text-xs text-destructive">{fe.district_id.message}</p>}
+              </div>
               {[
-                { id: "district", label: "District *", placeholder: "Ludhiana" },
                 { id: "pincode", label: "Pincode *", placeholder: "141003", maxLength: 6 },
                 { id: "police_station", label: "Police station", placeholder: "Division 3 (optional)" },
               ].map(({ id, label, placeholder, maxLength }) => (

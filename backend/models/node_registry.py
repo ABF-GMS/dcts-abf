@@ -76,7 +76,16 @@ class NodeRegistry(Base, TimestampMixin):
 
     # ── Address ──────────────────────────────────────────────
     address: Mapped[str] = mapped_column(Text, nullable=False)
+    # `district` is the denormalised human-readable name kept for legacy
+    # queries and display. `district_id` is the FK used for routing
+    # (one-inspector-per-district). On writes both must be set together —
+    # see firm_service / inspector_service.
     district: Mapped[str] = mapped_column(String(100), nullable=False)
+    district_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("geography_district.district_id", ondelete="RESTRICT"),
+        nullable=False,
+    )
     state: Mapped[str] = mapped_column(
         String(100), nullable=False, default="Punjab", server_default="Punjab"
     )
@@ -116,6 +125,12 @@ class NodeRegistry(Base, TimestampMixin):
     rejection_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     # ── Relationships ─────────────────────────────────────────
+    district_ref: Mapped["GeographyDistrict"] = relationship(  # noqa: F821
+        "GeographyDistrict",
+        foreign_keys=[district_id],
+        lazy="select",
+    )
+
     approver: Mapped[Optional["NodeRegistry"]] = relationship(
         "NodeRegistry",
         foreign_keys=[approved_by],
