@@ -69,7 +69,7 @@ app = FastAPI(
 # Tighten allowed_origins to your frontend domain in production
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"] if settings.debug else ["https://dcts.punjab.gov.in"],
+    allow_origins=["*"] if settings.debug else ["http://localhost:3000", "https://founderous-jenna-nonvisualized.ngrok-free.dev"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

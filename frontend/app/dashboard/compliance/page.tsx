@@ -6,7 +6,7 @@ import { ShieldCheck, Flame, ExternalLink } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { useAuthStore } from "@/store/auth"
-import { LicenseRenewalCard } from "../page"
+import { LicenseRenewalCard } from "../_license-renewal"
 
 export default function CompliancePage() {
   const { profile } = useAuthStore()

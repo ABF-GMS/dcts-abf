@@ -8,6 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Separator } from "@/components/ui/separator"
 import { useAuthStore } from "@/store/auth"
 import { apiGet } from "@/lib/api"
+import { LicenseRenewalCard } from "../_license-renewal"
 
 function Field({ label, value }: { label: string; value?: string | null }) {
   return (
@@ -165,6 +166,8 @@ export default function ProfilePage() {
           <DocRow label="CIN Certificate" s3Key={profile.cin_doc_s3_key} />
         </CardContent>
       </Card>
+
+      {profile.status === "APPROVED" && <LicenseRenewalCard profile={profile} />}
     </div>
   )
 }

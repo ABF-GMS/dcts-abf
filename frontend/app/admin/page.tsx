@@ -739,16 +739,66 @@ function FirmRow({ firm }: { firm: FirmListItem }) {
 
 // ─── Drug-wise leaderboard row ────────────────────────────────────────────────
 
+// State-level stock thresholds per molecule (static — demo values).
+// low  = floor below which the state is running short of the molecule
+// high = ceiling above which holdings look like over-stocking / diversion risk
+const STATE_THRESHOLDS: Record<string, { low: number; high: number }> = {
+  Pregabalin:        { low: 70_000,  high: 290_000 },
+  Gabapentin:        { low: 80_000,  high: 320_000 },
+  Dicyclomine:       { low: 110_000, high: 470_000 },
+  Tapentadol:        { low: 100_000, high: 120_000 },
+  Zopiclone:         { low: 80_000,  high: 350_000 },
+  Flupentixol:       { low: 90_000,  high: 390_000 },
+  Carisoprodol:      { low: 80_000,  high: 100_000 },
+  Lorazepam:         { low: 80_000,  high: 320_000 },
+  Zolpidem:          { low: 60_000,  high: 250_000 },
+  Chlordiazepoxide:  { low: 30_000,  high: 120_000 },
+  Etizolam:          { low: 80_000,  high: 350_000 },
+  Alprazolam:        { low: 20_000,  high: 80_000 },
+  Clonazepam:        { low: 130_000, high: 530_000 },
+  Tramadol:          { low: 130_000, high: 540_000 },
+  Diazepam:          { low: 60_000,  high: 240_000 },
+  Buprenorphine:     { low: 130_000, high: 400_000 },
+  Diphenoxylate:     { low: 160_000, high: 450_000 },
+  Pentazocine:       { low: 110_000, high: 460_000 },
+  Nitrazepam:        { low: 90_000,  high: 380_000 },
+  Dextropropoxyphene:{ low: 80_000,  high: 340_000 },
+  Codeine:           { low: 70_000,  high: 280_000 },
+}
+
 function DrugRow({ name, qty, max }: { name: string; qty: number; max: number }) {
   const pct = max > 0 ? (qty / max) * 100 : 0
+  const threshold = STATE_THRESHOLDS[name]
+  const below = threshold ? qty < threshold.low : false
+  const above = threshold ? qty > threshold.high : false
+  const fill = below ? "bg-red-500" : above ? "bg-orange-500" : "bg-sky-500"
+  const lowPct = threshold && max > 0 ? (threshold.low / max) * 100 : null
+  const highPct = threshold && max > 0 ? (threshold.high / max) * 100 : null
   return (
     <div className="flex items-center gap-3 py-1.5 text-xs hover:bg-gray-50 -mx-2 px-2 rounded">
       <span className="text-gray-700 font-medium truncate w-36 shrink-0" title={name}>{name}</span>
-      <div className="flex-1 h-1.5 bg-gray-100 rounded-full overflow-hidden">
+      <div
+        className="relative flex-1 h-1.5 bg-gray-100 rounded-full"
+        title={`${name} · ${fmt(qty)} units`}
+      >
         <div
-          className="h-full bg-sky-500 rounded-full transition-all"
+          className={`h-full ${fill} rounded-full transition-all`}
           style={{ width: `${pct}%` }}
         />
+        {lowPct !== null && lowPct <= 100 && (
+          <div
+            className="absolute -top-1 h-3.5 w-0.5 bg-red-600 rounded-full"
+            style={{ left: `${lowPct}%` }}
+            title={`Low state threshold · ${fmt(threshold!.low)}`}
+          />
+        )}
+        {highPct !== null && highPct <= 100 && (
+          <div
+            className="absolute -top-1 h-3.5 w-0.5 bg-green-600 rounded-full"
+            style={{ left: `${highPct}%` }}
+            title={`High state threshold · ${fmt(threshold!.high)}`}
+          />
+        )}
       </div>
       <span className="text-gray-900 font-semibold tabular-nums shrink-0 w-16 text-right">
         {fmt(qty)}
@@ -841,14 +891,56 @@ export default function AdminDashboardPage() {
         </div>
       )}
 
+      {/* ── Drug-wise quantity ───────────────────────────────────────────── */}
+      <div className="bg-white rounded-xl border border-gray-200 p-5">
+        <div className="flex items-center justify-between mb-3">
+          <SectionTitle>Drug-wise quantity</SectionTitle>
+          <div className="flex items-center gap-3 text-xs text-gray-400">
+            <span className="flex items-center gap-1">
+              <span className="inline-block h-3 w-0.5 bg-red-600 rounded-full" /> Low threshold
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="inline-block h-3 w-0.5 bg-green-600 rounded-full" /> High threshold
+            </span>
+            <span className="flex items-center gap-1">
+              <Pill className="h-3 w-3" /> {stockByMolecule.length} molecule{stockByMolecule.length === 1 ? "" : "s"}
+            </span>
+          </div>
+        </div>
+        {isLoading ? (
+          <Skeleton className="h-40" />
+        ) : stockByMolecule.length === 0 ? (
+          <p className="text-sm text-gray-400 py-8 text-center">No stock recorded yet</p>
+        ) : (
+          <div className="max-h-[280px] overflow-y-auto pr-1">
+            {stockByMolecule.map((d) => (
+              <DrugRow key={d.name} name={d.name} qty={d.qty} max={stockMax} />
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* ── Compliance watch + stock alerts ──────────────────────────────── */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <ComplianceWatchCard alerts={data?.alerts} />
+        <StockAlertCard bucket="LOW" />
+        <StockAlertCard bucket="HIGH" />
+      </div>
+
+      {/* ── Firm Mix + Onboarding ────────────────────────────────────────── */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <FirmMixCard enrolled={data?.enrolled} />
+        <OnboardingCard enrolled={data?.enrolled} />
+      </div>
+
       {/* ── Action Center ────────────────────────────────────────────────── */}
       <div>
         <div className="mb-3">
           <SectionTitle>Action Center</SectionTitle>
         </div>
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
           {isLoading ? (
-            Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-32" />)
+            Array.from({ length: 5 }).map((_, i) => <Skeleton key={i} className="h-32" />)
           ) : (
             <>
               <ActionCenterCard
@@ -883,49 +975,17 @@ export default function AdminDashboardPage() {
                 tone="warn"
                 sub="warn firm before it expires"
               />
+              <ActionCenterCard
+                icon={AlertTriangle}
+                label="Anomalies (24h)"
+                count={data?.alerts.anomalies_24h ?? 0}
+                href="/admin?recent_status=ANOMALIES&recent_since=1#recent-txns"
+                tone="warn"
+                sub="rejected or cancelled txns"
+              />
             </>
           )}
         </div>
-        <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 mt-3">
-          <StockAlertCard bucket="HIGH" />
-          <StockAlertCard bucket="LOW" />
-          <ActionCenterCard
-            icon={AlertTriangle}
-            label="Anomalies (24h)"
-            count={data?.alerts.anomalies_24h ?? 0}
-            href="/admin?recent_status=ANOMALIES&recent_since=1#recent-txns"
-            tone="warn"
-            sub="rejected or cancelled txns"
-          />
-        </div>
-      </div>
-
-      {/* ── Compliance + Firm Mix + Onboarding ───────────────────────────── */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <ComplianceWatchCard alerts={data?.alerts} />
-        <FirmMixCard enrolled={data?.enrolled} />
-        <OnboardingCard enrolled={data?.enrolled} />
-      </div>
-
-      {/* ── Drug-wise quantity ───────────────────────────────────────────── */}
-      <div className="bg-white rounded-xl border border-gray-200 p-5">
-        <div className="flex items-center justify-between mb-3">
-          <SectionTitle>Drug-wise quantity</SectionTitle>
-          <span className="text-xs text-gray-400 flex items-center gap-1">
-            <Pill className="h-3 w-3" /> {stockByMolecule.length} molecule{stockByMolecule.length === 1 ? "" : "s"}
-          </span>
-        </div>
-        {isLoading ? (
-          <Skeleton className="h-40" />
-        ) : stockByMolecule.length === 0 ? (
-          <p className="text-sm text-gray-400 py-8 text-center">No stock recorded yet</p>
-        ) : (
-          <div className="max-h-[280px] overflow-y-auto pr-1">
-            {stockByMolecule.map((d) => (
-              <DrugRow key={d.name} name={d.name} qty={d.qty} max={stockMax} />
-            ))}
-          </div>
-        )}
       </div>
 
       {/* ── Recent transactions + Firms ──────────────────────────────────── */}

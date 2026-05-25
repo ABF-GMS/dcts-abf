@@ -2,7 +2,10 @@ import axios, { AxiosError } from "axios"
 
 export const api = axios.create({
   baseURL: process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000",
-  headers: { "Content-Type": "application/json" },
+  headers: { 
+    "Content-Type": "application/json",
+    "ngrok-skip-browser-warning": "69420"
+  },
 })
 
 // Attach Bearer token from localStorage on every request

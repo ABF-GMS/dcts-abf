@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from core.database import get_db
-from core.deps import get_current_node
+from core.deps import get_current_node, require_approved
 from models.batch_registry import BatchRegistry
 from models.enums import (
     DestructionStatusEnum,
@@ -41,6 +41,7 @@ from schemas.firms import (
     PresignedUrlRequest,
     PresignedUrlResponse,
 )
+from schemas.inspector import FormulationItem, FormulationListResponse
 from schemas.license_renewal import (
     LicenseRenewalListResponse,
     LicenseRenewalResponse,
@@ -112,6 +113,32 @@ async def get_my_firm(
     service = FirmService(db=db, cognito=get_cognito_service())
     full = await service.get_with_licenses(node.node_id)
     return ApiResponse.ok(FirmProfileResponse.model_validate(full or node))
+
+
+@router.get(
+    "/me/formulations",
+    response_model=ApiResponse[FormulationListResponse],
+    summary="Read-only product master for firms",
+    description=(
+        "Returns the notified molecules in the product master. "
+        "Firms get a read-only view — only Inspectors can edit formulations."
+    ),
+)
+async def list_my_formulations(
+    node: NodeRegistry = Depends(require_approved),
+    db: AsyncSession = Depends(get_db),
+):
+    rows = (
+        await db.execute(
+            select(ProductMaster).order_by(ProductMaster.drug_code)
+        )
+    ).scalars().all()
+    return ApiResponse.ok(
+        FormulationListResponse(
+            items=[FormulationItem.model_validate(r) for r in rows],
+            total=len(rows),
+        )
+    )
 
 
 @router.get(

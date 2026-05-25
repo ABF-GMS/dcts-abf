@@ -9,6 +9,7 @@ import {
   Boxes,
   ArrowLeftRight,
   ShieldCheck,
+  Pill,
   UserCircle,
   LogOut,
   ChevronLeft,
@@ -118,17 +119,21 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   }
 
   const approved = profile.status === "APPROVED"
+  const isMfr = profile.node_type === "MANUFACTURER"
 
   const allNavItems = [
-    { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard, exact: true, alwaysShow: true },
-    { href: "/dashboard/inventory", label: "Inventory", icon: Boxes, alwaysShow: false },
-    { href: "/dashboard/transactions", label: "Transactions", icon: ArrowLeftRight, alwaysShow: false },
-    { href: "/dashboard/compliance", label: "Compliance", icon: ShieldCheck, alwaysShow: false },
-    { href: "/dashboard/profile", label: "Profile", icon: UserCircle, alwaysShow: true },
+    { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard, exact: true, alwaysShow: true, mfrOnly: false },
+    { href: "/dashboard/inventory", label: "Inventory", icon: Boxes, alwaysShow: false, mfrOnly: false },
+    { href: "/dashboard/transactions", label: "Transactions", icon: ArrowLeftRight, alwaysShow: false, mfrOnly: false },
+    { href: "/dashboard/formulations", label: "Formulation Master", icon: Pill, alwaysShow: false, mfrOnly: true },
+    { href: "/dashboard/compliance", label: "Compliance", icon: ShieldCheck, alwaysShow: false, mfrOnly: false },
+    { href: "/dashboard/profile", label: "Profile", icon: UserCircle, alwaysShow: true, mfrOnly: false },
   ]
-  const navItems = allNavItems.filter((n) => n.alwaysShow || approved)
+  const navItems = allNavItems.filter(
+    (n) => (n.alwaysShow || approved) && (!n.mfrOnly || isMfr),
+  )
 
-  const roleLabel = profile.node_type === "MANUFACTURER" ? "Manufacturer" : "C&F Agent"
+  const roleLabel = isMfr ? "Manufacturer" : "C&F Agent"
 
   return (
     <div className="min-h-screen bg-slate-50 flex">
