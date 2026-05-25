@@ -1,7 +1,7 @@
 import { apiGet, apiPost } from "@/lib/api"
 import type {
   AckReasonCode,
-  ActiveFormulationsResponse,
+  ActiveSkusResponse,
   BatchSummary,
   FirmLookupSummary,
   InventoryTransaction,
@@ -14,8 +14,8 @@ import type {
 // ─── Batches ──────────────────────────────────────────────────────────────
 
 export interface BatchRegisterPayload {
-  /** formulation_id from /v1/firms/me/mfr-formulations/active */
-  mfr_formulation_id: string
+  /** sku_id from /v1/firms/me/molecule-approvals/active-skus */
+  mfr_sku_id: string
   batch_no: string
   brand_name?: string | null
   mfg_date: string
@@ -106,8 +106,8 @@ export const inventoryApi = {
         schedule_class: "H" | "H1" | "X"
       }[]
     >("/v1/inventory/products"),
-  listActiveFormulations: () =>
-    apiGet<ActiveFormulationsResponse>("/v1/firms/me/mfr-formulations/active"),
+  listActiveSkus: () =>
+    apiGet<ActiveSkusResponse>("/v1/firms/me/molecule-approvals/active-skus"),
   lookupFirm: (ufid: string) =>
     apiGet<FirmLookupSummary>(
       `/v1/inventory/firms/lookup?ufid=${encodeURIComponent(ufid)}`,

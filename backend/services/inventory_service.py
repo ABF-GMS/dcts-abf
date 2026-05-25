@@ -123,31 +123,38 @@ class InventoryService:
             raise _bad("ROLE_FORBIDDEN", "Only manufacturers can register batches",
                        http=status.HTTP_403_FORBIDDEN)
 
-        # The batch's formulation must (a) exist, (b) belong to this MFR,
-        # and (c) be ACTIVE. Phase 3 hard-blocks creation in any other state.
-        from models.manufacturer_formulation import ManufacturerFormulation
-        from models.enums import MfrFormulationStatusEnum
-        formulation = await self._db.get(ManufacturerFormulation, payload.mfr_formulation_id)
-        if formulation is None:
-            raise _bad("UNKNOWN_FORMULATION",
-                       f"formulation_id {payload.mfr_formulation_id} not found",
-                       field="mfr_formulation_id", http=status.HTTP_404_NOT_FOUND)
-        if formulation.mfr_node_id != manufacturer.node_id:
-            raise _bad("FORMULATION_FORBIDDEN",
-                       "This formulation does not belong to your firm",
-                       field="mfr_formulation_id", http=status.HTTP_403_FORBIDDEN)
-        if formulation.status != MfrFormulationStatusEnum.ACTIVE:
-            raise _bad(
-                "FORMULATION_NOT_ACTIVE",
-                f"Formulation is {formulation.status.value}; only ACTIVE formulations can register batches.",
-                field="mfr_formulation_id",
-                http=status.HTTP_409_CONFLICT,
-            )
+        # Phase 3.1: the batch's SKU must exist, belong to this MFR, and its
+        # parent molecule approval must be ACTIVE. Same gate is reused on
+        # outward dispatch — see `_assert_sku_dispatchable`.
+        from models.manufacturer_sku import ManufacturerSku
+        from services.manufacturer_formulation_service import assert_sku_dispatchable
 
-        # Drug is denormalised onto the batch from the formulation.
-        drug = await self._db.get(ProductMaster, formulation.drug_code)
+        sku = await self._db.get(ManufacturerSku, payload.mfr_sku_id)
+        if sku is None:
+            raise _bad("UNKNOWN_SKU",
+                       f"sku_id {payload.mfr_sku_id} not found",
+                       field="mfr_sku_id", http=status.HTTP_404_NOT_FOUND)
+        try:
+            approval = await assert_sku_dispatchable(self._db, payload.mfr_sku_id)
+        except LookupError as exc:
+            raise _bad("UNKNOWN_SKU", str(exc),
+                       field="mfr_sku_id", http=status.HTTP_404_NOT_FOUND) from exc
+        except ValueError as exc:
+            raise _bad(
+                "APPROVAL_NOT_ACTIVE", str(exc),
+                field="mfr_sku_id", http=status.HTTP_409_CONFLICT,
+            ) from exc
+
+        if approval.mfr_node_id != manufacturer.node_id:
+            raise _bad("SKU_FORBIDDEN",
+                       "This SKU does not belong to your firm",
+                       field="mfr_sku_id", http=status.HTTP_403_FORBIDDEN)
+
+        # Drug is denormalised onto the batch from the approval.
+        drug = await self._db.get(ProductMaster, approval.drug_code)
         if drug is None:
-            raise _bad("UNKNOWN_DRUG", f"drug_code {formulation.drug_code} not in product master",
+            raise _bad("UNKNOWN_DRUG",
+                       f"drug_code {approval.drug_code} not in product master",
                        http=status.HTTP_404_NOT_FOUND)
 
         batch_id = str(ulid.new())
@@ -159,8 +166,8 @@ class InventoryService:
         batch = BatchRegistry(
             batch_id=batch_id,
             manufacturer_id=manufacturer.node_id,
-            mfr_formulation_id=formulation.formulation_id,
-            drug_code=formulation.drug_code,
+            mfr_sku_id=sku.sku_id,
+            drug_code=approval.drug_code,
             batch_no=payload.batch_no,
             brand_name=payload.brand_name,
             mfg_date=payload.mfg_date,
@@ -176,7 +183,7 @@ class InventoryService:
             ledger_id=str(ulid.new()),
             node_id=manufacturer.node_id,
             batch_id=batch_id,
-            drug_code=formulation.drug_code,
+            drug_code=approval.drug_code,
             qty_in_hand=qty_produced,
             last_txn_id=None,
             last_updated=now,
@@ -191,8 +198,10 @@ class InventoryService:
             entity_id=batch_id,
             old_value=None,
             new_value={
-                "drug_code": formulation.drug_code,
-                "mfr_formulation_id": formulation.formulation_id,
+                "drug_code": approval.drug_code,
+                "mfr_sku_id": sku.sku_id,
+                "approval_id": approval.approval_id,
+                "xln_id": approval.xln_id,
                 "batch_no": payload.batch_no,
                 "pack_size": payload.pack_size,
                 "num_packs": payload.num_packs,
@@ -289,6 +298,24 @@ class InventoryService:
                 "Submit a destruction request instead.",
                 field="batch_id",
             )
+
+        # ── Guard: molecule approval must be ACTIVE to dispatch stock ─────
+        # If the MFR's approval has lapsed (EXPIRED/SUSPENDED/REJECTED), the
+        # firm cannot send out any stock under that molecule, even from
+        # batches produced when the approval was still valid.
+        from services.manufacturer_formulation_service import assert_sku_dispatchable
+        try:
+            await assert_sku_dispatchable(self._db, batch.mfr_sku_id)
+        except LookupError as exc:
+            raise _bad(
+                "UNKNOWN_SKU", str(exc),
+                field="batch_id", http=status.HTTP_404_NOT_FOUND,
+            ) from exc
+        except ValueError as exc:
+            raise _bad(
+                "APPROVAL_NOT_ACTIVE", str(exc),
+                field="batch_id", http=status.HTTP_409_CONFLICT,
+            ) from exc
 
         # ── Guard: active destruction request blocks dispatch ─────────────
         active_dr_count_row = await self._db.execute(

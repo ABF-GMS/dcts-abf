@@ -2,16 +2,16 @@
 
 import { useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { FlaskConical, FileText } from "lucide-react"
+import { FileText, FlaskConical, ChevronDown, ChevronRight } from "lucide-react"
 import { toast } from "sonner"
 import { apiGet, apiPatch } from "@/lib/api"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Textarea } from "@/components/ui/textarea"
 import type {
-  MfrFormulation,
-  MfrFormulationListResponse,
   MfrFormulationStatus,
+  MoleculeApproval,
+  MoleculeApprovalListResponse,
 } from "@/types"
 
 type ApiError = { response?: { data?: { detail?: { message?: string } } }; message?: string }
@@ -30,33 +30,33 @@ const STATUS_COLOR: Record<MfrFormulationStatus, string> = {
 
 const FILTERS: MfrFormulationStatus[] = ["PENDING", "ACTIVE", "EXPIRED", "SUSPENDED", "REJECTED"]
 
-export default function InspectorMfrFormulationsPage() {
+export default function InspectorMoleculeApprovalsPage() {
   const qc = useQueryClient()
   const [statusFilter, setStatusFilter] = useState<MfrFormulationStatus>("PENDING")
-  const [reviewing, setReviewing] = useState<MfrFormulation | null>(null)
+  const [reviewing, setReviewing] = useState<MoleculeApproval | null>(null)
+  const [skuOpen, setSkuOpen] = useState<Record<string, boolean>>({})
 
   const { data, isLoading } = useQuery({
-    queryKey: ["mfr-formulations", "review", statusFilter],
+    queryKey: ["mol-approvals", "review", statusFilter],
     queryFn: () =>
-      apiGet<MfrFormulationListResponse>(
-        `/v1/inspector/formulations/manufacturer?status=${statusFilter}`,
+      apiGet<MoleculeApprovalListResponse>(
+        `/v1/inspector/molecule-approvals?status=${statusFilter}`,
       ),
   })
 
-  const refresh = () =>
-    qc.invalidateQueries({ queryKey: ["mfr-formulations", "review"] })
+  const refresh = () => qc.invalidateQueries({ queryKey: ["mol-approvals", "review"] })
 
   const act = async (
-    row: MfrFormulation,
+    row: MoleculeApproval,
     action: "approve" | "reject" | "suspend" | "reinstate",
     notes: string,
   ) => {
     try {
       await apiPatch(
-        `/v1/inspector/formulations/manufacturer/${row.formulation_id}/${action}`,
+        `/v1/inspector/molecule-approvals/${row.approval_id}/${action}`,
         { notes: notes || null },
       )
-      toast.success(`Formulation ${action}d`)
+      toast.success(`Approval ${action}d`)
       refresh()
       setReviewing(null)
     } catch (err) {
@@ -82,10 +82,10 @@ export default function InspectorMfrFormulationsPage() {
           <FlaskConical className="h-5 w-5 text-white" />
         </div>
         <div>
-          <h1 className="text-xl font-semibold text-gray-900">MFR Formulations</h1>
+          <h1 className="text-xl font-semibold text-gray-900">Molecule Approvals</h1>
           <p className="text-sm text-gray-500">
-            Per-manufacturer formulation submissions for the molecules in your district.
-            Approve to allow batch registration.
+            Per-MFR molecule approvals in your district. Approve to allow batch
+            creation + dispatch of all SKU variants under the molecule.
           </p>
         </div>
       </div>
@@ -110,62 +110,84 @@ export default function InspectorMfrFormulationsPage() {
         <table className="w-full text-sm">
           <thead className="bg-gray-50 border-b border-gray-200 text-left text-xs uppercase text-gray-500">
             <tr>
+              <th className="px-4 py-3 w-6"></th>
               <th className="px-4 py-3">Manufacturer</th>
               <th className="px-4 py-3">Molecule</th>
-              <th className="px-4 py-3">Dosage</th>
-              <th className="px-4 py-3">Strength</th>
+              <th className="px-4 py-3">XLN ID</th>
               <th className="px-4 py-3">Doc expiry</th>
+              <th className="px-4 py-3">SKUs</th>
               <th className="px-4 py-3">Submitted</th>
               <th className="px-4 py-3 text-right">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
             {isLoading && (
-              <tr><td className="px-4 py-6 text-gray-400" colSpan={7}>Loading…</td></tr>
+              <tr><td className="px-4 py-6 text-gray-400" colSpan={8}>Loading…</td></tr>
             )}
             {data?.items.length === 0 && (
-              <tr><td className="px-4 py-6 text-gray-400" colSpan={7}>
-                No formulations in this status.
+              <tr><td className="px-4 py-6 text-gray-400" colSpan={8}>
+                No approvals in this status.
               </td></tr>
             )}
-            {data?.items.map((row) => (
-              <tr key={row.formulation_id} className="hover:bg-gray-50">
-                <td className="px-4 py-3">
-                  <div className="text-gray-900">{row.trade_name ?? row.mfr_node_id}</div>
-                </td>
-                <td className="px-4 py-3">
-                  <div className="text-gray-900">{row.generic_name ?? row.drug_code}</div>
-                  <div className="text-xs text-gray-500">
-                    {row.drug_code}{row.schedule_class && ` · Sched ${row.schedule_class}`}
-                  </div>
-                </td>
-                <td className="px-4 py-3 text-gray-600">{row.dosage_form}</td>
-                <td className="px-4 py-3 text-gray-600">
-                  {row.strength_value} {row.strength_unit}
-                </td>
-                <td className="px-4 py-3 text-gray-600">
-                  {new Date(row.doc_expires_at).toLocaleDateString("en-IN")}
-                </td>
-                <td className="px-4 py-3 text-xs text-gray-500">
-                  {new Date(row.created_at).toLocaleString("en-IN")}
-                  <div className="mt-1">
-                    <Badge className={STATUS_COLOR[row.status]}>{row.status}</Badge>
-                  </div>
-                </td>
-                <td className="px-4 py-3 text-right space-x-1">
-                  <Button
-                    size="sm" variant="ghost"
-                    onClick={() => viewDoc(row.doc_s3_key)}
-                    title="View document"
-                  >
-                    <FileText className="h-3.5 w-3.5" />
-                  </Button>
-                  <Button size="sm" onClick={() => setReviewing(row)}>
-                    Review
-                  </Button>
-                </td>
-              </tr>
-            ))}
+            {data?.items.map((row) => {
+              const open = skuOpen[row.approval_id] ?? false
+              return (
+                <>
+                  <tr key={row.approval_id} className="hover:bg-gray-50">
+                    <td className="px-4 py-3">
+                      <button type="button"
+                        onClick={() => setSkuOpen({ ...skuOpen, [row.approval_id]: !open })}
+                        className="text-gray-400 hover:text-gray-700">
+                        {open ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+                      </button>
+                    </td>
+                    <td className="px-4 py-3 text-gray-900">{row.trade_name ?? row.mfr_node_id}</td>
+                    <td className="px-4 py-3">
+                      <div className="text-gray-900">{row.generic_name ?? row.drug_code}</div>
+                      <div className="text-xs text-gray-500">
+                        {row.drug_code}{row.schedule_class && ` · Sched ${row.schedule_class}`}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 font-mono text-xs text-gray-700">{row.xln_id}</td>
+                    <td className="px-4 py-3 text-gray-600">
+                      {new Date(row.doc_expires_at).toLocaleDateString("en-IN")}
+                    </td>
+                    <td className="px-4 py-3 text-gray-600">{row.skus.length}</td>
+                    <td className="px-4 py-3 text-xs text-gray-500">
+                      {new Date(row.created_at).toLocaleString("en-IN")}
+                      <div className="mt-1">
+                        <Badge className={STATUS_COLOR[row.status]}>{row.status}</Badge>
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 text-right space-x-1">
+                      <Button size="sm" variant="ghost"
+                        onClick={() => viewDoc(row.doc_s3_key)} title="View document">
+                        <FileText className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button size="sm" onClick={() => setReviewing(row)}>Review</Button>
+                    </td>
+                  </tr>
+                  {open && (
+                    <tr key={`${row.approval_id}-skus`} className="bg-gray-50/50">
+                      <td></td>
+                      <td colSpan={7} className="px-4 py-3 text-xs text-gray-700">
+                        {row.skus.length === 0 ? (
+                          <span className="text-gray-500">No SKUs yet.</span>
+                        ) : (
+                          <div className="space-y-1">
+                            {row.skus.map((s) => (
+                              <div key={s.sku_id}>
+                                {s.dosage_form} · {s.strength_value} {s.strength_unit}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  )}
+                </>
+              )
+            })}
           </tbody>
         </table>
       </div>
@@ -184,13 +206,17 @@ export default function InspectorMfrFormulationsPage() {
 function ReviewModal({
   row, onClose, onAction,
 }: {
-  row: MfrFormulation
+  row: MoleculeApproval
   onClose: () => void
   onAction: (action: "approve" | "reject" | "suspend" | "reinstate", notes: string) => void
 }) {
   const [notes, setNotes] = useState("")
 
-  const actions: Array<{ key: "approve" | "reject" | "suspend" | "reinstate"; label: string; variant?: "default" | "outline" | "destructive" }> = []
+  const actions: Array<{
+    key: "approve" | "reject" | "suspend" | "reinstate"
+    label: string
+    variant?: "default" | "outline" | "destructive"
+  }> = []
   if (row.status === "PENDING") {
     actions.push({ key: "approve", label: "Approve" })
     actions.push({ key: "reject", label: "Reject", variant: "destructive" })
@@ -206,9 +232,9 @@ function ReviewModal({
     <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
       <div className="bg-white rounded-lg w-full max-w-md">
         <div className="px-6 py-4 border-b border-gray-200">
-          <h2 className="text-lg font-semibold">Review formulation</h2>
+          <h2 className="text-lg font-semibold">Review molecule approval</h2>
           <p className="text-xs text-gray-500 mt-1">
-            {row.trade_name} · {row.generic_name} {row.strength_value} {row.strength_unit} {row.dosage_form}
+            {row.trade_name} · {row.generic_name} · XLN {row.xln_id}
           </p>
         </div>
         <div className="px-6 py-4">

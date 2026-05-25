@@ -49,11 +49,13 @@ from schemas.license_renewal import (
 )
 from models.enums import MfrFormulationStatusEnum, NodeTypeEnum
 from schemas.manufacturer_formulations import (
-    ActiveFormulationsResponse,
-    MfrFormulationCreateRequest,
-    MfrFormulationListResponse,
-    MfrFormulationResponse,
-    MfrFormulationReuploadRequest,
+    ActiveSkusResponse,
+    MoleculeApprovalCreateRequest,
+    MoleculeApprovalListResponse,
+    MoleculeApprovalResponse,
+    MoleculeApprovalReuploadRequest,
+    SkuCreateRequest,
+    SkuItem,
 )
 from services import manufacturer_formulation_service as mfr_form
 from services.cognito_service import get_cognito_service
@@ -847,63 +849,63 @@ async def cancel_my_license_renewal(
     return ApiResponse.ok(LicenseRenewalResponse.model_validate(renewal))
 
 
-# ── Per-MFR formulations (firm self-service) ────────────────────────────────
+# ── Per-MFR molecule approvals (firm self-service) ──────────────────────────
 
-@router.get(
-    "/me/mfr-formulations",
-    response_model=ApiResponse[MfrFormulationListResponse],
-    summary="List the MFR's own formulation submissions (any status)",
-)
-async def list_my_mfr_formulations(
-    node: NodeRegistry = Depends(require_approved),
-    db: AsyncSession = Depends(get_db),
-):
+def _require_mfr(node: NodeRegistry) -> None:
     if node.node_type != NodeTypeEnum.MANUFACTURER:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
-                            detail={"code": "ROLE_FORBIDDEN",
-                                    "message": "Only manufacturers can manage formulations"})
-    return ApiResponse.ok(await mfr_form.mfr_list(db, node))
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"code": "ROLE_FORBIDDEN",
+                    "message": "Only manufacturers can manage molecule approvals"},
+        )
 
 
 @router.get(
-    "/me/mfr-formulations/active",
-    response_model=ApiResponse[ActiveFormulationsResponse],
-    summary="Active formulations available for batch creation (dropdown source)",
+    "/me/molecule-approvals",
+    response_model=ApiResponse[MoleculeApprovalListResponse],
+    summary="List the MFR's molecule approvals (with their SKUs)",
 )
-async def list_my_active_mfr_formulations(
+async def list_my_molecule_approvals(
     node: NodeRegistry = Depends(require_approved),
     db: AsyncSession = Depends(get_db),
 ):
-    if node.node_type != NodeTypeEnum.MANUFACTURER:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
-                            detail={"code": "ROLE_FORBIDDEN",
-                                    "message": "Only manufacturers can manage formulations"})
-    return ApiResponse.ok(await mfr_form.active_options_for_mfr(db, node))
+    _require_mfr(node)
+    return ApiResponse.ok(await mfr_form.approval_list(db, node))
+
+
+@router.get(
+    "/me/molecule-approvals/active-skus",
+    response_model=ApiResponse[ActiveSkusResponse],
+    summary="SKUs whose parent approval is ACTIVE (dropdown for batch form)",
+)
+async def list_my_active_skus(
+    node: NodeRegistry = Depends(require_approved),
+    db: AsyncSession = Depends(get_db),
+):
+    _require_mfr(node)
+    return ApiResponse.ok(await mfr_form.active_sku_options_for_mfr(db, node))
 
 
 @router.post(
-    "/me/mfr-formulations",
-    response_model=ApiResponse[MfrFormulationResponse],
+    "/me/molecule-approvals",
+    response_model=ApiResponse[MoleculeApprovalResponse],
     status_code=status.HTTP_201_CREATED,
-    summary="Submit a new formulation for inspector approval",
+    summary="Submit a new molecule approval (XLN + document + expiry)",
 )
-async def create_my_mfr_formulation(
-    body: MfrFormulationCreateRequest,
+async def create_my_molecule_approval(
+    body: MoleculeApprovalCreateRequest,
     node: NodeRegistry = Depends(require_approved),
     db: AsyncSession = Depends(get_db),
 ):
-    if node.node_type != NodeTypeEnum.MANUFACTURER:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
-                            detail={"code": "ROLE_FORBIDDEN",
-                                    "message": "Only manufacturers can register formulations"})
+    _require_mfr(node)
     try:
-        result = await mfr_form.mfr_create(db, node, body)
+        result = await mfr_form.approval_create(db, node, body)
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
                             detail={"code": "UNKNOWN_DRUG", "message": str(exc)}) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT,
-                            detail={"code": "FORMULATION_CONFLICT", "message": str(exc)}) from exc
+                            detail={"code": "APPROVAL_CONFLICT", "message": str(exc)}) from exc
     except PermissionError as exc:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
                             detail={"code": "ROLE_FORBIDDEN", "message": str(exc)}) from exc
@@ -912,18 +914,19 @@ async def create_my_mfr_formulation(
 
 
 @router.patch(
-    "/me/mfr-formulations/{formulation_id}/reupload",
-    response_model=ApiResponse[MfrFormulationResponse],
-    summary="Re-upload doc for an EXPIRED or REJECTED formulation (returns to PENDING)",
+    "/me/molecule-approvals/{approval_id}/reupload",
+    response_model=ApiResponse[MoleculeApprovalResponse],
+    summary="Re-upload doc + XLN for an EXPIRED or REJECTED approval (returns to PENDING)",
 )
-async def reupload_my_mfr_formulation(
-    formulation_id: str,
-    body: MfrFormulationReuploadRequest,
+async def reupload_my_molecule_approval(
+    approval_id: str,
+    body: MoleculeApprovalReuploadRequest,
     node: NodeRegistry = Depends(require_approved),
     db: AsyncSession = Depends(get_db),
 ):
+    _require_mfr(node)
     try:
-        result = await mfr_form.mfr_reupload(db, node, formulation_id, body)
+        result = await mfr_form.approval_reupload(db, node, approval_id, body)
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
                             detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
@@ -932,22 +935,23 @@ async def reupload_my_mfr_formulation(
                             detail={"code": "FORBIDDEN", "message": str(exc)}) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT,
-                            detail={"code": "FORMULATION_CONFLICT", "message": str(exc)}) from exc
+                            detail={"code": "APPROVAL_CONFLICT", "message": str(exc)}) from exc
     await db.commit()
     return ApiResponse.ok(result)
 
 
 @router.delete(
-    "/me/mfr-formulations/{formulation_id}",
-    summary="Withdraw a PENDING formulation submission",
+    "/me/molecule-approvals/{approval_id}",
+    summary="Withdraw a PENDING molecule approval",
 )
-async def withdraw_my_mfr_formulation(
-    formulation_id: str,
+async def withdraw_my_molecule_approval(
+    approval_id: str,
     node: NodeRegistry = Depends(require_approved),
     db: AsyncSession = Depends(get_db),
 ):
+    _require_mfr(node)
     try:
-        await mfr_form.mfr_withdraw(db, node, formulation_id)
+        await mfr_form.approval_withdraw(db, node, approval_id)
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
                             detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
@@ -956,6 +960,60 @@ async def withdraw_my_mfr_formulation(
                             detail={"code": "FORBIDDEN", "message": str(exc)}) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT,
-                            detail={"code": "FORMULATION_CONFLICT", "message": str(exc)}) from exc
+                            detail={"code": "APPROVAL_CONFLICT", "message": str(exc)}) from exc
     await db.commit()
-    return ApiResponse.ok({"deleted": formulation_id})
+    return ApiResponse.ok({"deleted": approval_id})
+
+
+@router.post(
+    "/me/molecule-approvals/{approval_id}/skus",
+    response_model=ApiResponse[SkuItem],
+    status_code=status.HTTP_201_CREATED,
+    summary="Add a dosage + strength SKU under an ACTIVE molecule approval",
+)
+async def add_sku_to_approval(
+    approval_id: str,
+    body: SkuCreateRequest,
+    node: NodeRegistry = Depends(require_approved),
+    db: AsyncSession = Depends(get_db),
+):
+    _require_mfr(node)
+    try:
+        result = await mfr_form.sku_add(db, node, approval_id, body)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail={"code": "FORBIDDEN", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail={"code": "SKU_CONFLICT", "message": str(exc)}) from exc
+    await db.commit()
+    return ApiResponse.ok(result)
+
+
+@router.delete(
+    "/me/molecule-approvals/{approval_id}/skus/{sku_id}",
+    summary="Remove a SKU (refuses if any batch references it)",
+)
+async def remove_sku_from_approval(
+    approval_id: str,
+    sku_id: str,
+    node: NodeRegistry = Depends(require_approved),
+    db: AsyncSession = Depends(get_db),
+):
+    _require_mfr(node)
+    try:
+        await mfr_form.sku_remove(db, node, approval_id, sku_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail={"code": "FORBIDDEN", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail={"code": "SKU_IN_USE", "message": str(exc)}) from exc
+    await db.commit()
+    return ApiResponse.ok({"deleted": sku_id})

@@ -642,23 +642,28 @@ async def inspector_renewal_doc_url(
     return ApiResponse.ok({"url": view_url, "expires_in": 300})
 
 
-# ── Per-MFR formulations (inspector + admin review, district-scoped) ────────
+# ── Molecule approvals (inspector + admin review, district-scoped) ──────────
 
 from models.enums import MfrFormulationStatusEnum as _MFStat
 from schemas.manufacturer_formulations import (
-    MfrFormulationListResponse as _MFList,
-    MfrFormulationResponse as _MFResp,
-    MfrFormulationReviewRequest as _MFReview,
+    MoleculeApprovalListResponse as _MAList,
+    MoleculeApprovalResponse as _MAResp,
+    MoleculeApprovalReviewRequest as _MAReview,
 )
 from services import manufacturer_formulation_service as _mfr_form
 
 
+def _ma_handle(coro):
+    """Small inline wrapper to consistently map service exceptions to HTTP."""
+    pass  # placeholder for documentation; logic inlined below
+
+
 @router.get(
-    "/formulations/manufacturer",
-    response_model=ApiResponse[_MFList],
-    summary="List per-MFR formulation submissions in the inspector's district (admins see all)",
+    "/molecule-approvals",
+    response_model=ApiResponse[_MAList],
+    summary="List molecule approvals in the inspector's district (admins see all)",
 )
-async def inspector_list_mfr_formulations(
+async def inspector_list_molecule_approvals(
     status_filter: _MFStat | None = Query(default=None, alias="status"),
     inspector: NodeRegistry = _inspector_dep,
     db: AsyncSession = Depends(get_db),
@@ -668,19 +673,16 @@ async def inspector_list_mfr_formulations(
     )
 
 
-@router.patch(
-    "/formulations/manufacturer/{formulation_id}/approve",
-    response_model=ApiResponse[_MFResp],
-    summary="Approve a PENDING per-MFR formulation",
-)
-async def inspector_approve_mfr_formulation(
-    formulation_id: str,
-    body: _MFReview,
-    inspector: NodeRegistry = _inspector_dep,
-    db: AsyncSession = Depends(get_db),
+async def _do_ma_action(
+    db: AsyncSession,
+    inspector: NodeRegistry,
+    approval_id: str,
+    action: str,
+    notes: str | None,
 ):
+    fn = getattr(_mfr_form, f"reviewer_{action}")
     try:
-        result = await _mfr_form.reviewer_approve(db, inspector, formulation_id, body.notes)
+        return await fn(db, inspector, approval_id, notes)
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
                             detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
@@ -690,83 +692,67 @@ async def inspector_approve_mfr_formulation(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT,
                             detail={"code": "INVALID_STATE", "message": str(exc)}) from exc
+
+
+@router.patch(
+    "/molecule-approvals/{approval_id}/approve",
+    response_model=ApiResponse[_MAResp],
+    summary="Approve a PENDING molecule approval",
+)
+async def inspector_approve_molecule_approval(
+    approval_id: str,
+    body: _MAReview,
+    inspector: NodeRegistry = _inspector_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    result = await _do_ma_action(db, inspector, approval_id, "approve", body.notes)
     await db.commit()
     return ApiResponse.ok(result)
 
 
 @router.patch(
-    "/formulations/manufacturer/{formulation_id}/reject",
-    response_model=ApiResponse[_MFResp],
-    summary="Reject a PENDING per-MFR formulation",
+    "/molecule-approvals/{approval_id}/reject",
+    response_model=ApiResponse[_MAResp],
+    summary="Reject a PENDING molecule approval",
 )
-async def inspector_reject_mfr_formulation(
-    formulation_id: str,
-    body: _MFReview,
+async def inspector_reject_molecule_approval(
+    approval_id: str,
+    body: _MAReview,
     inspector: NodeRegistry = _inspector_dep,
     db: AsyncSession = Depends(get_db),
 ):
-    try:
-        result = await _mfr_form.reviewer_reject(db, inspector, formulation_id, body.notes)
-    except LookupError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
-                            detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
-    except PermissionError as exc:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
-                            detail={"code": "OUT_OF_DISTRICT", "message": str(exc)}) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
-                            detail={"code": "INVALID_STATE", "message": str(exc)}) from exc
+    result = await _do_ma_action(db, inspector, approval_id, "reject", body.notes)
     await db.commit()
     return ApiResponse.ok(result)
 
 
 @router.patch(
-    "/formulations/manufacturer/{formulation_id}/suspend",
-    response_model=ApiResponse[_MFResp],
-    summary="Suspend an ACTIVE per-MFR formulation",
+    "/molecule-approvals/{approval_id}/suspend",
+    response_model=ApiResponse[_MAResp],
+    summary="Suspend an ACTIVE molecule approval",
 )
-async def inspector_suspend_mfr_formulation(
-    formulation_id: str,
-    body: _MFReview,
+async def inspector_suspend_molecule_approval(
+    approval_id: str,
+    body: _MAReview,
     inspector: NodeRegistry = _inspector_dep,
     db: AsyncSession = Depends(get_db),
 ):
-    try:
-        result = await _mfr_form.reviewer_suspend(db, inspector, formulation_id, body.notes)
-    except LookupError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
-                            detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
-    except PermissionError as exc:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
-                            detail={"code": "OUT_OF_DISTRICT", "message": str(exc)}) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
-                            detail={"code": "INVALID_STATE", "message": str(exc)}) from exc
+    result = await _do_ma_action(db, inspector, approval_id, "suspend", body.notes)
     await db.commit()
     return ApiResponse.ok(result)
 
 
 @router.patch(
-    "/formulations/manufacturer/{formulation_id}/reinstate",
-    response_model=ApiResponse[_MFResp],
-    summary="Reinstate a SUSPENDED per-MFR formulation",
+    "/molecule-approvals/{approval_id}/reinstate",
+    response_model=ApiResponse[_MAResp],
+    summary="Reinstate a SUSPENDED molecule approval",
 )
-async def inspector_reinstate_mfr_formulation(
-    formulation_id: str,
-    body: _MFReview,
+async def inspector_reinstate_molecule_approval(
+    approval_id: str,
+    body: _MAReview,
     inspector: NodeRegistry = _inspector_dep,
     db: AsyncSession = Depends(get_db),
 ):
-    try:
-        result = await _mfr_form.reviewer_reinstate(db, inspector, formulation_id, body.notes)
-    except LookupError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
-                            detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
-    except PermissionError as exc:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
-                            detail={"code": "OUT_OF_DISTRICT", "message": str(exc)}) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
-                            detail={"code": "INVALID_STATE", "message": str(exc)}) from exc
+    result = await _do_ma_action(db, inspector, approval_id, "reinstate", body.notes)
     await db.commit()
     return ApiResponse.ok(result)

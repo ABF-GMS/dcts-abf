@@ -1,12 +1,15 @@
-"""Schemas for the per-MFR formulation workflow.
+"""Schemas for the per-MFR molecule-approval + SKU workflow (Phase 3.1).
 
-MFR self-service: list / create / re-upload / withdraw.
-Inspector / admin review: list pending, approve, reject, suspend, reinstate.
+Parent: ManufacturerMoleculeApproval — one per (mfr, drug). Carries the
+        XLN ID, doc, expiry, status, and review trail.
+Child:  ManufacturerSku — (dosage, strength) variants under one approval.
+        MFR adds/removes freely; no per-SKU inspector review.
 """
 from datetime import date, datetime
 from decimal import Decimal
+import re
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from models.enums import (
     DosageFormEnum,
@@ -16,42 +19,74 @@ from models.enums import (
 )
 
 
-class MfrFormulationCreateRequest(BaseModel):
-    """Manufacturer submits a new formulation for inspector approval."""
+# Regulatory XLN IDs vary in format (numeric like "102115" or alphanumeric
+# like "FZR287-NB/"). Allow A–Z, 0–9, dash, slash, underscore; normalise to
+# upper case server-side.
+XLN_ID_RE = re.compile(r"^[A-Z0-9\-/_]{3,100}$")
+
+
+def _normalise_xln(v: str) -> str:
+    v = v.strip().upper()
+    if not XLN_ID_RE.match(v):
+        raise ValueError(
+            "Invalid XLN ID. Allowed: A–Z, 0–9, '-', '/', '_'; 3–100 chars."
+        )
+    return v
+
+
+# ── Parent: molecule approval ───────────────────────────────────────────────
+
+class MoleculeApprovalCreateRequest(BaseModel):
+    """Manufacturer registers a new molecule approval."""
     drug_code: str = Field(min_length=1, max_length=20)
-    dosage_form: DosageFormEnum
-    strength_value: Decimal = Field(gt=Decimal("0"), max_digits=12, decimal_places=4)
-    strength_unit: StrengthUnitEnum
-    doc_s3_key: str = Field(min_length=1, max_length=500)
-    doc_expires_at: date = Field(
-        description="Expiry date of the regulatory document; ACTIVE → EXPIRED nightly when past.",
-    )
-
-
-class MfrFormulationReuploadRequest(BaseModel):
-    """MFR re-uploads doc after rejection / expiry. Always returns to PENDING."""
+    xln_id: str = Field(min_length=3, max_length=100,
+                        description="XLN-issued reference number on the approval certificate")
     doc_s3_key: str = Field(min_length=1, max_length=500)
     doc_expires_at: date
 
+    @field_validator("xln_id")
+    @classmethod
+    def _xln(cls, v: str) -> str:
+        return _normalise_xln(v)
 
-class MfrFormulationReviewRequest(BaseModel):
-    """Inspector / admin approve / reject / suspend / reinstate."""
+
+class MoleculeApprovalReuploadRequest(BaseModel):
+    """Re-upload doc after rejection / expiry. XLN may change (new approval
+    cycle) or stay the same (validity extension). Always returns to PENDING."""
+    xln_id: str = Field(min_length=3, max_length=100)
+    doc_s3_key: str = Field(min_length=1, max_length=500)
+    doc_expires_at: date
+
+    @field_validator("xln_id")
+    @classmethod
+    def _xln(cls, v: str) -> str:
+        return _normalise_xln(v)
+
+
+class MoleculeApprovalReviewRequest(BaseModel):
+    """Inspector / admin review action."""
     notes: str | None = Field(default=None, max_length=500)
 
 
-class MfrFormulationResponse(BaseModel):
-    formulation_id: str
-    mfr_node_id: str
-    trade_name: str | None = None  # joined from node_registry on the way out
-
-    drug_code: str
-    generic_name: str | None = None        # joined from product_master
-    schedule_class: ScheduleClassEnum | None = None
-
+class SkuItem(BaseModel):
+    sku_id: str
     dosage_form: DosageFormEnum
     strength_value: Decimal
     strength_unit: StrengthUnitEnum
+    created_at: datetime
 
+    model_config = {"from_attributes": True}
+
+
+class MoleculeApprovalResponse(BaseModel):
+    approval_id: str
+    mfr_node_id: str
+    trade_name: str | None = None
+    drug_code: str
+    generic_name: str | None = None
+    schedule_class: ScheduleClassEnum | None = None
+
+    xln_id: str
     doc_s3_key: str
     doc_expires_at: date
 
@@ -61,30 +96,42 @@ class MfrFormulationResponse(BaseModel):
     reviewed_at: datetime | None = None
     review_notes: str | None = None
 
+    skus: list[SkuItem] = []
     created_at: datetime
 
     model_config = {"from_attributes": True}
 
 
-class MfrFormulationListResponse(BaseModel):
-    items: list[MfrFormulationResponse]
+class MoleculeApprovalListResponse(BaseModel):
+    items: list[MoleculeApprovalResponse]
     total: int
+
+
+# ── Child: SKU ───────────────────────────────────────────────────────────────
+
+class SkuCreateRequest(BaseModel):
+    """Append a (dosage, strength) variant under one of the MFR's ACTIVE
+    molecule approvals. No inspector review needed."""
+    dosage_form: DosageFormEnum
+    strength_value: Decimal = Field(gt=Decimal("0"), max_digits=12, decimal_places=4)
+    strength_unit: StrengthUnitEnum
 
 
 # ── Dropdown helper for the batch creation form ──────────────────────────────
 
-class ActiveFormulationOption(BaseModel):
-    """Lightweight payload used to populate the batch-creation form dropdown."""
-    formulation_id: str
+class ActiveSkuOption(BaseModel):
+    """Flat row used to populate the batch form. One per ACTIVE-approval SKU."""
+    sku_id: str
+    approval_id: str
     drug_code: str
     generic_name: str
     dosage_form: DosageFormEnum
     strength_value: Decimal
     strength_unit: StrengthUnitEnum
     schedule_class: ScheduleClassEnum
-    label: str  # pre-formatted "Generic 10MG TABLET" string for direct display
+    label: str
 
 
-class ActiveFormulationsResponse(BaseModel):
-    items: list[ActiveFormulationOption]
+class ActiveSkusResponse(BaseModel):
+    items: list[ActiveSkuOption]
     total: int

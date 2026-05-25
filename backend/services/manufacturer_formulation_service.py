@@ -1,17 +1,17 @@
-"""Service for per-MFR formulation registration and approval.
+"""Service for the molecule-approval + SKU workflow (Phase 3.1).
 
-Public surface:
-  * mfr_create / mfr_reupload / mfr_withdraw / mfr_list (firm-side)
-  * reviewer_list / reviewer_approve / reviewer_reject / reviewer_suspend
-    / reviewer_reinstate (inspector + admin)
-  * format_label (used by the dropdown helper too)
-  * format_label_simple   helper
-  * sweep_expired_formulations (called by the nightly cron)
+MFR self-service:
+  * approval_list / approval_create / approval_reupload / approval_withdraw
+  * sku_add / sku_remove
+  * active_sku_options          (powers the batch form dropdown)
 
-District scoping mirrors firm registration: a manufacturer's formulation is
-reviewed by their district inspector (or admins as fallback / for outside-
-Punjab firms). The routing helper `reviewer_node_ids` in firm_service is
-reused for notifications.
+Reviewer (inspector + admin), district-scoped:
+  * reviewer_list / reviewer_approve / reviewer_reject
+  * reviewer_suspend / reviewer_reinstate
+
+Cron: sweep_expired_approvals — flips ACTIVE → EXPIRED. When a parent
+approval is not ACTIVE, the SKUs under it are unusable for both batch
+creation and outward dispatch (enforced by the inventory service).
 """
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ import ulid
 from sqlalchemy import and_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from models.enums import (
     DosageFormEnum,
@@ -31,16 +32,19 @@ from models.enums import (
     NotificationKindEnum,
     StrengthUnitEnum,
 )
-from models.manufacturer_formulation import ManufacturerFormulation
+from models.manufacturer_molecule_approval import ManufacturerMoleculeApproval
+from models.manufacturer_sku import ManufacturerSku
 from models.node_registry import NodeRegistry
 from models.product_master import ProductMaster
 from schemas.manufacturer_formulations import (
-    ActiveFormulationOption,
-    ActiveFormulationsResponse,
-    MfrFormulationCreateRequest,
-    MfrFormulationListResponse,
-    MfrFormulationResponse,
-    MfrFormulationReuploadRequest,
+    ActiveSkuOption,
+    ActiveSkusResponse,
+    MoleculeApprovalCreateRequest,
+    MoleculeApprovalListResponse,
+    MoleculeApprovalResponse,
+    MoleculeApprovalReuploadRequest,
+    SkuCreateRequest,
+    SkuItem,
 )
 from services.firm_service import reviewer_node_ids
 from services.notification_service import notify
@@ -54,47 +58,80 @@ def format_label(
     strength_value: Decimal,
     strength_unit: StrengthUnitEnum,
 ) -> str:
-    """Human label like `Buprenorphine 0.4 MG TABLET`."""
-    # Trim trailing zeros on the decimal so 0.4000 → 0.4
     s = format(strength_value.normalize(), "f")
     return f"{generic_name} {s} {strength_unit.value} {dosage_form.value}"
 
 
-def _hydrate(
-    row: ManufacturerFormulation,
+# ── Hydration helpers ───────────────────────────────────────────────────────
+
+def _hydrate_approval(
+    row: ManufacturerMoleculeApproval,
     *,
     trade_name: str | None,
     generic_name: str | None,
     schedule_class,
-) -> MfrFormulationResponse:
-    base = MfrFormulationResponse.model_validate(row)
-    base.trade_name = trade_name
-    base.generic_name = generic_name
-    base.schedule_class = schedule_class
+) -> MoleculeApprovalResponse:
+    base = MoleculeApprovalResponse(
+        approval_id=row.approval_id,
+        mfr_node_id=row.mfr_node_id,
+        trade_name=trade_name,
+        drug_code=row.drug_code,
+        generic_name=generic_name,
+        schedule_class=schedule_class,
+        xln_id=row.xln_id,
+        doc_s3_key=row.doc_s3_key,
+        doc_expires_at=row.doc_expires_at,
+        status=row.status,
+        reviewed_by=row.reviewed_by,
+        reviewed_at=row.reviewed_at,
+        review_notes=row.review_notes,
+        skus=[SkuItem.model_validate(s) for s in (row.skus or [])],
+        created_at=row.created_at,
+    )
     return base
 
 
-async def _load_row_with_joins(
-    db: AsyncSession, formulation_id: str
-) -> tuple[ManufacturerFormulation, NodeRegistry, ProductMaster] | None:
+async def _load_approval_full(
+    db: AsyncSession, approval_id: str,
+) -> tuple[ManufacturerMoleculeApproval, NodeRegistry, ProductMaster] | None:
     res = (await db.execute(
-        select(ManufacturerFormulation, NodeRegistry, ProductMaster)
-        .join(NodeRegistry, NodeRegistry.node_id == ManufacturerFormulation.mfr_node_id)
-        .join(ProductMaster, ProductMaster.drug_code == ManufacturerFormulation.drug_code)
-        .where(ManufacturerFormulation.formulation_id == formulation_id)
+        select(ManufacturerMoleculeApproval, NodeRegistry, ProductMaster)
+        .options(selectinload(ManufacturerMoleculeApproval.skus))
+        .join(NodeRegistry, NodeRegistry.node_id == ManufacturerMoleculeApproval.mfr_node_id)
+        .join(ProductMaster, ProductMaster.drug_code == ManufacturerMoleculeApproval.drug_code)
+        .where(ManufacturerMoleculeApproval.approval_id == approval_id)
     )).first()
     return res  # type: ignore[return-value]
 
 
 # ── MFR (firm-side) ─────────────────────────────────────────────────────────
 
-async def mfr_create(
+async def approval_list(
+    db: AsyncSession, mfr: NodeRegistry,
+) -> MoleculeApprovalListResponse:
+    rows = (await db.execute(
+        select(ManufacturerMoleculeApproval, ProductMaster)
+        .options(selectinload(ManufacturerMoleculeApproval.skus))
+        .join(ProductMaster, ProductMaster.drug_code == ManufacturerMoleculeApproval.drug_code)
+        .where(ManufacturerMoleculeApproval.mfr_node_id == mfr.node_id)
+        .order_by(ManufacturerMoleculeApproval.created_at.desc())
+    )).all()
+    items = [
+        _hydrate_approval(row, trade_name=mfr.trade_name,
+                          generic_name=drug.generic_name,
+                          schedule_class=drug.schedule_class)
+        for row, drug in rows
+    ]
+    return MoleculeApprovalListResponse(items=items, total=len(items))
+
+
+async def approval_create(
     db: AsyncSession,
     mfr: NodeRegistry,
-    payload: MfrFormulationCreateRequest,
-) -> MfrFormulationResponse:
+    payload: MoleculeApprovalCreateRequest,
+) -> MoleculeApprovalResponse:
     if mfr.node_type != NodeTypeEnum.MANUFACTURER:
-        raise PermissionError("Only manufacturers can register formulations.")
+        raise PermissionError("Only manufacturers can register molecule approvals.")
 
     drug = await db.get(ProductMaster, payload.drug_code)
     if drug is None:
@@ -103,13 +140,11 @@ async def mfr_create(
     if payload.doc_expires_at <= date.today():
         raise ValueError("Document expiry must be in the future.")
 
-    row = ManufacturerFormulation(
-        formulation_id=str(ulid.new()),
+    row = ManufacturerMoleculeApproval(
+        approval_id=str(ulid.new()),
         mfr_node_id=mfr.node_id,
         drug_code=payload.drug_code,
-        dosage_form=payload.dosage_form,
-        strength_value=payload.strength_value,
-        strength_unit=payload.strength_unit,
+        xln_id=payload.xln_id,
         doc_s3_key=payload.doc_s3_key,
         doc_expires_at=payload.doc_expires_at,
         status=MfrFormulationStatusEnum.PENDING,
@@ -119,56 +154,62 @@ async def mfr_create(
         await db.flush()
     except IntegrityError as exc:
         await db.rollback()
+        msg = str(exc.orig).lower() if exc.orig else str(exc).lower()
+        if "uq_mfr_molecule_approval_xln_id" in msg or "xln_id" in msg:
+            raise ValueError(
+                f"XLN ID {payload.xln_id} is already registered. "
+                "Two firms cannot share the same XLN ID."
+            ) from exc
         raise ValueError(
-            "You already have a formulation for this drug + dosage + strength combination."
+            "You already have an approval for this molecule. "
+            "Use re-upload to refresh the document or add SKUs under it."
         ) from exc
 
-    # Notify reviewers (district inspector → admins fallback)
     reviewers = await reviewer_node_ids(
         db, state=mfr.state, district_id=mfr.district_id,
     )
-    label = format_label(drug.generic_name, payload.dosage_form,
-                         payload.strength_value, payload.strength_unit)
     for reviewer_id in reviewers:
         await notify(
             db, node_id=reviewer_id,
             kind=NotificationKindEnum.FIRM_REGISTERED,  # reuse existing kind
-            title=f"New formulation submitted · {mfr.trade_name}",
-            body=f"{label} — awaiting your review.",
-            link="/inspector/formulations?status=PENDING",
+            title=f"New molecule approval submitted · {mfr.trade_name}",
+            body=f"{drug.generic_name} · XLN {payload.xln_id} — awaiting review.",
+            link="/admin/molecule-approvals?status=PENDING",
         )
 
-    return _hydrate(
-        row,
-        trade_name=mfr.trade_name,
-        generic_name=drug.generic_name,
-        schedule_class=drug.schedule_class,
-    )
+    # Eager-load the (empty) skus collection for the response
+    bundle = await _load_approval_full(db, row.approval_id)
+    assert bundle is not None
+    row, node, drug = bundle
+    return _hydrate_approval(row, trade_name=node.trade_name,
+                             generic_name=drug.generic_name,
+                             schedule_class=drug.schedule_class)
 
 
-async def mfr_reupload(
+async def approval_reupload(
     db: AsyncSession,
     mfr: NodeRegistry,
-    formulation_id: str,
-    payload: MfrFormulationReuploadRequest,
-) -> MfrFormulationResponse:
-    bundle = await _load_row_with_joins(db, formulation_id)
+    approval_id: str,
+    payload: MoleculeApprovalReuploadRequest,
+) -> MoleculeApprovalResponse:
+    bundle = await _load_approval_full(db, approval_id)
     if bundle is None:
-        raise LookupError(f"Formulation not found: {formulation_id}")
+        raise LookupError(f"Approval not found: {approval_id}")
     row, node, drug = bundle
     if row.mfr_node_id != mfr.node_id:
-        raise PermissionError("Not your formulation.")
+        raise PermissionError("Not your approval.")
     if row.status not in {
         MfrFormulationStatusEnum.REJECTED,
         MfrFormulationStatusEnum.EXPIRED,
     }:
         raise ValueError(
-            f"Only REJECTED or EXPIRED formulations can be re-uploaded "
+            f"Only REJECTED or EXPIRED approvals can be re-uploaded "
             f"(current status: {row.status.value})."
         )
     if payload.doc_expires_at <= date.today():
         raise ValueError("Document expiry must be in the future.")
 
+    row.xln_id = payload.xln_id
     row.doc_s3_key = payload.doc_s3_key
     row.doc_expires_at = payload.doc_expires_at
     row.status = MfrFormulationStatusEnum.PENDING
@@ -176,89 +217,150 @@ async def mfr_reupload(
     row.reviewed_at = None
     row.review_notes = None
     db.add(row)
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise ValueError(
+            f"XLN ID {payload.xln_id} is already used by another firm."
+        ) from exc
 
     reviewers = await reviewer_node_ids(
         db, state=mfr.state, district_id=mfr.district_id,
     )
-    label = format_label(drug.generic_name, row.dosage_form,
-                         row.strength_value, row.strength_unit)
     for reviewer_id in reviewers:
         await notify(
             db, node_id=reviewer_id,
             kind=NotificationKindEnum.FIRM_REGISTERED,
-            title=f"Formulation re-submitted · {mfr.trade_name}",
-            body=f"{label} — fresh document uploaded, please re-review.",
-            link="/inspector/formulations?status=PENDING",
+            title=f"Molecule approval re-submitted · {mfr.trade_name}",
+            body=f"{drug.generic_name} · XLN {payload.xln_id} — please re-review.",
+            link="/admin/molecule-approvals?status=PENDING",
         )
 
-    return _hydrate(
-        row,
-        trade_name=mfr.trade_name,
-        generic_name=drug.generic_name,
-        schedule_class=drug.schedule_class,
-    )
+    bundle = await _load_approval_full(db, approval_id)
+    assert bundle is not None
+    row, node, drug = bundle
+    return _hydrate_approval(row, trade_name=node.trade_name,
+                             generic_name=drug.generic_name,
+                             schedule_class=drug.schedule_class)
 
 
-async def mfr_withdraw(
-    db: AsyncSession, mfr: NodeRegistry, formulation_id: str,
+async def approval_withdraw(
+    db: AsyncSession, mfr: NodeRegistry, approval_id: str,
 ) -> None:
-    row = await db.get(ManufacturerFormulation, formulation_id)
+    row = await db.get(ManufacturerMoleculeApproval, approval_id)
     if row is None:
-        raise LookupError(f"Formulation not found: {formulation_id}")
+        raise LookupError(f"Approval not found: {approval_id}")
     if row.mfr_node_id != mfr.node_id:
-        raise PermissionError("Not your formulation.")
+        raise PermissionError("Not your approval.")
     if row.status != MfrFormulationStatusEnum.PENDING:
-        raise ValueError("Only PENDING formulations can be withdrawn.")
+        raise ValueError("Only PENDING approvals can be withdrawn.")
     await db.delete(row)
     await db.flush()
 
 
-async def mfr_list(
+# ── SKU management (MFR self-service) ───────────────────────────────────────
+
+async def sku_add(
+    db: AsyncSession,
+    mfr: NodeRegistry,
+    approval_id: str,
+    payload: SkuCreateRequest,
+) -> SkuItem:
+    row = await db.get(ManufacturerMoleculeApproval, approval_id)
+    if row is None:
+        raise LookupError(f"Approval not found: {approval_id}")
+    if row.mfr_node_id != mfr.node_id:
+        raise PermissionError("Not your approval.")
+    if row.status != MfrFormulationStatusEnum.ACTIVE:
+        raise ValueError(
+            f"You can only add SKUs to ACTIVE approvals "
+            f"(this one is {row.status.value})."
+        )
+
+    sku = ManufacturerSku(
+        sku_id=str(ulid.new()),
+        approval_id=approval_id,
+        dosage_form=payload.dosage_form,
+        strength_value=payload.strength_value,
+        strength_unit=payload.strength_unit,
+    )
+    db.add(sku)
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise ValueError(
+            "That dosage + strength combination already exists under this approval."
+        ) from exc
+    await db.refresh(sku)
+    return SkuItem.model_validate(sku)
+
+
+async def sku_remove(
+    db: AsyncSession,
+    mfr: NodeRegistry,
+    approval_id: str,
+    sku_id: str,
+) -> None:
+    sku = await db.get(ManufacturerSku, sku_id)
+    if sku is None or sku.approval_id != approval_id:
+        raise LookupError(f"SKU not found: {sku_id}")
+    approval = await db.get(ManufacturerMoleculeApproval, approval_id)
+    if approval is None or approval.mfr_node_id != mfr.node_id:
+        raise PermissionError("Not your SKU.")
+
+    # Refuse if any batches reference this SKU — protect history.
+    from models.batch_registry import BatchRegistry
+    from sqlalchemy import func
+    n = (await db.execute(
+        select(func.count()).select_from(BatchRegistry)
+        .where(BatchRegistry.mfr_sku_id == sku_id)
+    )).scalar_one()
+    if n > 0:
+        raise ValueError(
+            f"Cannot remove this SKU — {n} batch(es) reference it. "
+            "Destroy or write off the batches first."
+        )
+
+    await db.delete(sku)
+    await db.flush()
+
+
+# ── Active SKU dropdown (batch form) ────────────────────────────────────────
+
+async def active_sku_options_for_mfr(
     db: AsyncSession, mfr: NodeRegistry,
-) -> MfrFormulationListResponse:
+) -> ActiveSkusResponse:
+    """Return every SKU whose parent approval is ACTIVE for the given MFR."""
     rows = (await db.execute(
-        select(ManufacturerFormulation, ProductMaster)
-        .join(ProductMaster, ProductMaster.drug_code == ManufacturerFormulation.drug_code)
-        .where(ManufacturerFormulation.mfr_node_id == mfr.node_id)
-        .order_by(ManufacturerFormulation.created_at.desc())
-    )).all()
-    items = [
-        _hydrate(row, trade_name=mfr.trade_name,
-                 generic_name=drug.generic_name, schedule_class=drug.schedule_class)
-        for row, drug in rows
-    ]
-    return MfrFormulationListResponse(items=items, total=len(items))
-
-
-# ── Active-formulations dropdown (used by the batch creation form) ──────────
-
-async def active_options_for_mfr(
-    db: AsyncSession, mfr: NodeRegistry,
-) -> ActiveFormulationsResponse:
-    rows = (await db.execute(
-        select(ManufacturerFormulation, ProductMaster)
-        .join(ProductMaster, ProductMaster.drug_code == ManufacturerFormulation.drug_code)
+        select(ManufacturerSku, ManufacturerMoleculeApproval, ProductMaster)
+        .join(ManufacturerMoleculeApproval,
+              ManufacturerMoleculeApproval.approval_id == ManufacturerSku.approval_id)
+        .join(ProductMaster,
+              ProductMaster.drug_code == ManufacturerMoleculeApproval.drug_code)
         .where(
-            ManufacturerFormulation.mfr_node_id == mfr.node_id,
-            ManufacturerFormulation.status == MfrFormulationStatusEnum.ACTIVE,
+            ManufacturerMoleculeApproval.mfr_node_id == mfr.node_id,
+            ManufacturerMoleculeApproval.status == MfrFormulationStatusEnum.ACTIVE,
         )
         .order_by(ProductMaster.generic_name.asc())
     )).all()
     items = [
-        ActiveFormulationOption(
-            formulation_id=row.formulation_id,
-            drug_code=row.drug_code,
+        ActiveSkuOption(
+            sku_id=sku.sku_id,
+            approval_id=approval.approval_id,
+            drug_code=approval.drug_code,
             generic_name=drug.generic_name,
-            dosage_form=row.dosage_form,
-            strength_value=row.strength_value,
-            strength_unit=row.strength_unit,
+            dosage_form=sku.dosage_form,
+            strength_value=sku.strength_value,
+            strength_unit=sku.strength_unit,
             schedule_class=drug.schedule_class,
-            label=format_label(drug.generic_name, row.dosage_form,
-                               row.strength_value, row.strength_unit),
+            label=format_label(drug.generic_name, sku.dosage_form,
+                               sku.strength_value, sku.strength_unit),
         )
-        for row, drug in rows
+        for sku, approval, drug in rows
     ]
-    return ActiveFormulationsResponse(items=items, total=len(items))
+    return ActiveSkusResponse(items=items, total=len(items))
 
 
 # ── Reviewer (inspector + admin) ────────────────────────────────────────────
@@ -276,40 +378,42 @@ async def reviewer_list(
     reviewer: NodeRegistry,
     *,
     status: MfrFormulationStatusEnum | None = None,
-) -> MfrFormulationListResponse:
+) -> MoleculeApprovalListResponse:
     q = (
-        select(ManufacturerFormulation, NodeRegistry, ProductMaster)
-        .join(NodeRegistry, NodeRegistry.node_id == ManufacturerFormulation.mfr_node_id)
-        .join(ProductMaster, ProductMaster.drug_code == ManufacturerFormulation.drug_code)
-        .order_by(ManufacturerFormulation.created_at.desc())
+        select(ManufacturerMoleculeApproval, NodeRegistry, ProductMaster)
+        .options(selectinload(ManufacturerMoleculeApproval.skus))
+        .join(NodeRegistry, NodeRegistry.node_id == ManufacturerMoleculeApproval.mfr_node_id)
+        .join(ProductMaster, ProductMaster.drug_code == ManufacturerMoleculeApproval.drug_code)
+        .order_by(ManufacturerMoleculeApproval.created_at.desc())
     )
     if reviewer.node_type == NodeTypeEnum.INSPECTOR:
         q = q.where(NodeRegistry.district_id == reviewer.district_id)
     if status:
-        q = q.where(ManufacturerFormulation.status == status)
+        q = q.where(ManufacturerMoleculeApproval.status == status)
     rows = (await db.execute(q)).all()
     items = [
-        _hydrate(row, trade_name=node.trade_name,
-                 generic_name=drug.generic_name, schedule_class=drug.schedule_class)
+        _hydrate_approval(row, trade_name=node.trade_name,
+                          generic_name=drug.generic_name,
+                          schedule_class=drug.schedule_class)
         for row, node, drug in rows
     ]
-    return MfrFormulationListResponse(items=items, total=len(items))
+    return MoleculeApprovalListResponse(items=items, total=len(items))
 
 
 async def reviewer_approve(
-    db: AsyncSession, reviewer: NodeRegistry, formulation_id: str, notes: str | None,
-) -> MfrFormulationResponse:
-    bundle = await _load_row_with_joins(db, formulation_id)
+    db: AsyncSession, reviewer: NodeRegistry, approval_id: str, notes: str | None,
+) -> MoleculeApprovalResponse:
+    bundle = await _load_approval_full(db, approval_id)
     if bundle is None:
-        raise LookupError(f"Formulation not found: {formulation_id}")
+        raise LookupError(f"Approval not found: {approval_id}")
     row, node, drug = bundle
     if not _reviewer_can_see(reviewer, node.district_id):
         raise PermissionError(
-            f"Formulation belongs to a firm outside your district ({reviewer.district})."
+            f"Approval belongs to a firm outside your district ({reviewer.district})."
         )
     if row.status != MfrFormulationStatusEnum.PENDING:
         raise ValueError(
-            f"Only PENDING formulations can be approved (current: {row.status.value})."
+            f"Only PENDING approvals can be approved (current: {row.status.value})."
         )
     if row.doc_expires_at <= date.today():
         raise ValueError("Document is already expired; ask the MFR to re-upload first.")
@@ -321,34 +425,37 @@ async def reviewer_approve(
     db.add(row)
     await db.flush()
 
-    label = format_label(drug.generic_name, row.dosage_form,
-                         row.strength_value, row.strength_unit)
     await notify(
         db, node_id=row.mfr_node_id,
         kind=NotificationKindEnum.FIRM_APPROVED,
-        title="Formulation approved",
-        body=f"{label} is now ACTIVE. You can register batches against it.",
-        link="/dashboard/formulations",
+        title="Molecule approval approved",
+        body=(
+            f"{drug.generic_name} (XLN {row.xln_id}) is now ACTIVE. "
+            "You can add SKUs and register batches under it."
+        ),
+        link="/dashboard/molecule-approvals",
     )
 
-    return _hydrate(row, trade_name=node.trade_name,
-                    generic_name=drug.generic_name, schedule_class=drug.schedule_class)
+    bundle = await _load_approval_full(db, approval_id)
+    assert bundle is not None
+    row, node, drug = bundle
+    return _hydrate_approval(row, trade_name=node.trade_name,
+                             generic_name=drug.generic_name,
+                             schedule_class=drug.schedule_class)
 
 
 async def reviewer_reject(
-    db: AsyncSession, reviewer: NodeRegistry, formulation_id: str, notes: str | None,
-) -> MfrFormulationResponse:
-    bundle = await _load_row_with_joins(db, formulation_id)
+    db: AsyncSession, reviewer: NodeRegistry, approval_id: str, notes: str | None,
+) -> MoleculeApprovalResponse:
+    bundle = await _load_approval_full(db, approval_id)
     if bundle is None:
-        raise LookupError(f"Formulation not found: {formulation_id}")
+        raise LookupError(f"Approval not found: {approval_id}")
     row, node, drug = bundle
     if not _reviewer_can_see(reviewer, node.district_id):
-        raise PermissionError(
-            f"Formulation belongs to a firm outside your district ({reviewer.district})."
-        )
+        raise PermissionError("Out of district scope.")
     if row.status != MfrFormulationStatusEnum.PENDING:
         raise ValueError(
-            f"Only PENDING formulations can be rejected (current: {row.status.value})."
+            f"Only PENDING approvals can be rejected (current: {row.status.value})."
         )
 
     row.status = MfrFormulationStatusEnum.REJECTED
@@ -358,35 +465,37 @@ async def reviewer_reject(
     db.add(row)
     await db.flush()
 
-    label = format_label(drug.generic_name, row.dosage_form,
-                         row.strength_value, row.strength_unit)
     await notify(
         db, node_id=row.mfr_node_id,
         kind=NotificationKindEnum.FIRM_REJECTED,
-        title="Formulation rejected",
+        title="Molecule approval rejected",
         body=(
-            f"{label} was rejected."
+            f"{drug.generic_name} (XLN {row.xln_id}) was rejected."
             + (f" Notes: {notes}" if notes else "")
-            + " You may re-upload a fresh document to resubmit."
+            + " You may re-upload to resubmit."
         ),
-        link="/dashboard/formulations",
+        link="/dashboard/molecule-approvals",
     )
 
-    return _hydrate(row, trade_name=node.trade_name,
-                    generic_name=drug.generic_name, schedule_class=drug.schedule_class)
+    bundle = await _load_approval_full(db, approval_id)
+    assert bundle is not None
+    row, node, drug = bundle
+    return _hydrate_approval(row, trade_name=node.trade_name,
+                             generic_name=drug.generic_name,
+                             schedule_class=drug.schedule_class)
 
 
 async def reviewer_suspend(
-    db: AsyncSession, reviewer: NodeRegistry, formulation_id: str, notes: str | None,
-) -> MfrFormulationResponse:
-    bundle = await _load_row_with_joins(db, formulation_id)
+    db: AsyncSession, reviewer: NodeRegistry, approval_id: str, notes: str | None,
+) -> MoleculeApprovalResponse:
+    bundle = await _load_approval_full(db, approval_id)
     if bundle is None:
-        raise LookupError(f"Formulation not found: {formulation_id}")
+        raise LookupError(f"Approval not found: {approval_id}")
     row, node, drug = bundle
     if not _reviewer_can_see(reviewer, node.district_id):
         raise PermissionError("Out of district scope.")
     if row.status != MfrFormulationStatusEnum.ACTIVE:
-        raise ValueError("Only ACTIVE formulations can be suspended.")
+        raise ValueError("Only ACTIVE approvals can be suspended.")
 
     row.status = MfrFormulationStatusEnum.SUSPENDED
     row.reviewed_by = reviewer.node_id
@@ -394,23 +503,28 @@ async def reviewer_suspend(
     row.review_notes = notes
     db.add(row)
     await db.flush()
-    return _hydrate(row, trade_name=node.trade_name,
-                    generic_name=drug.generic_name, schedule_class=drug.schedule_class)
+
+    bundle = await _load_approval_full(db, approval_id)
+    assert bundle is not None
+    row, node, drug = bundle
+    return _hydrate_approval(row, trade_name=node.trade_name,
+                             generic_name=drug.generic_name,
+                             schedule_class=drug.schedule_class)
 
 
 async def reviewer_reinstate(
-    db: AsyncSession, reviewer: NodeRegistry, formulation_id: str, notes: str | None,
-) -> MfrFormulationResponse:
-    bundle = await _load_row_with_joins(db, formulation_id)
+    db: AsyncSession, reviewer: NodeRegistry, approval_id: str, notes: str | None,
+) -> MoleculeApprovalResponse:
+    bundle = await _load_approval_full(db, approval_id)
     if bundle is None:
-        raise LookupError(f"Formulation not found: {formulation_id}")
+        raise LookupError(f"Approval not found: {approval_id}")
     row, node, drug = bundle
     if not _reviewer_can_see(reviewer, node.district_id):
         raise PermissionError("Out of district scope.")
     if row.status != MfrFormulationStatusEnum.SUSPENDED:
-        raise ValueError("Only SUSPENDED formulations can be reinstated.")
+        raise ValueError("Only SUSPENDED approvals can be reinstated.")
     if row.doc_expires_at <= date.today():
-        raise ValueError("Document has expired in the meantime; require a re-upload first.")
+        raise ValueError("Document has expired; require a re-upload first.")
 
     row.status = MfrFormulationStatusEnum.ACTIVE
     row.reviewed_by = reviewer.node_id
@@ -418,24 +532,30 @@ async def reviewer_reinstate(
     row.review_notes = notes
     db.add(row)
     await db.flush()
-    return _hydrate(row, trade_name=node.trade_name,
-                    generic_name=drug.generic_name, schedule_class=drug.schedule_class)
+
+    bundle = await _load_approval_full(db, approval_id)
+    assert bundle is not None
+    row, node, drug = bundle
+    return _hydrate_approval(row, trade_name=node.trade_name,
+                             generic_name=drug.generic_name,
+                             schedule_class=drug.schedule_class)
 
 
 # ── Nightly cron ────────────────────────────────────────────────────────────
 
-async def sweep_expired_formulations(db: AsyncSession) -> int:
-    """Flip ACTIVE → EXPIRED for any formulation whose doc_expires_at < today.
+async def sweep_expired_approvals(db: AsyncSession) -> int:
+    """Flip ACTIVE → EXPIRED for any molecule approval whose doc expired.
 
-    Returns the number of rows transitioned. Safe to call repeatedly; only
-    affects rows still in ACTIVE state.
+    Returns the number transitioned. While in EXPIRED, the parent's SKUs are
+    blocked from both batch creation and outward dispatch (enforced in the
+    inventory service).
     """
     today = date.today()
     rows = (await db.execute(
-        select(ManufacturerFormulation).where(
+        select(ManufacturerMoleculeApproval).where(
             and_(
-                ManufacturerFormulation.status == MfrFormulationStatusEnum.ACTIVE,
-                ManufacturerFormulation.doc_expires_at < today,
+                ManufacturerMoleculeApproval.status == MfrFormulationStatusEnum.ACTIVE,
+                ManufacturerMoleculeApproval.doc_expires_at < today,
             )
         )
     )).scalars().all()
@@ -447,13 +567,39 @@ async def sweep_expired_formulations(db: AsyncSession) -> int:
         await notify(
             db, node_id=row.mfr_node_id,
             kind=NotificationKindEnum.FIRM_REJECTED,
-            title="Formulation expired",
+            title="Molecule approval expired",
             body=(
-                "Your formulation's document has expired. Batch creation is "
-                "blocked until you re-upload a fresh document and re-submit."
+                "Your approval document expired. Batch creation and outward "
+                "dispatch of stock under this approval are blocked until you "
+                "re-upload a fresh document and an inspector re-approves."
             ),
-            link="/dashboard/formulations",
+            link="/dashboard/molecule-approvals",
         )
     await db.flush()
-    logger.info("sweep_expired_formulations: transitioned %d rows", len(rows))
+    logger.info("sweep_expired_approvals: transitioned %d rows", len(rows))
     return len(rows)
+
+
+# ── Dispatch gate helper ────────────────────────────────────────────────────
+
+async def assert_sku_dispatchable(
+    db: AsyncSession, mfr_sku_id: str,
+) -> ManufacturerMoleculeApproval:
+    """Used by both batch creation and outward dispatch.
+
+    Raises ValueError if the SKU's parent approval is not ACTIVE.
+    Returns the approval row on success.
+    """
+    sku = await db.get(ManufacturerSku, mfr_sku_id)
+    if sku is None:
+        raise LookupError(f"Unknown SKU: {mfr_sku_id}")
+    approval = await db.get(ManufacturerMoleculeApproval, sku.approval_id)
+    if approval is None:
+        raise LookupError("Parent approval missing — data inconsistency.")
+    if approval.status != MfrFormulationStatusEnum.ACTIVE:
+        raise ValueError(
+            f"Molecule approval is {approval.status.value}. "
+            "While the approval is not ACTIVE the MFR cannot create new "
+            "batches or dispatch existing stock under this molecule."
+        )
+    return approval

@@ -28,16 +28,16 @@ from models.enums import (
 class BatchRegisterRequest(BaseModel):
     """Manufacturer creates a new production batch.
 
-    Phase 3: the batch references an ACTIVE per-MFR formulation (which carries
-    dosage form + strength + doc expiry). The molecule (drug_code) is derived
-    from that row server-side; clients no longer pass drug_code directly.
+    Phase 3.1: the batch references one of the MFR's SKUs (dosage + strength
+    variant under an ACTIVE molecule approval). The molecule, XLN ID and
+    regulatory document are derived server-side via SKU → approval.
 
     Quantity is expressed as packs: pack_size units per pack, num_packs packs.
     The atomic total qty_produced is derived as pack_size * num_packs.
     """
-    mfr_formulation_id: str = Field(
+    mfr_sku_id: str = Field(
         min_length=1, max_length=36,
-        description="formulation_id from /v1/firms/me/mfr-formulations/active",
+        description="sku_id from /v1/firms/me/molecule-approvals/active-skus",
     )
     batch_no: str = Field(min_length=1, max_length=100,
                           description="Manufacturer's internal batch number")

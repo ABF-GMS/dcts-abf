@@ -1,19 +1,22 @@
-"""Per-manufacturer formulation registration.
+"""Per-manufacturer molecule approval — Phase 3.1.
 
-A manufacturer registers a specific formulation (dosage form + strength) of
-a notified molecule once. The submission carries a regulatory document
-(e.g. the formulation-approval certificate) and an expiry date. Batch
-creation requires an ACTIVE formulation.
+A manufacturer registers one regulatory approval **per molecule**, carrying
+an XLN ID, the proof document, and its expiry. Specific dosage/strength
+variants (SKUs) live in `manufacturer_sku` and are appended freely under
+an ACTIVE approval — no per-SKU inspector review.
 
-Lifecycle (see `MfrFormulationStatusEnum`):
+Lifecycle (`MfrFormulationStatusEnum`, reused):
   PENDING → ACTIVE → EXPIRED / SUSPENDED
                  ↘ REJECTED
 
-Routing on submission and re-submission follows the same district-inspector
-rules as firm registrations (see `firm_service.reviewer_node_ids`).
+When the approval is in any non-ACTIVE state, the MFR cannot:
+  - register new batches against any of its SKUs
+  - dispatch existing stock of any of its SKUs
+
+So an EXPIRED / SUSPENDED molecule freezes the whole portfolio under it
+until the MFR re-uploads a fresh doc and the inspector re-approves.
 """
 from datetime import date, datetime
-from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy import (
@@ -21,7 +24,6 @@ from sqlalchemy import (
     DateTime,
     Enum as SAEnum,
     ForeignKey,
-    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -29,28 +31,22 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .base import Base, TimestampMixin
-from .enums import (
-    DosageFormEnum,
-    MfrFormulationStatusEnum,
-    StrengthUnitEnum,
-)
+from .enums import MfrFormulationStatusEnum
 
 
-class ManufacturerFormulation(Base, TimestampMixin):
-    __tablename__ = "manufacturer_formulation"
+class ManufacturerMoleculeApproval(Base, TimestampMixin):
+    __tablename__ = "manufacturer_molecule_approval"
 
     __table_args__ = (
-        # A manufacturer can only register the same (drug, dosage form, strength)
-        # combination once. Different strengths or dosage forms of the same
-        # molecule are separate rows.
+        # A manufacturer holds exactly one approval per molecule. Re-uploads
+        # update the same row; they do not create new ones.
         UniqueConstraint(
-            "mfr_node_id", "drug_code", "dosage_form",
-            "strength_value", "strength_unit",
-            name="uq_mfr_formulation_combo",
+            "mfr_node_id", "drug_code",
+            name="uq_mfr_molecule_approval_combo",
         ),
     )
 
-    formulation_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    approval_id: Mapped[str] = mapped_column(String(36), primary_key=True)
 
     mfr_node_id: Mapped[str] = mapped_column(
         String(50),
@@ -65,19 +61,10 @@ class ManufacturerFormulation(Base, TimestampMixin):
         index=True,
     )
 
-    dosage_form: Mapped[DosageFormEnum] = mapped_column(
-        SAEnum(DosageFormEnum, name="dosage_form_enum"),
-        nullable=False,
-    )
-    strength_value: Mapped[Decimal] = mapped_column(
-        Numeric(12, 4), nullable=False
-    )
-    strength_unit: Mapped[StrengthUnitEnum] = mapped_column(
-        SAEnum(StrengthUnitEnum, name="strength_unit_enum"),
-        nullable=False,
-    )
+    # XLN-issued regulatory identifier for the approval certificate.
+    # Globally unique — two firms cannot claim the same XLN ID.
+    xln_id: Mapped[str] = mapped_column(String(100), nullable=False, unique=True)
 
-    # Regulatory document (e.g. formulation-approval certificate) + expiry.
     doc_s3_key: Mapped[str] = mapped_column(Text, nullable=False)
     doc_expires_at: Mapped[date] = mapped_column(Date, nullable=False)
 
@@ -108,8 +95,9 @@ class ManufacturerFormulation(Base, TimestampMixin):
         "ProductMaster",
         foreign_keys=[drug_code],
     )
-    batches: Mapped[list["BatchRegistry"]] = relationship(  # noqa: F821
-        "BatchRegistry",
-        back_populates="formulation",
+    skus: Mapped[list["ManufacturerSku"]] = relationship(  # noqa: F821
+        "ManufacturerSku",
+        back_populates="approval",
+        cascade="all, delete-orphan",
         lazy="select",
     )

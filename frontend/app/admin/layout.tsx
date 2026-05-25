@@ -97,7 +97,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     { href: "/admin/firms/register", label: "Register Firm", icon: UserPlus },
     { href: "/admin/inspectors", label: "Inspectors", icon: ShieldCheck },
     { href: "/admin/formulations", label: "Formulation Master", icon: Pill },
-    { href: "/admin/mfr-formulations", label: "MFR Formulations", icon: FlaskConical },
+    { href: "/admin/molecule-approvals", label: "Molecule Approvals", icon: FlaskConical },
     { href: "/admin/geography", label: "Geography Master", icon: MapPin },
     { href: "/admin/license-renewals", label: "License Renewals", icon: FileBadge },
     { href: "/admin/destruction", label: "Destruction", icon: Trash2 },

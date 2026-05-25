@@ -20,7 +20,8 @@ from .node_registry import NodeRegistry
 from .firm_license import FirmLicense
 from .firm_premise_photo import FirmPremisePhoto
 from .product_master import ProductMaster
-from .manufacturer_formulation import ManufacturerFormulation
+from .manufacturer_molecule_approval import ManufacturerMoleculeApproval
+from .manufacturer_sku import ManufacturerSku
 from .batch_registry import BatchRegistry
 from .transaction_log import TransactionLog
 from .transaction_acknowledgement import TransactionAcknowledgement
@@ -49,7 +50,8 @@ __all__ = [
     "FirmLicense",
     "FirmPremisePhoto",
     "ProductMaster",
-    "ManufacturerFormulation",
+    "ManufacturerMoleculeApproval",
+    "ManufacturerSku",
     "BatchRegistry",
     "DosageFormEnum",
     "StrengthUnitEnum",

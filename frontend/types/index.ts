@@ -337,46 +337,61 @@ export const STRENGTH_UNITS: StrengthUnit[] = [
   "MG_PER_ML", "MCG_PER_ML", "MG_PER_G", "PERCENT",
 ]
 
-export interface MfrFormulation {
-  formulation_id: string
+// Phase 3.1 model: per-MFR molecule approval (parent) + SKU children.
+
+export interface SkuItem {
+  sku_id: string
+  dosage_form: DosageForm
+  strength_value: string
+  strength_unit: StrengthUnit
+  created_at: string
+}
+
+export interface MoleculeApproval {
+  approval_id: string
   mfr_node_id: string
   trade_name: string | null
   drug_code: string
   generic_name: string | null
   schedule_class: ScheduleClass | null
-  dosage_form: DosageForm
-  strength_value: string  // serialized Decimal
-  strength_unit: StrengthUnit
+  xln_id: string
   doc_s3_key: string
   doc_expires_at: string
   status: MfrFormulationStatus
   reviewed_by: string | null
   reviewed_at: string | null
   review_notes: string | null
+  skus: SkuItem[]
   created_at: string
 }
 
-export interface MfrFormulationListResponse {
-  items: MfrFormulation[]
+export interface MoleculeApprovalListResponse {
+  items: MoleculeApproval[]
   total: number
 }
 
-export interface MfrFormulationCreateRequest {
+export interface MoleculeApprovalCreateRequest {
   drug_code: string
+  xln_id: string
+  doc_s3_key: string
+  doc_expires_at: string
+}
+
+export interface MoleculeApprovalReuploadRequest {
+  xln_id: string
+  doc_s3_key: string
+  doc_expires_at: string
+}
+
+export interface SkuCreateRequest {
   dosage_form: DosageForm
   strength_value: string
   strength_unit: StrengthUnit
-  doc_s3_key: string
-  doc_expires_at: string
 }
 
-export interface MfrFormulationReuploadRequest {
-  doc_s3_key: string
-  doc_expires_at: string
-}
-
-export interface ActiveFormulationOption {
-  formulation_id: string
+export interface ActiveSkuOption {
+  sku_id: string
+  approval_id: string
   drug_code: string
   generic_name: string
   dosage_form: DosageForm
@@ -386,8 +401,8 @@ export interface ActiveFormulationOption {
   label: string
 }
 
-export interface ActiveFormulationsResponse {
-  items: ActiveFormulationOption[]
+export interface ActiveSkusResponse {
+  items: ActiveSkuOption[]
   total: number
 }
 
