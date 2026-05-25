@@ -77,6 +77,11 @@ def _new_premise_photo_rows(
     ]
 
 
+def _is_admin(actor: NodeRegistry) -> bool:
+    """Admin users bypass district scoping in inspector endpoints."""
+    return actor.node_type == NodeTypeEnum.ADMIN
+
+
 class InspectorService:
     def __init__(self, db: AsyncSession, cognito: CognitoService) -> None:
         self._db = db
@@ -91,10 +96,13 @@ class InspectorService:
         page_size: int,
         sort_by: str,
         sort_dir: str,
+        actor: NodeRegistry | None = None,
     ) -> FirmListResponse:
         q = select(NodeRegistry).where(
             NodeRegistry.node_type.in_([NodeTypeEnum.MANUFACTURER, NodeTypeEnum.CF_AGENT])
         )
+        if actor and not _is_admin(actor):
+            q = q.where(NodeRegistry.district_id == actor.district_id)
         if status:
             q = q.where(NodeRegistry.status == status)
 
@@ -131,6 +139,7 @@ class InspectorService:
         ip_address: str,
     ) -> InspectorApproveResponse:
         node = await self._get_firm(node_id)
+        self._assert_in_scope(inspector, node)
 
         if node.status == NodeStatusEnum.APPROVED:
             raise ValueError("Firm is already approved")
@@ -174,6 +183,7 @@ class InspectorService:
         ip_address: str,
     ) -> InspectorRejectResponse:
         node = await self._get_firm(node_id)
+        self._assert_in_scope(inspector, node)
 
         if node.status == NodeStatusEnum.APPROVED:
             raise ValueError("Cannot reject an already-approved firm")
@@ -223,6 +233,11 @@ class InspectorService:
         ufid = generate_ufid(payload.node_type)
         now = datetime.now(UTC)
         district = await resolve_district(self._db, payload.district_id)
+        # Inspectors can only create firms in their own district. Admins bypass.
+        if not _is_admin(inspector) and district.district_id != inspector.district_id:
+            raise ValueError(
+                f"You can only register firms in your assigned district ({inspector.district})."
+            )
 
         node = NodeRegistry(
             node_id=node_id,
@@ -313,6 +328,7 @@ class InspectorService:
         ip_address: str,
     ) -> FirmListItem:
         node = await self._get_firm(node_id, with_children=True)
+        self._assert_in_scope(inspector, node)
 
         if str(payload.contact_email).lower() != node.contact_email.lower():
             raise ValueError("Login email cannot be changed in direct inspector edit")
@@ -365,6 +381,10 @@ class InspectorService:
         node.gstin = payload.gstin
         node.address = payload.address
         _district = await resolve_district(self._db, payload.district_id)
+        if not _is_admin(inspector) and _district.district_id != inspector.district_id:
+            raise ValueError(
+                f"You can only edit firms in your assigned district ({inspector.district})."
+            )
         node.district = _district.name
         node.district_id = _district.district_id
         node.state = payload.state
@@ -512,6 +532,15 @@ class InspectorService:
         if not node:
             raise LookupError(f"Firm not found: {node_id}")
         return node
+
+    def _assert_in_scope(self, actor: NodeRegistry, firm: NodeRegistry) -> None:
+        """Inspectors only act on firms in their own district. Admins bypass."""
+        if _is_admin(actor):
+            return
+        if firm.district_id != actor.district_id:
+            raise LookupError(
+                f"Firm {firm.node_id} is not in your district ({actor.district})"
+            )
 
     async def _write_audit(
         self,

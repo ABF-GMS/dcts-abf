@@ -36,6 +36,7 @@ logger = logging.getLogger(__name__)
 _UFID_PREFIX: dict[NodeTypeEnum, str] = {
     NodeTypeEnum.MANUFACTURER: "MFR",
     NodeTypeEnum.CF_AGENT: "CNF",
+    NodeTypeEnum.INSPECTOR: "INS",
 }
 
 
@@ -45,6 +46,40 @@ def generate_ufid(node_type: NodeTypeEnum) -> str:
     date_part = datetime.now(UTC).strftime("%Y%m%d")
     random_part = ulid.new().str[-5:].upper()
     return f"{prefix}-{date_part}-{random_part}"
+
+
+async def reviewer_node_ids(
+    db: AsyncSession,
+    *,
+    state: str,
+    district_id: str | None,
+) -> list[str]:
+    """Return the node_ids that should be notified when a firm-side
+    workflow needs review.
+
+    Routing rules (Phase 2):
+      * state != "Punjab" → admins only.
+      * state == "Punjab" + a district inspector exists → that inspector only.
+      * state == "Punjab" + no district inspector → admins (fallback).
+
+    The caller is expected to iterate the returned list and `notify(...)`
+    each id.
+    """
+    if state == "Punjab" and district_id:
+        inspector_id = (await db.execute(
+            select(NodeRegistry.node_id).where(
+                NodeRegistry.node_type == NodeTypeEnum.INSPECTOR,
+                NodeRegistry.district_id == district_id,
+                NodeRegistry.status == NodeStatusEnum.APPROVED,
+            )
+        )).scalar_one_or_none()
+        if inspector_id:
+            return [inspector_id]
+
+    admin_ids = (await db.execute(
+        select(NodeRegistry.node_id).where(NodeRegistry.node_type == NodeTypeEnum.ADMIN)
+    )).scalars().all()
+    return list(admin_ids)
 
 
 async def resolve_district(db: AsyncSession, district_id: str) -> GeographyDistrict:
@@ -178,22 +213,26 @@ class FirmService:
         self._db.add(audit)
         await self._db.flush()
 
-        # Fan out a FIRM_REGISTERED notification to every admin so the
-        # /admin Action Center doesn't silently accumulate pending firms.
-        admin_ids = (await self._db.execute(
-            select(NodeRegistry.node_id).where(NodeRegistry.node_type == NodeTypeEnum.ADMIN)
-        )).scalars().all()
-        for admin_id in admin_ids:
+        # Phase 2 routing: in-Punjab firms go to the district inspector if
+        # one exists; outside-Punjab firms and Punjab districts without an
+        # inspector fall back to admins.
+        reviewers = await reviewer_node_ids(
+            self._db,
+            state=payload.state,
+            district_id=district.district_id,
+        )
+        for reviewer_id in reviewers:
             await notify(
                 self._db,
-                node_id=admin_id,
+                node_id=reviewer_id,
                 kind=NotificationKindEnum.FIRM_REGISTERED,
                 title=f"New firm registered · {payload.trade_name}",
                 body=(
                     f"{payload.node_type.value} from {district.name} submitted an application. "
                     "Open the Firms page to review documents and approve or reject."
                 ),
-                link="/admin/nodes?status=PENDING",
+                link="/admin/nodes?status=PENDING" if payload.state != "Punjab"
+                     else "/inspector/firms?status=PENDING",
             )
 
         logger.info("Firm registered: node_id=%s type=%s", node_id, payload.node_type.value)

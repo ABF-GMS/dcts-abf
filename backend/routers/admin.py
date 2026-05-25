@@ -40,6 +40,13 @@ from models.stock_destruction import StockDestruction
 from models.stock_ledger import StockLedger
 from models.transaction_log import TransactionLog
 from schemas.common import ApiResponse
+from schemas.admin_inspectors import (
+    AdminCreateInspectorRequest,
+    AdminCreateInspectorResponse,
+    AdminInspectorItem,
+    AdminInspectorListResponse,
+    AdminReassignInspectorRequest,
+)
 from schemas.firms import InspectorUpdateFirmRequest
 from schemas.inspector import FirmListItem, RejectRequest
 from schemas.license_renewal import (
@@ -1199,3 +1206,278 @@ async def admin_renewal_doc_url(
             detail={"code": "VIEW_URL_ERROR", "message": str(exc)},
         ) from exc
     return ApiResponse.ok({"url": view_url, "expires_in": 300})
+
+
+# ── Inspector accounts (admin manages) ────────────────────────────────────────
+
+@router.get(
+    "/inspectors",
+    response_model=ApiResponse[AdminInspectorListResponse],
+    summary="List all inspector accounts (joined with their district)",
+)
+async def admin_list_inspectors(
+    admin: NodeRegistry = _admin_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    rows = (await db.execute(
+        select(NodeRegistry)
+        .where(NodeRegistry.node_type == NodeTypeEnum.INSPECTOR)
+        .order_by(NodeRegistry.district.asc(), NodeRegistry.created_at.desc())
+    )).scalars().all()
+    items = [
+        AdminInspectorItem(
+            node_id=r.node_id,
+            ufid=r.ufid,
+            status=r.status,
+            trade_name=r.trade_name,
+            legal_name=r.legal_name,
+            contact_name=r.contact_name,
+            contact_email=r.contact_email,
+            contact_phone=r.contact_phone,
+            district=r.district,
+            district_id=r.district_id,
+            state=r.state,
+            created_at=r.created_at,
+            approved_at=r.approved_at,
+        )
+        for r in rows
+    ]
+    return ApiResponse.ok(AdminInspectorListResponse(items=items, total=len(items)))
+
+
+@router.post(
+    "/inspectors",
+    response_model=ApiResponse[AdminCreateInspectorResponse],
+    status_code=status.HTTP_201_CREATED,
+    summary="Create an inspector account tied to a district (one per district)",
+)
+async def admin_create_inspector(
+    body: AdminCreateInspectorRequest,
+    request: Request,
+    admin: NodeRegistry = _admin_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    import ulid as _ulid
+    from models.audit_log import AuditLog
+    from models.enums import AuditActionEnum
+    from services.firm_service import (
+        generate_temp_password,
+        generate_ufid,
+        resolve_district,
+    )
+
+    if (await db.execute(
+        select(NodeRegistry).where(NodeRegistry.contact_email == str(body.contact_email))
+    )).scalar_one_or_none():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "EMAIL_EXISTS", "message": "An account with this email already exists"},
+        )
+
+    try:
+        district = await resolve_district(db, body.district_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail={"code": "INVALID_DISTRICT", "message": str(exc)}) from exc
+
+    if (await db.execute(
+        select(NodeRegistry).where(
+            NodeRegistry.node_type == NodeTypeEnum.INSPECTOR,
+            NodeRegistry.district_id == district.district_id,
+        )
+    )).scalar_one_or_none():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "DISTRICT_HAS_INSPECTOR",
+                "message": f"{district.name} already has an inspector. Reassign or delete the existing one first.",
+            },
+        )
+
+    node_id = str(_ulid.new())
+    ufid = generate_ufid(NodeTypeEnum.INSPECTOR)
+    now = datetime.now(UTC)
+
+    node = NodeRegistry(
+        node_id=node_id,
+        ufid=ufid,
+        node_type=NodeTypeEnum.INSPECTOR,
+        status=NodeStatusEnum.APPROVED,
+        cognito_sub=None,
+        # Inspectors don't carry a drug licence themselves — these columns are
+        # NOT NULL so we drop in deterministic placeholders.
+        license_no=f"INSP-{ufid}",
+        license_authority="Punjab State Drug Controller",
+        license_validity=now.date().replace(year=now.year + 50),
+        gstin="00AAAAA0000A1Z0",
+        trade_name=body.trade_name,
+        legal_name=body.legal_name,
+        address=f"Office of the Inspector — {district.name}",
+        district=district.name,
+        district_id=district.district_id,
+        state=body.state,
+        pincode="000000",
+        contact_name=body.contact_name,
+        contact_phone=body.contact_phone,
+        contact_email=str(body.contact_email),
+        approved_by=admin.node_id,
+        approved_at=now,
+    )
+    db.add(node)
+
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "DISTRICT_HAS_INSPECTOR",
+                    "message": f"{district.name} already has an inspector."},
+        ) from exc
+
+    cognito = get_cognito_service()
+    temp = generate_temp_password()
+    cognito_sub = cognito.admin_create_user(
+        email=str(body.contact_email),
+        node_id=node_id,
+        node_type=NodeTypeEnum.INSPECTOR.value,
+        temp_password=temp,
+    )
+    cognito.admin_set_permanent_password(
+        email=str(body.contact_email),
+        password=body.initial_password,
+    )
+    node.cognito_sub = cognito_sub
+    db.add(node)
+
+    ip = request.client.host if request.client else "unknown"
+    db.add(AuditLog(
+        log_id=str(_ulid.new()),
+        node_id=admin.node_id,
+        action=AuditActionEnum.CREATE,
+        entity_type="node_registry",
+        entity_id=node_id,
+        old_value=None,
+        new_value={
+            "node_id": node_id,
+            "ufid": ufid,
+            "node_type": NodeTypeEnum.INSPECTOR.value,
+            "district_id": district.district_id,
+            "district": district.name,
+            "created_by": "admin",
+        },
+        ip_address=ip,
+        logged_at=now,
+    ))
+    await db.commit()
+
+    logger.info("Admin created inspector: node_id=%s district=%s", node_id, district.name)
+    return ApiResponse.ok(AdminCreateInspectorResponse(
+        node_id=node_id,
+        ufid=ufid,
+        status=NodeStatusEnum.APPROVED,
+        cognito_username=str(body.contact_email),
+        initial_password=body.initial_password,
+    ))
+
+
+@router.patch(
+    "/inspectors/{node_id}/reassign",
+    response_model=ApiResponse[AdminInspectorItem],
+    summary="Move an inspector to a different district",
+)
+async def admin_reassign_inspector(
+    node_id: str,
+    body: AdminReassignInspectorRequest,
+    admin: NodeRegistry = _admin_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    from services.firm_service import resolve_district
+
+    node = (await db.execute(
+        select(NodeRegistry).where(
+            NodeRegistry.node_id == node_id,
+            NodeRegistry.node_type == NodeTypeEnum.INSPECTOR,
+        )
+    )).scalar_one_or_none()
+    if not node:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail={"code": "INSPECTOR_NOT_FOUND", "message": f"No inspector with id {node_id}"})
+
+    try:
+        district = await resolve_district(db, body.district_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail={"code": "INVALID_DISTRICT", "message": str(exc)}) from exc
+
+    if district.district_id != node.district_id:
+        clash = (await db.execute(
+            select(NodeRegistry).where(
+                NodeRegistry.node_type == NodeTypeEnum.INSPECTOR,
+                NodeRegistry.district_id == district.district_id,
+                NodeRegistry.node_id != node_id,
+            )
+        )).scalar_one_or_none()
+        if clash:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={"code": "DISTRICT_HAS_INSPECTOR",
+                        "message": f"{district.name} already has an inspector."},
+            )
+        node.district = district.name
+        node.district_id = district.district_id
+        node.address = f"Office of the Inspector — {district.name}"
+        db.add(node)
+        await db.commit()
+        await db.refresh(node)
+
+    return ApiResponse.ok(AdminInspectorItem(
+        node_id=node.node_id, ufid=node.ufid, status=node.status,
+        trade_name=node.trade_name, legal_name=node.legal_name,
+        contact_name=node.contact_name, contact_email=node.contact_email,
+        contact_phone=node.contact_phone, district=node.district,
+        district_id=node.district_id, state=node.state,
+        created_at=node.created_at, approved_at=node.approved_at,
+    ))
+
+
+@router.delete(
+    "/inspectors/{node_id}",
+    summary="Delete an inspector account (Cognito + DB)",
+)
+async def admin_delete_inspector(
+    node_id: str,
+    admin: NodeRegistry = _admin_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    node = (await db.execute(
+        select(NodeRegistry).where(
+            NodeRegistry.node_id == node_id,
+            NodeRegistry.node_type == NodeTypeEnum.INSPECTOR,
+        )
+    )).scalar_one_or_none()
+    if not node:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail={"code": "INSPECTOR_NOT_FOUND", "message": f"No inspector with id {node_id}"})
+
+    cognito_sub = node.cognito_sub
+    email = node.contact_email
+
+    try:
+        await db.delete(node)
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "INSPECTOR_HAS_REFS",
+                    "message": "Inspector is referenced by audit / approval rows and cannot be hard-deleted."},
+        )
+
+    if cognito_sub:
+        try:
+            get_cognito_service().admin_delete_user(email=email)
+        except Exception:
+            logger.warning("Could not delete Cognito user for inspector %s", node_id)
+
+    return ApiResponse.ok({"deleted": node_id})

@@ -22,7 +22,13 @@ from schemas.firms import (
     InspectorCreateFirmResponse,
     InspectorUpdateFirmRequest,
 )
-from models.enums import DestructionStatusEnum
+from models.enums import (
+    DestructionStatusEnum,
+    DocVerificationStatusEnum,
+    LicenseRenewalStatusEnum,
+    NotificationKindEnum,
+)
+from models.license_renewal import LicenseRenewalRequest
 from schemas.inspector import (
     ApproveRequest,
     FirmListResponse,
@@ -80,6 +86,7 @@ async def list_firms(
         page_size=page_size,
         sort_by=sort_by,
         sort_dir=sort_dir,
+        actor=inspector,
     )
     return ApiResponse.ok(result)
 
@@ -220,6 +227,13 @@ async def reverify_gstin(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"code": "FIRM_NOT_FOUND", "message": f"No firm with id {node_id}"},
+        )
+    # District scoping — admins bypass.
+    if inspector.node_type == NodeTypeEnum.INSPECTOR and node.district_id != inspector.district_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"code": "OUT_OF_DISTRICT",
+                    "message": f"Firm is not in your district ({inspector.district})"},
         )
 
     gstin_svc = get_gstin_service()
@@ -447,3 +461,182 @@ async def reject_destruction_phase2(
     )
     await db.commit()
     return ApiResponse.ok(result)
+
+
+# ── License renewals (inspector review, district-scoped) ──────────────────────
+
+from schemas.license_renewal import (
+    LicenseRenewalListResponse,
+    LicenseRenewalResponse,
+    LicenseRenewalReviewRequest,
+)
+from services.notification_service import notify
+from services.verification_runner import run_verifications
+
+
+def _renewal_to_response(
+    renewal: LicenseRenewalRequest,
+    node: NodeRegistry | None,
+) -> LicenseRenewalResponse:
+    base = LicenseRenewalResponse.model_validate(renewal)
+    if node is not None:
+        base.trade_name = node.trade_name
+        base.ufid = node.ufid
+    return base
+
+
+@router.get(
+    "/license-renewals",
+    response_model=ApiResponse[LicenseRenewalListResponse],
+    summary="List renewals in the inspector's district (admins see all)",
+)
+async def inspector_list_license_renewals(
+    status_filter: LicenseRenewalStatusEnum | None = Query(default=None, alias="status"),
+    inspector: NodeRegistry = _inspector_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    from sqlalchemy import desc, select as sa_select
+    stmt = (
+        sa_select(LicenseRenewalRequest, NodeRegistry)
+        .join(NodeRegistry, NodeRegistry.node_id == LicenseRenewalRequest.node_id)
+        .order_by(desc(LicenseRenewalRequest.submitted_at))
+    )
+    if status_filter:
+        stmt = stmt.where(LicenseRenewalRequest.status == status_filter)
+    if inspector.node_type == NodeTypeEnum.INSPECTOR:
+        stmt = stmt.where(NodeRegistry.district_id == inspector.district_id)
+    rows = (await db.execute(stmt)).all()
+    items = [_renewal_to_response(renewal, node) for renewal, node in rows]
+    return ApiResponse.ok(LicenseRenewalListResponse(items=items, total=len(items)))
+
+
+async def _get_renewal_in_scope(
+    renewal_id: str, reviewer: NodeRegistry, db: AsyncSession
+) -> tuple[LicenseRenewalRequest, NodeRegistry]:
+    from sqlalchemy import select as sa_select
+    renewal = (await db.execute(
+        sa_select(LicenseRenewalRequest).where(LicenseRenewalRequest.renewal_id == renewal_id)
+    )).scalar_one_or_none()
+    if not renewal:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "Renewal not found"})
+    node = (await db.execute(
+        sa_select(NodeRegistry).where(NodeRegistry.node_id == renewal.node_id)
+    )).scalar_one()
+    if reviewer.node_type == NodeTypeEnum.INSPECTOR and node.district_id != reviewer.district_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"code": "OUT_OF_DISTRICT",
+                    "message": f"Firm is not in your district ({reviewer.district})"},
+        )
+    return renewal, node
+
+
+@router.patch(
+    "/license-renewals/{renewal_id}/approve",
+    response_model=ApiResponse[LicenseRenewalResponse],
+    summary="Approve a license renewal in inspector's district",
+)
+async def inspector_approve_license_renewal(
+    renewal_id: str,
+    body: LicenseRenewalReviewRequest,
+    background: BackgroundTasks,
+    inspector: NodeRegistry = _inspector_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    from datetime import UTC as _UTC, datetime as _datetime
+    renewal, node = await _get_renewal_in_scope(renewal_id, inspector, db)
+    if renewal.status != LicenseRenewalStatusEnum.PENDING:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "NOT_PENDING", "message": f"Renewal already {renewal.status.value}."},
+        )
+
+    node.license_no = renewal.new_license_no
+    node.license_authority = renewal.new_license_authority
+    node.license_validity = renewal.new_license_validity
+    node.drug_license_doc = renewal.new_doc_s3_key
+    node.drug_license_verification_status = DocVerificationStatusEnum.PENDING
+    node.drug_license_verification_notes = None
+
+    renewal.status = LicenseRenewalStatusEnum.APPROVED
+    renewal.reviewed_by = inspector.node_id
+    renewal.reviewed_at = _datetime.now(_UTC)
+    renewal.review_notes = body.notes
+
+    await notify(
+        db, node_id=node.node_id,
+        kind=NotificationKindEnum.RENEWAL_APPROVED,
+        title="License renewal approved",
+        body=f"Your drug-licence renewal to {renewal.new_license_no} (valid till {renewal.new_license_validity.isoformat()}) was approved.",
+        link="/dashboard",
+    )
+    await db.commit()
+    await db.refresh(renewal)
+    await db.refresh(node)
+    background.add_task(run_verifications, node.node_id)
+    return ApiResponse.ok(_renewal_to_response(renewal, node))
+
+
+@router.patch(
+    "/license-renewals/{renewal_id}/reject",
+    response_model=ApiResponse[LicenseRenewalResponse],
+    summary="Reject a license renewal in inspector's district",
+)
+async def inspector_reject_license_renewal(
+    renewal_id: str,
+    body: LicenseRenewalReviewRequest,
+    inspector: NodeRegistry = _inspector_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    from datetime import UTC as _UTC, datetime as _datetime
+    renewal, node = await _get_renewal_in_scope(renewal_id, inspector, db)
+    if renewal.status != LicenseRenewalStatusEnum.PENDING:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "NOT_PENDING", "message": f"Renewal already {renewal.status.value}."},
+        )
+
+    renewal.status = LicenseRenewalStatusEnum.REJECTED
+    renewal.reviewed_by = inspector.node_id
+    renewal.reviewed_at = _datetime.now(_UTC)
+    renewal.review_notes = body.notes
+
+    await notify(
+        db, node_id=renewal.node_id,
+        kind=NotificationKindEnum.RENEWAL_REJECTED,
+        title="License renewal rejected",
+        body=(
+            f"Your renewal request for licence {renewal.new_license_no} was rejected."
+            + (f" Notes: {body.notes}" if body.notes else "")
+            + " You may submit a new request."
+        ),
+        link="/dashboard",
+    )
+    await db.commit()
+    await db.refresh(renewal)
+    return ApiResponse.ok(_renewal_to_response(renewal, node))
+
+
+@router.get(
+    "/license-renewals/{renewal_id}/doc-url",
+    summary="Inspector: short-lived CloudFront URL for a renewal doc (new or old)",
+)
+async def inspector_renewal_doc_url(
+    renewal_id: str,
+    which: Literal["new", "old"] = Query(default="new"),
+    inspector: NodeRegistry = _inspector_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    renewal, _node = await _get_renewal_in_scope(renewal_id, inspector, db)
+    key = renewal.new_doc_s3_key if which == "new" else renewal.old_doc_s3_key
+    if not key:
+        raise HTTPException(status_code=404, detail={"code": "NO_DOC", "message": f"No {which} doc on this renewal"})
+    s3 = get_s3_service()
+    try:
+        view_url = s3.generate_cloudfront_view_url(key)
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"code": "VIEW_URL_ERROR", "message": str(exc)},
+        ) from exc
+    return ApiResponse.ok({"url": view_url, "expires_in": 300})

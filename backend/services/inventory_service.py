@@ -1164,20 +1164,41 @@ class InventoryService:
         *,
         status_filter: Optional[DestructionStatusEnum] = None,
     ) -> list[DestructionRequestResponse]:
-        """Inspector sees all; manufacturer sees own."""
-        is_priv = node.node_type in (NodeTypeEnum.INSPECTOR, NodeTypeEnum.ADMIN)
+        """Admin sees all; inspector sees own district; manufacturer sees own."""
         q = (
             select(StockDestruction, BatchRegistry, ProductMaster)
             .join(BatchRegistry, StockDestruction.batch_id == BatchRegistry.batch_id)
             .join(ProductMaster, BatchRegistry.drug_code == ProductMaster.drug_code)
         )
-        if not is_priv:
+        if node.node_type == NodeTypeEnum.ADMIN:
+            pass  # see all
+        elif node.node_type == NodeTypeEnum.INSPECTOR:
+            q = q.join(NodeRegistry, NodeRegistry.node_id == StockDestruction.node_id).where(
+                NodeRegistry.district_id == node.district_id
+            )
+        else:
             q = q.where(StockDestruction.node_id == node.node_id)
         if status_filter:
             q = q.where(StockDestruction.status == status_filter)
         q = q.order_by(StockDestruction.requested_at.desc())
         rows = (await self._db.execute(q)).all()
         return [self._to_destruction_response(dr, batch, drug) for dr, batch, drug in rows]
+
+    async def _assert_destruction_in_scope(
+        self, dr: StockDestruction, reviewer: NodeRegistry
+    ) -> None:
+        """Admins bypass; inspectors can only review destructions in their district."""
+        if reviewer.node_type != NodeTypeEnum.INSPECTOR:
+            return
+        firm_district = (await self._db.execute(
+            select(NodeRegistry.district_id).where(NodeRegistry.node_id == dr.node_id)
+        )).scalar_one_or_none()
+        if firm_district != reviewer.district_id:
+            raise _bad(
+                "OUT_OF_DISTRICT",
+                f"This destruction belongs to a firm outside your district ({reviewer.district}).",
+                http=status.HTTP_403_FORBIDDEN,
+            )
 
     # ── Phase 1: Inspector approves / rejects intent ──────────────────────
 
@@ -1189,6 +1210,7 @@ class InventoryService:
     ) -> DestructionRequestResponse:
         """Inspector approves Phase 1. Stock is NOT yet decremented — just locked."""
         dr = await self._get_destruction(destruction_id, expected=DestructionStatusEnum.PENDING)
+        await self._assert_destruction_in_scope(dr, inspector)
         batch = await self._load_batch(dr.batch_id)
         drug = await self._db.get(ProductMaster, batch.drug_code)
 
@@ -1215,6 +1237,7 @@ class InventoryService:
     ) -> DestructionRequestResponse:
         """Inspector rejects Phase 1. Terminal — request closed."""
         dr = await self._get_destruction(destruction_id, expected=DestructionStatusEnum.PENDING)
+        await self._assert_destruction_in_scope(dr, inspector)
         batch = await self._load_batch(dr.batch_id)
         drug = await self._db.get(ProductMaster, batch.drug_code)
 
@@ -1275,6 +1298,7 @@ class InventoryService:
     ) -> DestructionRequestResponse:
         """Inspector approves certificate. Stock is written off here."""
         dr = await self._get_destruction(destruction_id, expected=DestructionStatusEnum.DOC_PENDING)
+        await self._assert_destruction_in_scope(dr, inspector)
 
         # Must be same inspector who did Phase 1
         if dr.phase1_reviewed_by != inspector.node_id:
@@ -1324,6 +1348,7 @@ class InventoryService:
     ) -> DestructionRequestResponse:
         """Inspector rejects certificate. Non-terminal — manufacturer re-uploads."""
         dr = await self._get_destruction(destruction_id, expected=DestructionStatusEnum.DOC_PENDING)
+        await self._assert_destruction_in_scope(dr, inspector)
 
         if dr.phase1_reviewed_by != inspector.node_id:
             raise _bad(

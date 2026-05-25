@@ -272,6 +272,48 @@ export interface DistrictListResponse {
   total: number
 }
 
+// ─── Admin inspector accounts ──────────────────────────────────────────────
+
+export interface AdminInspectorItem {
+  node_id: string
+  ufid: string | null
+  status: "PENDING" | "APPROVED" | "REJECTED" | "SUSPENDED"
+  trade_name: string
+  legal_name: string
+  contact_name: string
+  contact_email: string
+  contact_phone: string
+  district: string
+  district_id: string
+  state: string
+  created_at: string
+  approved_at: string | null
+}
+
+export interface AdminInspectorListResponse {
+  items: AdminInspectorItem[]
+  total: number
+}
+
+export interface AdminCreateInspectorRequest {
+  trade_name: string
+  legal_name: string
+  contact_name: string
+  contact_email: string
+  contact_phone: string
+  district_id: string
+  state?: string
+  initial_password: string
+}
+
+export interface AdminCreateInspectorResponse {
+  node_id: string
+  ufid: string
+  status: "APPROVED"
+  cognito_username: string
+  initial_password: string
+}
+
 // ─── Notifications ──────────────────────────────────────────────────────────
 
 export type NotificationKind =
