@@ -24,6 +24,7 @@ from typing import Sequence, Union
 
 import sqlalchemy as sa
 from alembic import op
+from sqlalchemy.dialects import postgresql
 
 
 revision: str = "h6f7g8h9j0k1"
@@ -74,13 +75,17 @@ def upgrade() -> None:
     # Column-level references with create_type=False — the enum already
     # exists by the time create_table runs, and we explicitly do NOT want
     # SQLAlchemy to re-emit a bare CREATE TYPE here.
-    dosage_form = sa.Enum(
+    #
+    # NOTE: use postgresql.ENUM (not sa.Enum). The generic sa.Enum quietly
+    # discards `create_type=False` in some SA versions; postgresql.ENUM
+    # honors it via its own __init__.
+    dosage_form = postgresql.ENUM(
         *DOSAGE_FORMS, name="dosage_form_enum", create_type=False,
     )
-    strength_unit = sa.Enum(
+    strength_unit = postgresql.ENUM(
         *STRENGTH_UNITS, name="strength_unit_enum", create_type=False,
     )
-    mfr_status = sa.Enum(
+    mfr_status = postgresql.ENUM(
         *MFR_FORMULATION_STATUSES,
         name="mfr_formulation_status_enum",
         create_type=False,
