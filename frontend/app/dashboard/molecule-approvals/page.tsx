@@ -1,6 +1,6 @@
 "use client"
 
-import { useRef, useState } from "react"
+import { useRef, useState, Fragment } from "react"
 import axios from "axios"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
@@ -137,8 +137,8 @@ export default function MoleculeApprovalsPage() {
             {data?.items.map((row) => {
               const open = skuOpen[row.approval_id] ?? false
               return (
-                <>
-                  <tr key={row.approval_id} className="hover:bg-gray-50">
+                <Fragment key={row.approval_id}>
+                  <tr className="hover:bg-gray-50">
                     <td className="px-4 py-3">
                       <button
                         type="button"
