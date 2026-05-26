@@ -424,9 +424,12 @@ async def stock_alerts(
         qty = int(r.qty_in_hand or 0)
         lo = r.low_stock_threshold
         hi = r.high_stock_threshold
-        if qty == 0:
+        # A zero holding is only flagged as STOCKOUT when a LOW threshold
+        # is configured — otherwise an empty holding for a drug with only
+        # a HIGH threshold (diversion ceiling) isn't an anomaly.
+        if lo is not None and qty == 0:
             b = "STOCKOUT"
-        elif lo is not None and qty < lo:
+        elif lo is not None and 0 < qty < lo:
             b = "LOW"
         elif hi is not None and qty > hi:
             b = "HIGH"

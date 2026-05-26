@@ -172,8 +172,8 @@ export default function AdminInsightsPage() {
           >
             <option value="">All</option>
             <option value="Ludhiana">Ludhiana</option>
-            <option value="Mohali">Mohali</option>
-            <option value="Amritsar">Amritsar</option>
+            <option value="Gurdaspur">Gurdaspur</option>
+            <option value="Bathinda">Bathinda</option>
           </select>
         </div>
         <div className="space-y-1">
@@ -186,8 +186,8 @@ export default function AdminInsightsPage() {
           >
             <option value="">All</option>
             <option value="Ludhiana">Ludhiana</option>
-            <option value="Mohali">Mohali</option>
-            <option value="Amritsar">Amritsar</option>
+            <option value="Gurdaspur">Gurdaspur</option>
+            <option value="Bathinda">Bathinda</option>
           </select>
         </div>
         <div className="space-y-1">

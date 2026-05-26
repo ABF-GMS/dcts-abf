@@ -138,20 +138,34 @@ async def get_dashboard(
         {"name": r.trade_name, "qty": int(r.qty or 0)} for r in stock_by_mfr_rows
     ]
 
-    # Stock aggregated by molecule (generic_name on product_master) — across all nodes
+    # Stock aggregated by molecule (generic_name on product_master) — across all nodes.
+    # Thresholds come straight from product_master so the dashboard chart shows
+    # the live values the formulation master is configured with.
     stock_by_molecule_rows = (await db.execute(
         select(
             ProductMaster.generic_name,
+            ProductMaster.low_stock_threshold,
+            ProductMaster.high_stock_threshold,
             func.sum(StockLedger.qty_in_hand).label("qty"),
         )
         .join(BatchRegistry, BatchRegistry.batch_id == StockLedger.batch_id)
         .join(ProductMaster, ProductMaster.drug_code == BatchRegistry.drug_code)
-        .group_by(ProductMaster.generic_name)
+        .group_by(
+            ProductMaster.generic_name,
+            ProductMaster.low_stock_threshold,
+            ProductMaster.high_stock_threshold,
+        )
         .having(func.sum(StockLedger.qty_in_hand) > 0)
         .order_by(desc("qty"))
     )).all()
     stock_by_molecule = [
-        {"name": r.generic_name, "qty": int(r.qty or 0)} for r in stock_by_molecule_rows
+        {
+            "name": r.generic_name,
+            "qty": int(r.qty or 0),
+            "low_threshold": int(r.low_stock_threshold) if r.low_stock_threshold is not None else None,
+            "high_threshold": int(r.high_stock_threshold) if r.high_stock_threshold is not None else None,
+        }
+        for r in stock_by_molecule_rows
     ]
 
     # ── Geography: Punjab vs out-of-Punjab, split by node_type ─────────────────

@@ -739,41 +739,28 @@ function FirmRow({ firm }: { firm: FirmListItem }) {
 
 // ─── Drug-wise leaderboard row ────────────────────────────────────────────────
 
-// State-level stock thresholds per molecule (static — demo values).
-// low  = floor below which the state is running short of the molecule
-// high = ceiling above which holdings look like over-stocking / diversion risk
-const STATE_THRESHOLDS: Record<string, { low: number; high: number }> = {
-  Pregabalin:        { low: 70_000,  high: 290_000 },
-  Gabapentin:        { low: 80_000,  high: 320_000 },
-  Dicyclomine:       { low: 110_000, high: 470_000 },
-  Tapentadol:        { low: 100_000, high: 120_000 },
-  Zopiclone:         { low: 80_000,  high: 350_000 },
-  Flupentixol:       { low: 90_000,  high: 390_000 },
-  Carisoprodol:      { low: 80_000,  high: 100_000 },
-  Lorazepam:         { low: 80_000,  high: 320_000 },
-  Zolpidem:          { low: 60_000,  high: 250_000 },
-  Chlordiazepoxide:  { low: 30_000,  high: 120_000 },
-  Etizolam:          { low: 80_000,  high: 350_000 },
-  Alprazolam:        { low: 20_000,  high: 80_000 },
-  Clonazepam:        { low: 130_000, high: 530_000 },
-  Tramadol:          { low: 130_000, high: 540_000 },
-  Diazepam:          { low: 60_000,  high: 240_000 },
-  Buprenorphine:     { low: 130_000, high: 400_000 },
-  Diphenoxylate:     { low: 160_000, high: 450_000 },
-  Pentazocine:       { low: 110_000, high: 460_000 },
-  Nitrazepam:        { low: 90_000,  high: 380_000 },
-  Dextropropoxyphene:{ low: 80_000,  high: 340_000 },
-  Codeine:           { low: 70_000,  high: 280_000 },
-}
-
-function DrugRow({ name, qty, max }: { name: string; qty: number; max: number }) {
+// Thresholds shown on the drug-wise bar come straight from product_master
+// (set per molecule on the Formulation Master). A molecule with both
+// thresholds null shows a plain sky bar with no markers.
+function DrugRow({
+  name,
+  qty,
+  max,
+  low,
+  high,
+}: {
+  name: string
+  qty: number
+  max: number
+  low: number | null
+  high: number | null
+}) {
   const pct = max > 0 ? (qty / max) * 100 : 0
-  const threshold = STATE_THRESHOLDS[name]
-  const below = threshold ? qty < threshold.low : false
-  const above = threshold ? qty > threshold.high : false
+  const below = low !== null && qty < low
+  const above = high !== null && qty > high
   const fill = below ? "bg-red-500" : above ? "bg-orange-500" : "bg-sky-500"
-  const lowPct = threshold && max > 0 ? (threshold.low / max) * 100 : null
-  const highPct = threshold && max > 0 ? (threshold.high / max) * 100 : null
+  const lowPct = low !== null && max > 0 ? (low / max) * 100 : null
+  const highPct = high !== null && max > 0 ? (high / max) * 100 : null
   return (
     <div className="flex items-center gap-3 py-1.5 text-xs hover:bg-gray-50 -mx-2 px-2 rounded">
       <span className="text-gray-700 font-medium truncate w-36 shrink-0" title={name}>{name}</span>
@@ -789,14 +776,14 @@ function DrugRow({ name, qty, max }: { name: string; qty: number; max: number })
           <div
             className="absolute -top-1 h-3.5 w-0.5 bg-red-600 rounded-full"
             style={{ left: `${lowPct}%` }}
-            title={`Low state threshold · ${fmt(threshold!.low)}`}
+            title={`Low threshold · ${fmt(low!)}`}
           />
         )}
         {highPct !== null && highPct <= 100 && (
           <div
             className="absolute -top-1 h-3.5 w-0.5 bg-green-600 rounded-full"
             style={{ left: `${highPct}%` }}
-            title={`High state threshold · ${fmt(threshold!.high)}`}
+            title={`High threshold · ${fmt(high!)}`}
           />
         )}
       </div>
@@ -914,7 +901,14 @@ export default function AdminDashboardPage() {
         ) : (
           <div className="max-h-[280px] overflow-y-auto pr-1">
             {stockByMolecule.map((d) => (
-              <DrugRow key={d.name} name={d.name} qty={d.qty} max={stockMax} />
+              <DrugRow
+                key={d.name}
+                name={d.name}
+                qty={d.qty}
+                max={stockMax}
+                low={d.low_threshold}
+                high={d.high_threshold}
+              />
             ))}
           </div>
         )}

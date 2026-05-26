@@ -10,12 +10,51 @@ import { useAuthStore } from "@/store/auth"
 import { apiGet } from "@/lib/api"
 import { LicenseRenewalCard } from "../_license-renewal"
 
-function Field({ label, value }: { label: string; value?: string | null }) {
+function Field({
+  label,
+  value,
+  hint,
+}: {
+  label: string
+  value?: string | null
+  hint?: React.ReactNode
+}) {
   return (
     <div className="space-y-0.5">
       <p className="text-xs text-muted-foreground">{label}</p>
       <p className="text-sm font-medium break-words">{value || "—"}</p>
+      {hint}
     </div>
+  )
+}
+
+function LicenseExpiryBadge({ iso }: { iso: string | null | undefined }) {
+  if (!iso) return null
+  const expiry = new Date(iso)
+  if (Number.isNaN(expiry.getTime())) return null
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  const exp = new Date(expiry)
+  exp.setHours(0, 0, 0, 0)
+  const days = Math.round((exp.getTime() - today.getTime()) / 86_400_000)
+
+  let tone = "bg-emerald-100 text-emerald-700"
+  let text = `${days} days remaining`
+  if (days < 0) {
+    tone = "bg-red-100 text-red-700"
+    text = `Expired ${Math.abs(days)} day${Math.abs(days) === 1 ? "" : "s"} ago`
+  } else if (days === 0) {
+    tone = "bg-red-100 text-red-700"
+    text = "Expires today"
+  } else if (days <= 30) {
+    tone = "bg-red-100 text-red-700"
+  } else if (days <= 90) {
+    tone = "bg-amber-100 text-amber-800"
+  }
+  return (
+    <span className={`inline-block mt-1 text-[11px] font-semibold px-1.5 py-0.5 rounded ${tone}`}>
+      {text}
+    </span>
   )
 }
 
@@ -108,7 +147,11 @@ export default function ProfilePage() {
             <Field label="Legal name" value={profile.legal_name} />
             <Field label="Drug license no." value={profile.license_no} />
             <Field label="Issuing authority" value={profile.license_authority} />
-            <Field label="License expiry" value={fmtDate(profile.license_validity)} />
+            <Field
+              label="License expiry"
+              value={fmtDate(profile.license_validity)}
+              hint={<LicenseExpiryBadge iso={profile.license_validity} />}
+            />
             {profile.cin && <Field label="CIN" value={profile.cin} />}
             <Field label="GSTIN" value={profile.gstin} />
             <Field label="Registered on" value={fmtDate(profile.created_at)} />

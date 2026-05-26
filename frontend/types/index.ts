@@ -599,6 +599,8 @@ export interface AdminStockByManufacturer {
 export interface AdminStockByMolecule {
   name: string
   qty: number
+  low_threshold: number | null
+  high_threshold: number | null
 }
 
 export interface AdminStockStats {

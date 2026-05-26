@@ -3,7 +3,7 @@ DCTS demo data seeder.
 
 Generates a realistic year of activity for the admin dashboard:
 
-  * 3 districts in geography_district  (Ludhiana, Mohali, Amritsar)
+  * 3 districts in geography_district  (Ludhiana, Gurdaspur, Bathinda)
   * Per-drug low/high thresholds on product_master
   * ~12 manufacturers + ~28 C&F agents across the 3 districts
   * Edge-case firms: PENDING approval, expiring license, rejected docs
@@ -76,7 +76,7 @@ from models.transaction_log import TransactionLog  # noqa: E402
 
 DEMO_EMAIL_SUFFIX = "@demo.dcts"
 DEMO_PASSWORD = "Demo@2025"        # not actually used — cognito_sub stays NULL
-DEMO_BANNER_DISTRICTS = ["Ludhiana", "Mohali", "Amritsar"]
+DEMO_BANNER_DISTRICTS = ["Ludhiana", "Gurdaspur", "Bathinda"]
 
 MFR_PER_DISTRICT = 4               # 12 total
 CFA_PER_DISTRICT = 9               # 27 total (>2x manufacturers)
@@ -87,14 +87,14 @@ SEED_RNG = random.Random(20260520)
 
 PUNJAB_PINCODES = {
     "Ludhiana": "141001",
-    "Mohali": "160055",
-    "Amritsar": "143001",
+    "Gurdaspur": "143521",
+    "Bathinda": "151001",
 }
 
 PUNJAB_POLICE = {
     "Ludhiana": "Division 5",
-    "Mohali": "Phase 8",
-    "Amritsar": "Civil Lines",
+    "Gurdaspur": "City Police Station",
+    "Bathinda": "Kotwali",
 }
 
 # Per-drug thresholds (state-wide). These ranges roughly reflect each
