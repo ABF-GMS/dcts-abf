@@ -67,14 +67,22 @@ async def seed(email: str, password: str, name: str) -> None:
         print(f"✓ Cognito user created: {email}")
     except ClientError as exc:
         if exc.response["Error"]["Code"] == "UsernameExistsException":
-            # Fetch existing sub
+            # Fetch existing sub + reset the password so the seeder-supplied
+            # one is always usable (handy when the same Cognito pool serves
+            # multiple envs).
             resp = cognito.admin_get_user(
                 UserPoolId=s.cognito_user_pool_id, Username=email
             )
             cognito_sub = next(
                 a["Value"] for a in resp["UserAttributes"] if a["Name"] == "sub"
             )
-            print(f"⚠ Cognito user already exists, sub={cognito_sub}")
+            cognito.admin_set_user_password(
+                UserPoolId=s.cognito_user_pool_id,
+                Username=email,
+                Password=password,
+                Permanent=True,
+            )
+            print(f"⚠ Cognito user already exists, sub={cognito_sub} (password reset)")
         else:
             raise
 

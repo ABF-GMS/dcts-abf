@@ -72,7 +72,10 @@ async def main() -> None:
 
         node_id = str(ulid.new())
 
-        # Create Cognito user
+        # Create or reuse the Cognito user. Idempotent on re-seed across envs
+        # that share a user pool (e.g. local + prod both pointing at the same
+        # ap-south-1 pool): if the email already exists in Cognito we look up
+        # its `sub` and reuse it, then reset the password to the requested one.
         cognito = get_cognito_service()
         temp = generate_temp_password()
         try:
@@ -82,11 +85,29 @@ async def main() -> None:
                 node_type=NodeTypeEnum.ADMIN.value,
                 temp_password=temp,
             )
-            cognito.admin_set_permanent_password(email=email, password=password)
         except ValueError as exc:
-            print(f"Cognito error: {exc}")
-            print("Tip: if the user already exists in Cognito, delete it manually or use a different email.")
-            sys.exit(1)
+            if "already exists" not in str(exc):
+                print(f"Cognito error: {exc}")
+                sys.exit(1)
+            # Re-use the existing Cognito user.
+            import boto3
+            from core.config import get_settings as _gs
+            _s = _gs()
+            _client = boto3.client("cognito-idp", region_name=_s.aws_region)
+            try:
+                resp = _client.admin_get_user(
+                    UserPoolId=_s.cognito_user_pool_id, Username=email,
+                )
+            except Exception as e:
+                print(f"Cognito error: could not read existing user {email}: {e}")
+                sys.exit(1)
+            cognito_sub = next(
+                a["Value"] for a in resp["UserAttributes"] if a["Name"] == "sub"
+            )
+            print(f"Cognito user already exists — reusing sub={cognito_sub[:8]}…")
+
+        # Reset the password so the seeder-supplied one is always usable.
+        cognito.admin_set_permanent_password(email=email, password=password)
 
         node = NodeRegistry(
             node_id=node_id,
