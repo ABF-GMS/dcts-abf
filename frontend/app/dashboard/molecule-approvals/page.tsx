@@ -214,7 +214,7 @@ export default function MoleculeApprovalsPage() {
                       </td>
                     </tr>
                   )}
-                </>
+                </Fragment>
               )
             })}
           </tbody>
