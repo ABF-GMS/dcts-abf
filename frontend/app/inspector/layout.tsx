@@ -1,0 +1,171 @@
+"use client"
+
+import { useEffect, useState } from "react"
+import Link from "next/link"
+import { usePathname, useRouter } from "next/navigation"
+import {
+  ShieldCheck,
+  LayoutDashboard,
+  Users,
+  UserPlus,
+  FileBadge,
+  FlaskConical,
+  Trash2,
+  LogOut,
+  ChevronLeft,
+  ChevronRight,
+} from "lucide-react"
+import { useAuthStore } from "@/store/auth"
+import { Button } from "@/components/ui/button"
+import { NotificationBell } from "@/components/NotificationBell"
+
+const SIDEBAR_KEY = "inspector_sidebar_collapsed"
+
+export default function InspectorLayout({ children }: { children: React.ReactNode }) {
+  const router = useRouter()
+  const pathname = usePathname()
+  const { profile, accessToken, fetchProfile, signOut } = useAuthStore()
+  const [loading, setLoading] = useState(true)
+  const [collapsed, setCollapsed] = useState(false)
+
+  useEffect(() => {
+    if (typeof window === "undefined") return
+    setCollapsed(window.localStorage.getItem(SIDEBAR_KEY) === "1")
+  }, [])
+
+  const toggleSidebar = () => {
+    setCollapsed((c) => {
+      const next = !c
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem(SIDEBAR_KEY, next ? "1" : "0")
+      }
+      return next
+    })
+  }
+
+  useEffect(() => {
+    if (profile) {
+      if (profile.node_type !== "INSPECTOR") {
+        router.replace(profile.node_type === "ADMIN" ? "/admin" : "/sign-in")
+      }
+      setLoading(false)
+      return
+    }
+    if (!accessToken) {
+      router.replace("/sign-in")
+      return
+    }
+    fetchProfile()
+      .then((p) => {
+        if (p.node_type !== "INSPECTOR") {
+          router.replace(p.node_type === "ADMIN" ? "/admin" : "/sign-in")
+        }
+      })
+      .catch(() => router.replace("/sign-in"))
+      .finally(() => setLoading(false))
+  }, [profile, accessToken, fetchProfile, router])
+
+  if (loading || !profile || profile.node_type !== "INSPECTOR") {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-50">
+        <div className="h-6 w-6 rounded-full border-2 border-emerald-600 border-t-transparent animate-spin" />
+      </div>
+    )
+  }
+
+  const handleSignOut = () => {
+    signOut()
+    router.push("/sign-in")
+  }
+
+  const navItems = [
+    { href: "/inspector", label: "Dashboard", icon: LayoutDashboard, exact: true },
+    { href: "/inspector/firms", label: "Firms in District", icon: Users },
+    { href: "/inspector/firms/register", label: "Register Firm", icon: UserPlus },
+    { href: "/inspector/license-renewals", label: "License Renewals", icon: FileBadge },
+    { href: "/inspector/molecule-approvals", label: "Molecule Approvals", icon: FlaskConical },
+    { href: "/inspector/destruction", label: "Destruction", icon: Trash2 },
+  ]
+
+  return (
+    <div className="min-h-screen bg-gray-50 flex">
+      <aside
+        className={`${collapsed ? "w-16" : "w-56"} shrink-0 bg-white border-r border-gray-200 flex flex-col transition-[width] duration-200 sticky top-0 h-screen`}
+      >
+        <div className={`px-3 py-5 border-b border-gray-100 flex items-center ${collapsed ? "justify-center" : "justify-start"}`}>
+          {!collapsed ? (
+            <div className="flex items-center gap-2 px-1 min-w-0">
+              <div className="h-8 w-8 rounded-lg bg-emerald-600 flex items-center justify-center shrink-0">
+                <ShieldCheck className="h-4 w-4 text-white" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-gray-900 leading-none">DCTS Inspector</p>
+                <p className="text-[10px] text-gray-400 mt-0.5 truncate">
+                  {profile.district ?? "—"} district
+                </p>
+              </div>
+            </div>
+          ) : (
+            <div className="h-8 w-8 rounded-lg bg-emerald-600 flex items-center justify-center">
+              <ShieldCheck className="h-4 w-4 text-white" />
+            </div>
+          )}
+        </div>
+
+        <nav className="flex-1 px-2 py-4 space-y-0.5">
+          {navItems.map(({ href, label, icon: Icon, exact }) => {
+            const active = exact
+              ? pathname === href
+              : pathname === href || pathname.startsWith(href + "/")
+            return (
+              <Link
+                key={href}
+                href={href}
+                title={collapsed ? label : undefined}
+                className={`flex items-center gap-2.5 px-3 py-2 rounded-md text-sm font-medium transition-colors ${
+                  active
+                    ? "bg-emerald-50 text-emerald-700"
+                    : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"
+                } ${collapsed ? "justify-center" : ""}`}
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                {!collapsed && <span className="truncate">{label}</span>}
+              </Link>
+            )
+          })}
+        </nav>
+
+        <div className="px-2 py-3 border-t border-gray-100 space-y-1">
+          <button
+            onClick={toggleSidebar}
+            title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-xs text-gray-500 hover:bg-gray-100 hover:text-gray-900 ${collapsed ? "justify-center" : ""}`}
+          >
+            {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
+            {!collapsed && <span>Collapse</span>}
+          </button>
+          {!collapsed && (
+            <p className="px-3 text-[11px] text-gray-400 truncate">{profile.contact_email}</p>
+          )}
+          <Button
+            variant="ghost"
+            size="sm"
+            className={`w-full text-gray-600 hover:text-red-600 hover:bg-red-50 ${collapsed ? "justify-center px-0" : "justify-start"}`}
+            onClick={handleSignOut}
+            title={collapsed ? "Sign out" : undefined}
+          >
+            <LogOut className={`h-4 w-4 ${collapsed ? "" : "mr-2"}`} />
+            {!collapsed && "Sign out"}
+          </Button>
+        </div>
+      </aside>
+
+      <main className="flex-1 overflow-auto flex flex-col">
+        <div className="sticky top-0 z-20 bg-white/80 backdrop-blur border-b border-gray-200 h-12 flex items-center justify-end px-4">
+          <NotificationBell />
+        </div>
+        <div className="flex-1">{children}</div>
+      </main>
+    </div>
+  )
+}

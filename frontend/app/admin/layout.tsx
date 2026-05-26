@@ -13,7 +13,6 @@ import {
   LogOut,
   ChevronLeft,
   ChevronRight,
-  UserPlus,
   FileBadge,
   Boxes,
   Factory,
@@ -53,8 +52,8 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
   useEffect(() => {
     if (profile) {
-      if (profile.node_type !== "ADMIN" && profile.node_type !== "INSPECTOR") {
-        router.replace("/sign-in")
+      if (profile.node_type !== "ADMIN") {
+        router.replace(profile.node_type === "INSPECTOR" ? "/inspector" : "/sign-in")
       }
       setLoading(false)
       return
@@ -65,15 +64,15 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     }
     fetchProfile()
       .then((p) => {
-        if (p.node_type !== "ADMIN" && p.node_type !== "INSPECTOR") {
-          router.replace("/sign-in")
+        if (p.node_type !== "ADMIN") {
+          router.replace(p.node_type === "INSPECTOR" ? "/inspector" : "/sign-in")
         }
       })
       .catch(() => router.replace("/sign-in"))
       .finally(() => setLoading(false))
   }, [profile, accessToken, fetchProfile, router])
 
-  if (loading || !profile || (profile.node_type !== "ADMIN" && profile.node_type !== "INSPECTOR")) {
+  if (loading || !profile || profile.node_type !== "ADMIN") {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50">
         <div className="h-6 w-6 rounded-full border-2 border-violet-600 border-t-transparent animate-spin" />
@@ -86,6 +85,9 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     router.push("/sign-in")
   }
 
+  // Admin (state-wide) nav. Inspector-only review queues
+  // (firms-in-district, license renewals, molecule approvals,
+  // destruction) now live under /inspector/* with their own layout.
   const navItems = [
     { href: "/admin", label: "Dashboard", icon: LayoutDashboard, exact: true },
     { href: "/admin/insights", label: "Insights", icon: LineChart },
@@ -94,7 +96,6 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     { href: "/admin/stocks/manufacturers", label: "Manufacturer Stocks", icon: Factory },
     { href: "/admin/stocks/alerts", label: "Stock Alerts", icon: AlertOctagon },
     { href: "/admin/nodes", label: "All Firms", icon: Users },
-    { href: "/admin/firms/register", label: "Register Firm", icon: UserPlus },
     { href: "/admin/inspectors", label: "Inspectors", icon: ShieldCheck },
     { href: "/admin/formulations", label: "Formulation Master", icon: Pill },
     { href: "/admin/molecule-approvals", label: "Molecule Approvals", icon: FlaskConical },

@@ -85,8 +85,12 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   useEffect(() => {
     if (!isHydrated) return
     if (profile) {
-      if (profile.node_type === "ADMIN" || profile.node_type === "INSPECTOR") {
+      if (profile.node_type === "ADMIN") {
         router.replace("/admin")
+        return
+      }
+      if (profile.node_type === "INSPECTOR") {
+        router.replace("/inspector")
         return
       }
       setLoading(false)
@@ -98,9 +102,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     }
     fetchProfile()
       .then((p) => {
-        if (p.node_type === "ADMIN" || p.node_type === "INSPECTOR") {
-          router.replace("/admin")
-        }
+        if (p.node_type === "ADMIN") router.replace("/admin")
+        else if (p.node_type === "INSPECTOR") router.replace("/inspector")
       })
       .catch(() => router.replace("/sign-in"))
       .finally(() => setLoading(false))

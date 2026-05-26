@@ -11,9 +11,17 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { api, apiGet } from "@/lib/api"
+import { useAuthStore } from "@/store/auth"
 import type {
   LicenseRenewalListResponse, LicenseRenewalRequest, LicenseRenewalStatus,
 } from "@/types"
+
+// Role-aware base path. INSPECTOR uses /v1/inspector/* which auto-scopes to
+// their district; ADMIN uses /v1/admin/* (state-wide).
+function useRenewalsBase(): string {
+  const role = useAuthStore((s) => s.profile?.node_type)
+  return role === "INSPECTOR" ? "/v1/inspector/license-renewals" : "/v1/admin/license-renewals"
+}
 
 const STATUS_STYLE: Record<LicenseRenewalStatus, string> = {
   PENDING: "bg-amber-100 text-amber-800 hover:bg-amber-100",
@@ -43,12 +51,13 @@ function diffStr(oldIso: string, newIso: string): string {
 function DocButton({
   renewalId, which, label,
 }: { renewalId: string; which: "new" | "old"; label: string }) {
+  const base = useRenewalsBase()
   const [loading, setLoading] = useState(false)
   const open = async () => {
     setLoading(true)
     try {
       const data = await apiGet<{ url: string }>(
-        `/v1/admin/license-renewals/${renewalId}/doc-url?which=${which}`,
+        `${base}/${renewalId}/doc-url?which=${which}`,
       )
       window.open(data.url, "_blank", "noopener,noreferrer")
     } catch {
@@ -79,10 +88,11 @@ function ReviewModal({
 }) {
   const queryClient = useQueryClient()
   const [notes, setNotes] = useState("")
+  const base = useRenewalsBase()
 
   const mut = useMutation({
     mutationFn: () =>
-      api.patch(`/v1/admin/license-renewals/${renewal.renewal_id}/${action}`, {
+      api.patch(`${base}/${renewal.renewal_id}/${action}`, {
         notes: notes || null,
       }),
     onSuccess: () => {
@@ -155,12 +165,13 @@ function ReviewModal({
 export default function AdminLicenseRenewalsPage() {
   const [statusFilter, setStatusFilter] = useState<LicenseRenewalStatus | "ALL">("PENDING")
   const [modal, setModal] = useState<{ renewal: LicenseRenewalRequest; action: "approve" | "reject" } | null>(null)
+  const base = useRenewalsBase()
 
   const { data, isLoading } = useQuery<LicenseRenewalListResponse>({
-    queryKey: ["admin-renewals", statusFilter],
+    queryKey: ["admin-renewals", base, statusFilter],
     queryFn: () => {
       const qs = statusFilter !== "ALL" ? `?status=${statusFilter}` : ""
-      return apiGet(`/v1/admin/license-renewals${qs}`)
+      return apiGet(`${base}${qs}`)
     },
   })
 
