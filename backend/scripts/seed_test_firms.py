@@ -48,7 +48,7 @@ from models.node_registry import NodeRegistry  # noqa: E402
 # All accounts get the same password by default — `TEST_PASSWORD`. Override
 # per-user if you want different ones.
 
-TEST_PASSWORD = "Test@2025"
+TEST_PASSWORD = "Sky@2025"
 
 
 @dataclass
