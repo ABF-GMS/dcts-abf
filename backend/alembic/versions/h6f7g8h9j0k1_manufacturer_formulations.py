@@ -143,7 +143,12 @@ def upgrade() -> None:
     )
     op.create_index("ix_batch_registry_mfr_formulation_id",
                     "batch_registry", ["mfr_formulation_id"])
-    op.create_index("ix_batch_registry_drug_code", "batch_registry", ["drug_code"])
+    # `ix_batch_registry_drug_code` is already created by the initial schema
+    # migration (af2e52155794). Guard so a fresh full-chain run doesn't fail.
+    op.execute(
+        "CREATE INDEX IF NOT EXISTS ix_batch_registry_drug_code "
+        "ON batch_registry (drug_code)"
+    )
 
     # ── product_master column cleanup ────────────────────────────────────────
     op.drop_column("product_master", "formulation")

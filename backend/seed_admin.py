@@ -40,6 +40,7 @@ async def main() -> None:
 
     import models  # noqa: F401 — registers all ORM relationships before any query
     from models.enums import NodeStatusEnum, NodeTypeEnum
+    from models.geography_district import GeographyDistrict
     from models.node_registry import NodeRegistry
     from services.cognito_service import get_cognito_service
     from services.firm_service import generate_temp_password
@@ -56,6 +57,18 @@ async def main() -> None:
             print(f"Admin already exists: {existing.contact_email} (node_id={existing.node_id})")
             print("Seeder aborted — re-run only needed if you want a second admin (not recommended).")
             return
+
+        # district_id is NOT NULL since the Phase-1 FK migration. Admin sits in
+        # Ludhiana (any valid Punjab district works — admin scope is state-wide).
+        admin_district = (await db.execute(
+            select(GeographyDistrict)
+            .where(GeographyDistrict.state == "Punjab")
+            .where(GeographyDistrict.name == "Ludhiana")
+            .limit(1)
+        )).scalar_one_or_none()
+        if not admin_district:
+            print("ERROR: geography_district row for Ludhiana not found. Run alembic upgrade head first.")
+            sys.exit(1)
 
         node_id = str(ulid.new())
 
@@ -89,9 +102,10 @@ async def main() -> None:
             trade_name="DCTS Administration",
             legal_name=name,
             address="Punjab State Drugs Controller Office",
-            district="Chandigarh",
+            district="Ludhiana",
+            district_id=admin_district.district_id,
             state="Punjab",
-            pincode="160001",
+            pincode="141001",
             police_station=None,
             contact_name=name,
             contact_phone="9999999999",

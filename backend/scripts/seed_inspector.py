@@ -25,6 +25,7 @@ sys.path.insert(0, ".")   # ensure backend/ is on path when run from backend/
 
 from core.config import get_settings
 from models.enums import NodeStatusEnum, NodeTypeEnum
+from models.geography_district import GeographyDistrict
 from models.node_registry import NodeRegistry
 
 
@@ -93,6 +94,16 @@ async def seed(email: str, password: str, name: str) -> None:
                 await db.commit()
             print(f"⚠ Inspector DB row already exists: {existing.node_id}")
         else:
+            # district_id is NOT NULL since the Phase-1 FK migration.
+            ludhiana = (await db.execute(
+                select(GeographyDistrict)
+                .where(GeographyDistrict.state == "Punjab")
+                .where(GeographyDistrict.name == "Ludhiana")
+                .limit(1)
+            )).scalar_one_or_none()
+            if not ludhiana:
+                print("✗ geography_district row for Ludhiana not found. Run alembic upgrade head first.")
+                sys.exit(1)
             node_id = str(ulid.new())
             node = NodeRegistry(
                 node_id=node_id,
@@ -107,6 +118,7 @@ async def seed(email: str, password: str, name: str) -> None:
                 legal_name="Punjab State Drugs Controller",
                 address="Office of the State Drug Controller, Punjab",
                 district="Ludhiana",
+                district_id=ludhiana.district_id,
                 state="Punjab",
                 pincode="141001",
                 contact_name=name,

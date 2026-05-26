@@ -47,15 +47,27 @@ def upgrade() -> None:
     """)
 
     # ── 3. Idempotency / double-submit guard on invoice ──────────────────────
+    # Guarded: a fresh DB built from the full migration chain already creates
+    # this constraint via f3c4a8d72516; this fixup must not re-add it.
     op.execute("""
-        ALTER TABLE transaction_log
-        ADD CONSTRAINT uq_txn_sender_invoice
-        UNIQUE (from_node_id, invoice_no, invoice_date)
+        DO $$
+        BEGIN
+            IF NOT EXISTS (
+                SELECT 1 FROM pg_constraint
+                WHERE conname = 'uq_txn_sender_invoice'
+            ) THEN
+                ALTER TABLE transaction_log
+                ADD CONSTRAINT uq_txn_sender_invoice
+                UNIQUE (from_node_id, invoice_no, invoice_date);
+            END IF;
+        END $$;
     """)
 
     # ── 4. transaction_acknowledgement table ─────────────────────────────────
+    # Same idempotency story — on a fresh chain f3c4a8d72516 already created
+    # this table. Skip if present.
     op.execute("""
-        CREATE TABLE transaction_acknowledgement (
+        CREATE TABLE IF NOT EXISTS transaction_acknowledgement (
             ack_id           VARCHAR(36)             PRIMARY KEY,
             txn_id           VARCHAR(36)             NOT NULL
                                 REFERENCES transaction_log(txn_id)
@@ -78,23 +90,34 @@ def upgrade() -> None:
         )
     """)
     op.execute(
-        "CREATE INDEX ix_txn_ack_txn_id   ON transaction_acknowledgement(txn_id)"
+        "CREATE INDEX IF NOT EXISTS ix_txn_ack_txn_id "
+        "ON transaction_acknowledgement(txn_id)"
     )
     op.execute(
-        "CREATE INDEX ix_txn_ack_acted_by ON transaction_acknowledgement(acted_by_node_id)"
+        "CREATE INDEX IF NOT EXISTS ix_txn_ack_acted_by "
+        "ON transaction_acknowledgement(acted_by_node_id)"
     )
     op.execute(
-        "CREATE INDEX ix_txn_ack_acted_at ON transaction_acknowledgement(acted_at)"
+        "CREATE INDEX IF NOT EXISTS ix_txn_ack_acted_at "
+        "ON transaction_acknowledgement(acted_at)"
     )
     op.execute("""
-        CREATE UNIQUE INDEX uq_txn_ack_one_terminal
+        CREATE UNIQUE INDEX IF NOT EXISTS uq_txn_ack_one_terminal
         ON transaction_acknowledgement(txn_id)
         WHERE new_status IN ('CONFIRMED','REJECTED','CANCELLED')
     """)
     op.execute("""
-        CREATE TRIGGER trg_transaction_ack_immutable
-            BEFORE UPDATE OR DELETE ON transaction_acknowledgement
-            FOR EACH ROW EXECUTE FUNCTION fn_block_mutation()
+        DO $$
+        BEGIN
+            IF NOT EXISTS (
+                SELECT 1 FROM pg_trigger
+                WHERE tgname = 'trg_transaction_ack_immutable'
+            ) THEN
+                CREATE TRIGGER trg_transaction_ack_immutable
+                    BEFORE UPDATE OR DELETE ON transaction_acknowledgement
+                    FOR EACH ROW EXECUTE FUNCTION fn_block_mutation();
+            END IF;
+        END $$;
     """)
 
 

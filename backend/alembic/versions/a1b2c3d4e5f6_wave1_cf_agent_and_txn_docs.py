@@ -37,6 +37,41 @@ def upgrade() -> None:
         "transaction_log",
         sa.Column("eway_bill_s3_key", sa.Text, nullable=True),
     )
+    # Re-instate node_registry.created_by_node_id whose original migration
+    # (a59b763caffd) is no longer tracked. Guarded so existing DBs that already
+    # have the column don't fail.
+    op.execute("""
+        DO $$
+        BEGIN
+            IF NOT EXISTS (
+                SELECT 1 FROM information_schema.columns
+                WHERE table_name = 'node_registry'
+                AND column_name = 'created_by_node_id'
+            ) THEN
+                ALTER TABLE node_registry
+                ADD COLUMN created_by_node_id VARCHAR(50) NULL
+                REFERENCES node_registry(node_id) ON DELETE SET NULL;
+            END IF;
+        END $$;
+    """)
+    # Same story: stock_ledger.updated_at was renamed to last_updated in a
+    # since-deleted migration. Re-apply guarded.
+    op.execute("""
+        DO $$
+        BEGIN
+            IF EXISTS (
+                SELECT 1 FROM information_schema.columns
+                WHERE table_name = 'stock_ledger'
+                AND column_name = 'updated_at'
+            ) AND NOT EXISTS (
+                SELECT 1 FROM information_schema.columns
+                WHERE table_name = 'stock_ledger'
+                AND column_name = 'last_updated'
+            ) THEN
+                ALTER TABLE stock_ledger RENAME COLUMN updated_at TO last_updated;
+            END IF;
+        END $$;
+    """)
 
 
 def downgrade() -> None:
