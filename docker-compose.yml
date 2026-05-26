@@ -38,12 +38,14 @@ services:
       DATABASE_URL: postgresql+asyncpg://dcts:dcts@postgres:5432/dcts
       DEBUG: "true"
       APP_ENV: dev
-      # Use the oab_personal AWS profile (credentials mounted below)
-      AWS_PROFILE: oab_personal
+      # AWS credentials come from backend/.env (AWS_PROFILE for laptop dev,
+      # or AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY on a VPS). See .env.example.
     volumes:
       # Hot-reload: mount source so changes reflect without rebuilding
       - ./backend:/app
-      # Mount host AWS credentials so boto3 can call Cognito/S3 in dev
+      # Mount host AWS credentials so boto3 can resolve AWS_PROFILE in laptop dev.
+      # Harmless on a VPS that doesn't have ~/.aws — boto3 silently falls back
+      # to AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY from the env_file above.
       - ~/.aws:/root/.aws:ro
     command: uv run uvicorn main:app --host 0.0.0.0 --port 8000 --reload
 

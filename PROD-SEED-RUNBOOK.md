@@ -6,25 +6,30 @@ sharing the same Cognito pool as local.
 
 ## 1. AWS credentials on the VPS
 
-Without an IAM role, boto3 needs explicit keys. Add them to
-`backend/.env` on the VPS (this file is gitignored, never commit):
+Without an IAM role, boto3 needs explicit keys. Copy `backend/.env.example`
+to `backend/.env` on the VPS, then **uncomment and fill in the KEY_ID/SECRET
+block — keep AWS_PROFILE commented out**:
 
 ```
 # ── AWS
 AWS_REGION=ap-south-1
-AWS_ACCESS_KEY_ID=AKIA…              # the same key your local oab_personal uses
+
+# AWS_PROFILE=...                # leave commented on VPS
+AWS_ACCESS_KEY_ID=AKIA…          # IAM user with Cognito + S3 + CloudFront access
 AWS_SECRET_ACCESS_KEY=…
+
+# ── Cognito
 COGNITO_USER_POOL_ID=ap-south-1_jTLdId8Hv
 COGNITO_CLIENT_ID=…
 ```
 
-Then either:
-- **Recommended**: edit `docker-compose.prod.yml` and remove the
-  `~/.aws:/root/.aws:ro` mount on the backend service — it's pointless on a
-  VPS that doesn't have that file. The `AWS_ACCESS_KEY_ID` / `_SECRET_ACCESS_KEY`
-  env vars from `.env` take precedence.
-- Or leave the mount and ensure `/root/.aws/credentials` doesn't exist on the
-  VPS, so boto3 falls back to env vars.
+> **Pitfall**: do *not* leave `AWS_PROFILE=` with an empty value. Boto3 treats
+> it as "look for a profile literally named empty" and errors with
+> `ProfileNotFound`. Comment the line out entirely.
+
+The compose file already has `env_file: ./backend/.env` so those keys are
+injected into the backend container automatically. The `~/.aws` mount was
+removed from `docker-compose.prod.yml` — nothing else to wire.
 
 ## 2. Bring the stack up
 

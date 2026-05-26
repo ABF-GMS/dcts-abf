@@ -24,3 +24,8 @@
 # Node (for frontend)
 **/node_modules/
 **/.next/
+
+# DB dumps — never commit
+*.sql
+*.sql.gz
+dump*.sql*

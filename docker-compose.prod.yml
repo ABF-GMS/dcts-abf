@@ -65,10 +65,11 @@ services:
       DATABASE_URL: postgresql+asyncpg://dcts:dcts@postgres:5432/dcts
       APP_ENV: prod
       DEBUG: "false"
-    volumes:
-      # AWS credentials for Cognito/S3/CloudFront.
-      # On EC2 with an IAM role, remove this mount entirely.
-      - ~/.aws:/root/.aws:ro
+    # AWS credentials for Cognito / S3 / CloudFront come from backend/.env
+    # via the env_file directive above (AWS_ACCESS_KEY_ID + AWS_SECRET_ACCESS_KEY).
+    # See backend/.env.example for the three supported setups.
+    # If you're on EC2 with an IAM role, leave those keys blank and boto3
+    # picks the role up from instance metadata automatically.
 
   # ── Next.js frontend (port 9000) ────────────────────────────────────────────
   frontend:
