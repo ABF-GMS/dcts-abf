@@ -58,7 +58,7 @@ const baseSchema = z.object({
   contact_phone: z
     .string()
     .regex(/^[6-9][0-9]{9}$/, "Enter a valid 10-digit mobile number"),
-  additional_licenses: z.array(additionalLicenseSchema).default([]),
+  additional_licenses: z.array(additionalLicenseSchema).optional(),
 })
 
 type FormValues = z.infer<typeof baseSchema>
