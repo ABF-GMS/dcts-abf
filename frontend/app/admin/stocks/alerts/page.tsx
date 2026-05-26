@@ -3,6 +3,7 @@
 import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import Link from "next/link"
+import { useSearchParams } from "next/navigation"
 import {
   AlertOctagon, AlertTriangle, ArrowDownToLine, ArrowUpFromLine, Building2,
 } from "lucide-react"
@@ -34,8 +35,14 @@ function fmt(n: number) {
   return n.toLocaleString("en-IN")
 }
 
+const VALID_BUCKETS = new Set<string>(["STOCKOUT", "LOW", "HIGH"])
+
 export default function AdminStockAlertsPage() {
-  const [bucket, setBucket] = useState<BucketFilter>("all")
+  const searchParams = useSearchParams()
+  const urlBucket = searchParams.get("bucket") ?? ""
+  const initialBucket: BucketFilter = VALID_BUCKETS.has(urlBucket) ? (urlBucket as StockAlertBucket) : "all"
+
+  const [bucket, setBucket] = useState<BucketFilter>(initialBucket)
   const [district, setDistrict] = useState<string>("")
   const [sched, setSched] = useState<SchedFilter>("all")
 
