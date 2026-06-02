@@ -23,9 +23,13 @@
 #   SKIP_DEMO       1 = skip seed_demo.py              (default: 0)
 #   SKIP_RSYNC      1 = skip the code push step        (default: 0)
 #   ASSUME_YES      1 = don't prompt for confirmation  (default: 0)
+#   CODE_ONLY       1 = rsync + rebuild containers but
+#                       DON'T wipe DB and DON'T reseed (default: 0)
+#                       — use this for normal code pushes after a feature
 #
 # Usage:
-#   scripts/deploy.sh                       # full deploy with prompts
+#   scripts/deploy.sh                       # full deploy with prompts (wipes DB!)
+#   CODE_ONLY=1 scripts/deploy.sh           # bug-fix push, keep DB
 #   ASSUME_YES=1 scripts/deploy.sh          # CI / unattended
 #   SKIP_DEMO=1 scripts/deploy.sh           # only the test firms, no demo data
 #   SKIP_RSYNC=1 scripts/deploy.sh          # re-run remote steps without resending code
@@ -47,6 +51,10 @@ INSPECTOR_PASSWORD="${INSPECTOR_PASSWORD:-Sky@2025}"
 SKIP_DEMO="${SKIP_DEMO:-0}"
 SKIP_RSYNC="${SKIP_RSYNC:-0}"
 ASSUME_YES="${ASSUME_YES:-0}"
+# CODE_ONLY=1 keeps the postgres volume + skips all seeds; just rsyncs
+# the working tree and rebuilds the backend/frontend containers.
+# Use this for any normal code push that doesn't change the schema.
+CODE_ONLY="${CODE_ONLY:-0}"
 
 # ── Sanity ─────────────────────────────────────────────────────────────────────
 
@@ -76,17 +84,28 @@ cat <<EOF
   Admin             : $ADMIN_EMAIL
   Inspector         : $INSPECTOR_EMAIL
   Rsync code        : $([[ "$SKIP_RSYNC" == "1" ]] && echo "skip" || echo "yes")
-  Demo data         : $([[ "$SKIP_DEMO"  == "1" ]] && echo "skip" || echo "yes (~30k rows)")
+  Mode              : $([[ "$CODE_ONLY"  == "1" ]] && echo "CODE-ONLY (keep DB, no seeds)" || echo "FULL (wipe DB + reseed)")
+  Demo data         : $([[ "$SKIP_DEMO"  == "1" || "$CODE_ONLY" == "1" ]] && echo "skip" || echo "yes (~30k rows)")
 
+EOF
+
+if [[ "$CODE_ONLY" != "1" ]]; then
+  cat <<EOF
   *** THIS WILL DESTROY THE POSTGRES VOLUME ON THE TARGET HOST ***
   All existing app data, transactions, and notifications will be gone.
   Cognito user pool is NOT touched.
 
 EOF
+fi
 
 if [[ "$ASSUME_YES" != "1" ]]; then
-  read -r -p "Type 'wipe' to proceed: " confirm
-  [[ "$confirm" == "wipe" ]] || { echo "Aborted."; exit 1; }
+  if [[ "$CODE_ONLY" == "1" ]]; then
+    read -r -p "Type 'yes' to push code only (DB preserved): " confirm
+    [[ "$confirm" == "yes" ]] || { echo "Aborted."; exit 1; }
+  else
+    read -r -p "Type 'wipe' to proceed (this DESTROYS the DB): " confirm
+    [[ "$confirm" == "wipe" ]] || { echo "Aborted."; exit 1; }
+  fi
 fi
 
 # ── Stage 1: rsync code ────────────────────────────────────────────────────────
@@ -127,6 +146,7 @@ ssh -i "$SSH_KEY" -o StrictHostKeyChecking=no "$SSH_TARGET" \
    INSPECTOR_EMAIL='$INSPECTOR_EMAIL' \
    INSPECTOR_PASSWORD='$INSPECTOR_PASSWORD' \
    SKIP_DEMO='$SKIP_DEMO' \
+   CODE_ONLY='$CODE_ONLY' \
    bash -s" <<'REMOTE_SCRIPT'
 # Intentionally NOT using `set -e` — we want every seed step to attempt,
 # even if a previous one had a non-fatal hiccup. Each step's exit code is
@@ -165,8 +185,15 @@ if [[ ! -f backend/.env ]]; then
   exit 1
 fi
 
-run_step "Tearing down stack + wiping postgres volume" dc down -v || exit 1
-run_step "Building + starting stack"                    dc up -d --build || exit 1
+if [[ "$CODE_ONLY" == "1" ]]; then
+  echo
+  echo "▸ CODE-ONLY mode: keeping postgres volume, no seeds will run."
+  run_step "Rebuilding + restarting backend + frontend (DB preserved)" \
+    dc up -d --build backend frontend || exit 1
+else
+  run_step "Tearing down stack + wiping postgres volume" dc down -v || exit 1
+  run_step "Building + starting stack"                    dc up -d --build || exit 1
+fi
 
 echo
 echo "▸ Waiting for backend to come up …"
@@ -197,6 +224,29 @@ fi
 # here to avoid masking failures from the actual seed steps.
 
 failures=0
+
+if [[ "$CODE_ONLY" == "1" ]]; then
+  echo
+  echo "▸ CODE-ONLY mode: skipping all seed steps."
+  echo
+  echo "▸ Final stack status …"
+  dc ps
+  HOST_IP="$(hostname -I | awk '{print $1}')"
+  FRONTEND_PORT="$(dc port frontend 3000 2>/dev/null | awk -F: '{print $NF}' | head -1)"
+  FRONTEND_PORT="${FRONTEND_PORT:-3000}"
+  cat <<EOF
+
+═══════════════════════════════════════════════════════════════════════
+  Code-only redeploy complete. DB untouched.
+═══════════════════════════════════════════════════════════════════════
+  Backend       : http://${HOST_IP}:${BACKEND_PORT}/health
+  Frontend      : http://${HOST_IP}:${FRONTEND_PORT}
+
+  Tail logs:    docker compose -f $COMPOSE_FILE logs -f backend
+EOF
+  exit 0
+fi
+
 run_step "Seeding admin ($ADMIN_EMAIL)" \
   dc exec -T \
     -e ADMIN_EMAIL="$ADMIN_EMAIL" \
