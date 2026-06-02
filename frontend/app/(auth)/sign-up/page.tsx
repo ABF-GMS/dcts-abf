@@ -33,6 +33,7 @@ import { Separator } from "@/components/ui/separator"
 import { api, apiGet, apiPost } from "@/lib/api"
 import { INDIAN_STATES, DEFAULT_STATE } from "@/lib/states"
 import type { DistrictListResponse, GeographyDistrict, GstinVerificationStatus, NodeType } from "@/types"
+import { DOSAGE_FORMS, STRENGTH_UNITS } from "@/types"
 
 // CIN format: U17110MH2020PTC123456 (21 chars)
 const CIN_REGEX = /^[LU][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}$/
@@ -44,6 +45,23 @@ const additionalLicenseSchema = z.object({
   license_no: z.string().min(2, "License number is required"),
   license_authority: z.string().optional(),
   license_validity: z.string().optional(),
+})
+
+const formulationSkuSchema = z.object({
+  dosage_form: z.string().min(1, "Pick a dosage form"),
+  strength_value: z.string().min(1, "Strength is required"),
+  strength_unit: z.string().min(1, "Pick a unit"),
+})
+
+const formulationSchema = z.object({
+  drug_code: z.string().min(1, "Pick a molecule"),
+  xln_id: z
+    .string()
+    .min(3, "XLN ID is required")
+    .regex(/^[A-Z0-9\-/_]{3,100}$/i,
+      "Allowed: A–Z, 0–9, '-', '/', '_'; 3–100 chars."),
+  doc_expires_at: z.string().min(1, "Document expiry is required"),
+  skus: z.array(formulationSkuSchema).optional(),
 })
 
 const baseSchema = z.object({
@@ -75,6 +93,7 @@ const baseSchema = z.object({
     .regex(/[A-Z]/, "Must contain an uppercase letter")
     .regex(/[0-9]/, "Must contain a number"),
   additional_licenses: z.array(additionalLicenseSchema).optional(),
+  formulations: z.array(formulationSchema).optional(),
 })
 
 type FormValues = z.infer<typeof baseSchema>
@@ -89,7 +108,12 @@ interface PresignedUrlResponse {
 
 async function uploadDoc(
   file: File,
-  docType: "drug_license" | "gst_cert" | "cin_cert" | "additional_license"
+  docType:
+    | "drug_license"
+    | "gst_cert"
+    | "cin_cert"
+    | "additional_license"
+    | "mfr_formulation_doc"
 ): Promise<string> {
   const res = await api.post<{ success: boolean; data: PresignedUrlResponse }>(
     "/v1/firms/documents/upload-url",
@@ -211,6 +235,198 @@ function FilePicker({
   )
 }
 
+// ─── Per-molecule (formulation) row ─────────────────────────────────────────
+
+// Typed with `any` for register/control because the parent's FormValues is
+// inferred locally; pulling that type up here would create circular imports.
+// The fields are still typed via the inline `register(...)` calls.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type RhfRegister = any
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type RhfControl = any
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type RhfErrors = any
+
+function FormulationRow({
+  idx, products, file, fileError, onFileChange, onRemove,
+  register, control, formErrors,
+}: {
+  idx: number
+  products: { drug_code: string; generic_name: string; schedule_class: string }[]
+  file: File | null
+  fileError: boolean
+  onFileChange: (f: File | null) => void
+  onRemove: () => void
+  register: RhfRegister
+  control: RhfControl
+  formErrors: RhfErrors
+}) {
+  const { fields, append, remove } = useFieldArray({
+    control,
+    name: `formulations.${idx}.skus`,
+  })
+  const rowErrors = formErrors?.formulations?.[idx] ?? {}
+
+  return (
+    <div className="rounded-lg border p-4 space-y-3 bg-slate-50/40">
+      <div className="flex items-center justify-between">
+        <p className="text-sm font-medium">Molecule #{idx + 1}</p>
+        <button
+          type="button"
+          onClick={onRemove}
+          className="text-destructive hover:text-destructive/80 inline-flex items-center gap-1 text-xs"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+          Remove
+        </button>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="space-y-1.5">
+          <Label>Molecule *</Label>
+          <select
+            {...register(`formulations.${idx}.drug_code` as const)}
+            className="w-full h-9 px-3 border border-input rounded-md text-sm bg-background"
+            defaultValue=""
+          >
+            <option value="" disabled>Pick a molecule…</option>
+            {products.map((p) => (
+              <option key={p.drug_code} value={p.drug_code}>
+                {p.generic_name} · Sched {p.schedule_class}
+              </option>
+            ))}
+          </select>
+          {rowErrors.drug_code && (
+            <p className="text-xs text-destructive">{rowErrors.drug_code.message}</p>
+          )}
+        </div>
+
+        <div className="space-y-1.5">
+          <Label>XLN ID *</Label>
+          <Input
+            placeholder="e.g. FZR287-NB"
+            style={{ textTransform: "uppercase" }}
+            {...register(`formulations.${idx}.xln_id` as const)}
+          />
+          {rowErrors.xln_id && (
+            <p className="text-xs text-destructive">{rowErrors.xln_id.message}</p>
+          )}
+        </div>
+
+        <div className="space-y-1.5">
+          <Label>Document expiry *</Label>
+          <Input
+            type="date"
+            {...register(`formulations.${idx}.doc_expires_at` as const)}
+          />
+          {rowErrors.doc_expires_at && (
+            <p className="text-xs text-destructive">{rowErrors.doc_expires_at.message}</p>
+          )}
+        </div>
+
+        <div className="space-y-1.5 sm:col-span-1">
+          <Label>Drug document *</Label>
+          <FilePicker
+            hint="Upload the XLN approval certificate (PDF / image)"
+            file={file}
+            hasError={fileError}
+            onChange={onFileChange}
+          />
+          {fileError && (
+            <p className="text-xs text-destructive">
+              Drug document is required for this molecule
+            </p>
+          )}
+        </div>
+
+        <div className="sm:col-span-2 space-y-2 pt-2 border-t border-slate-200/70">
+          <div className="flex items-center justify-between">
+            <Label className="text-xs uppercase tracking-wide text-muted-foreground">
+              SKUs (dosage + strength)
+            </Label>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() =>
+                append({ dosage_form: "TABLET", strength_value: "", strength_unit: "MG" })
+              }
+              className="h-7 px-2 text-xs"
+            >
+              <Plus className="h-3 w-3 mr-1" />
+              Add SKU
+            </Button>
+          </div>
+          {fields.length === 0 ? (
+            <p className="text-xs text-muted-foreground">
+              No SKUs yet — you can also add them later.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {fields.map((sku, sIdx) => (
+                <div
+                  key={sku.id}
+                  className="grid grid-cols-12 gap-2 items-end"
+                >
+                  <div className="col-span-4">
+                    <Label className="text-[11px]">Dosage form</Label>
+                    <select
+                      {...register(
+                        `formulations.${idx}.skus.${sIdx}.dosage_form` as const,
+                      )}
+                      className="w-full h-9 px-2 border border-input rounded-md text-xs bg-background"
+                    >
+                      {DOSAGE_FORMS.map((d) => (
+                        <option key={d} value={d}>{d}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="col-span-4">
+                    <Label className="text-[11px]">Strength</Label>
+                    <Input
+                      type="number"
+                      step="0.0001"
+                      min={0}
+                      className="h-9 text-xs"
+                      {...register(
+                        `formulations.${idx}.skus.${sIdx}.strength_value` as const,
+                      )}
+                    />
+                  </div>
+                  <div className="col-span-3">
+                    <Label className="text-[11px]">Unit</Label>
+                    <select
+                      {...register(
+                        `formulations.${idx}.skus.${sIdx}.strength_unit` as const,
+                      )}
+                      className="w-full h-9 px-2 border border-input rounded-md text-xs bg-background"
+                    >
+                      {STRENGTH_UNITS.map((u) => (
+                        <option key={u} value={u}>{u}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="col-span-1">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => remove(sIdx)}
+                      className="h-9 w-9 p-0 text-destructive"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 // ─── Main page ────────────────────────────────────────────────────────────────
 
 export default function SignUpPage() {
@@ -226,14 +442,25 @@ export default function SignUpPage() {
   const [licenseFileErrors, setLicenseFileErrors] = useState<boolean[]>([])
   const [gstinCheck, setGstinCheck] = useState<GstinCheckState>({ state: "idle" })
   const [districts, setDistricts] = useState<GeographyDistrict[]>([])
+  const [products, setProducts] = useState<
+    { drug_code: string; generic_name: string; schedule_class: string }[]
+  >([])
+  const [formulationFiles, setFormulationFiles] = useState<(File | null)[]>([])
+  const [formulationFileErrors, setFormulationFileErrors] = useState<boolean[]>([])
 
   useEffect(() => {
     apiGet<DistrictListResponse>("/v1/geography/districts?state=Punjab")
       .then((res) => setDistricts(res.items))
       .catch(() => setDistricts([]))
+    apiGet<{ drug_code: string; generic_name: string; schedule_class: string }[]>(
+      "/v1/products",
+    )
+      .then(setProducts)
+      .catch(() => setProducts([]))
   }, [])
 
   const isCF = nodeType === "CF_AGENT"
+  const isMfr = nodeType === "MANUFACTURER"
 
   const {
     register,
@@ -243,13 +470,31 @@ export default function SignUpPage() {
     formState: { errors },
   } = useForm<FormValues>({
     resolver: zodResolver(baseSchema),
-    defaultValues: { additional_licenses: [], state: DEFAULT_STATE },
+    defaultValues: { additional_licenses: [], formulations: [], state: DEFAULT_STATE },
   })
 
   const { fields, append, remove } = useFieldArray({
     control,
     name: "additional_licenses",
   })
+
+  const {
+    fields: formulationFields,
+    append: appendFormulation,
+    remove: removeFormulation,
+  } = useFieldArray({ control, name: "formulations" })
+
+  const addFormulation = () => {
+    appendFormulation({ drug_code: "", xln_id: "", doc_expires_at: "", skus: [] })
+    setFormulationFiles((s) => [...s, null])
+    setFormulationFileErrors((s) => [...s, false])
+  }
+
+  const dropFormulation = (idx: number) => {
+    removeFormulation(idx)
+    setFormulationFiles((s) => s.filter((_, i) => i !== idx))
+    setFormulationFileErrors((s) => s.filter((_, i) => i !== idx))
+  }
 
   const addLicense = () => {
     append({ title: "", license_no: "", license_authority: "", license_validity: "" })
@@ -278,18 +523,39 @@ export default function SignUpPage() {
     )
     setLicenseFileErrors(fileErrors)
 
-    if (missingDrug || missingGst || missingCin || fileErrors.some(Boolean)) return
+    const formulationFileErrs = isMfr
+      ? (values.formulations ?? []).map((_, i) => !formulationFiles[i])
+      : []
+    setFormulationFileErrors(formulationFileErrs)
+
+    if (
+      missingDrug ||
+      missingGst ||
+      missingCin ||
+      fileErrors.some(Boolean) ||
+      formulationFileErrs.some(Boolean)
+    )
+      return
 
     setLoading(true)
     try {
-      const [drugLicenseKey, gstCertKey, cinDocKey, ...licenseKeys] = await Promise.all([
+      const formulationsForUpload = isMfr ? (values.formulations ?? []) : []
+      const [
+        drugLicenseKey,
+        gstCertKey,
+        cinDocKey,
+        ...rest
+      ] = await Promise.all([
         uploadDoc(drugLicenseFile, "drug_license"),
         uploadDoc(gstCertFile, "gst_cert"),
         uploadDoc(cinDocFile as File, "cin_cert"),
-        ...licenseFiles.map((f) =>
-          uploadDoc(f as File, "additional_license"),
-        ),
+        ...licenseFiles.map((f) => uploadDoc(f as File, "additional_license")),
+        ...formulationFiles
+          .slice(0, formulationsForUpload.length)
+          .map((f) => uploadDoc(f as File, "mfr_formulation_doc")),
       ])
+      const licenseKeys = rest.slice(0, licenseFiles.length)
+      const formulationKeys = rest.slice(licenseFiles.length)
 
       const additional_licenses = (values.additional_licenses ?? []).map(
         (lic, i) => ({
@@ -301,6 +567,20 @@ export default function SignUpPage() {
         }),
       )
 
+      const formulations = formulationsForUpload.map((f, i) => ({
+        drug_code: f.drug_code,
+        xln_id: f.xln_id.toUpperCase(),
+        doc_s3_key: formulationKeys[i],
+        doc_expires_at: f.doc_expires_at,
+        skus: (f.skus ?? [])
+          .filter((s) => s.dosage_form && s.strength_value && s.strength_unit)
+          .map((s) => ({
+            dosage_form: s.dosage_form,
+            strength_value: s.strength_value,
+            strength_unit: s.strength_unit,
+          })),
+      }))
+
       await apiPost("/v1/firms/register", {
         ...values,
         node_type: nodeType,
@@ -308,6 +588,7 @@ export default function SignUpPage() {
         gst_cert_doc: gstCertKey,
         cin_doc_s3_key: cinDocKey,
         additional_licenses,
+        formulations,
       })
 
       toast.success("Registration submitted! Sign in to track your application.")
@@ -420,7 +701,7 @@ export default function SignUpPage() {
             <span className="font-semibold">DCTS Registration</span>
           </div>
           <Badge variant="secondary">
-            {isCF ? "C&F Agent" : "Manufacturer"}
+            {isCF ? "C&F Agent" : isMfr ? "Manufacturer" : "Wholesaler"}
           </Badge>
         </div>
 
@@ -652,6 +933,62 @@ export default function SignUpPage() {
                 </div>
               </CardContent>
             </Card>
+
+            {/* Molecules manufactured (MFR-only) */}
+            {isMfr && (
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-base">Molecules you manufacture</CardTitle>
+                  <CardDescription>
+                    Optional. For each controlled molecule, upload the drug document
+                    (XLN approval certificate) and list its SKUs. You can also add these later
+                    from the dashboard.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  {formulationFields.length === 0 && (
+                    <p className="text-sm text-muted-foreground">
+                      No molecules added yet.
+                    </p>
+                  )}
+
+                  {formulationFields.map((field, idx) => (
+                    <FormulationRow
+                      key={field.id}
+                      idx={idx}
+                      products={products}
+                      file={formulationFiles[idx] ?? null}
+                      fileError={formulationFileErrors[idx]}
+                      onFileChange={(f) => {
+                        setFormulationFiles((s) => {
+                          const copy = [...s]; copy[idx] = f; return copy
+                        })
+                        if (f) {
+                          setFormulationFileErrors((s) => {
+                            const copy = [...s]; copy[idx] = false; return copy
+                          })
+                        }
+                      }}
+                      onRemove={() => dropFormulation(idx)}
+                      register={register}
+                      control={control}
+                      formErrors={errors}
+                    />
+                  ))}
+
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={addFormulation}
+                    className="w-full"
+                  >
+                    <Plus className="mr-2 h-4 w-4" />
+                    Add a molecule
+                  </Button>
+                </CardContent>
+              </Card>
+            )}
 
             {/* Additional licenses */}
             <Card>
