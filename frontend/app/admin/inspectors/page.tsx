@@ -2,15 +2,16 @@
 
 import { useEffect, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { ShieldCheck, Plus, Trash2, Pencil, Copy, X } from "lucide-react"
+import { ShieldCheck, Plus, Trash2, Pencil, Copy, X, MapPin } from "lucide-react"
 import { toast } from "sonner"
-import { apiGet, apiPost, apiPatch, apiDelete } from "@/lib/api"
+import { apiGet, apiPost, apiPatch, apiPut, apiDelete } from "@/lib/api"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import type {
   AdminCreateInspectorRequest,
   AdminCreateInspectorResponse,
+  AdminInspectorDistrictsResponse,
   AdminInspectorItem,
   AdminInspectorListResponse,
   DistrictListResponse,
@@ -29,6 +30,7 @@ export default function AdminInspectorsPage() {
   const [showCreate, setShowCreate] = useState(false)
   const [credentials, setCredentials] = useState<AdminCreateInspectorResponse | null>(null)
   const [reassigning, setReassigning] = useState<AdminInspectorItem | null>(null)
+  const [managing, setManaging] = useState<AdminInspectorItem | null>(null)
 
   const districtsQ = useQuery({
     queryKey: ["geo", "districts", "Punjab"],
@@ -43,10 +45,19 @@ export default function AdminInspectorsPage() {
   })
 
   const districts: GeographyDistrict[] = districtsQ.data?.items ?? []
+  // A district is "used" if ANY inspector currently covers it.
   const usedDistrictIds = new Set(
-    (inspectorsQ.data?.items ?? []).map((i) => i.district_id),
+    (inspectorsQ.data?.items ?? []).flatMap((i) =>
+      (i.districts?.length ? i.districts.map((d) => d.district_id) : [i.district_id]),
+    ),
   )
   const availableDistricts = districts.filter((d) => !usedDistrictIds.has(d.district_id))
+  const districtOwners = new Map<string, AdminInspectorItem>()
+  for (const i of inspectorsQ.data?.items ?? []) {
+    for (const d of i.districts?.length ? i.districts : [{ district_id: i.district_id, name: i.district }]) {
+      districtOwners.set(d.district_id, i)
+    }
+  }
 
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["admin", "inspectors"] })
@@ -75,8 +86,9 @@ export default function AdminInspectorsPage() {
           <div>
             <h1 className="text-xl font-semibold text-gray-900">Inspectors</h1>
             <p className="text-sm text-gray-500">
-              One inspector per district. Inspectors review firm registrations, license
-              renewals and destruction requests within their assigned district.
+              Each district has at most one inspector, but one inspector can cover
+              multiple districts. They review firm registrations, license renewals and
+              destruction requests within the districts assigned to them.
             </p>
           </div>
         </div>
@@ -93,7 +105,7 @@ export default function AdminInspectorsPage() {
         <table className="w-full text-sm">
           <thead className="bg-gray-50 border-b border-gray-200 text-left text-xs uppercase text-gray-500">
             <tr>
-              <th className="px-4 py-3">District</th>
+              <th className="px-4 py-3">Districts</th>
               <th className="px-4 py-3">Inspector</th>
               <th className="px-4 py-3">Email</th>
               <th className="px-4 py-3">Phone</th>
@@ -110,37 +122,67 @@ export default function AdminInspectorsPage() {
                 No inspectors yet. Add one to start routing district-level reviews.
               </td></tr>
             )}
-            {inspectorsQ.data?.items.map((i) => (
-              <tr key={i.node_id} className="hover:bg-gray-50">
-                <td className="px-4 py-3 font-medium text-gray-900">{i.district}</td>
-                <td className="px-4 py-3">
-                  <div className="text-gray-900">{i.trade_name}</div>
-                  <div className="text-xs text-gray-500">{i.contact_name}</div>
-                </td>
-                <td className="px-4 py-3 text-gray-600">{i.contact_email}</td>
-                <td className="px-4 py-3 text-gray-600">{i.contact_phone}</td>
-                <td className="px-4 py-3 font-mono text-xs text-gray-500">{i.ufid}</td>
-                <td className="px-4 py-3 text-right space-x-1">
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => setReassigning(i)}
-                    title="Reassign district"
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="text-red-600 hover:text-red-700 hover:bg-red-50"
-                    onClick={() => handleDelete(i.node_id, i.trade_name)}
-                    title="Delete inspector"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </Button>
-                </td>
-              </tr>
-            ))}
+            {inspectorsQ.data?.items.map((i) => {
+              const coveredDistricts = i.districts?.length
+                ? i.districts
+                : [{ district_id: i.district_id, name: i.district }]
+              return (
+                <tr key={i.node_id} className="hover:bg-gray-50">
+                  <td className="px-4 py-3">
+                    <div className="flex flex-wrap gap-1 max-w-md">
+                      {coveredDistricts.map((d) => (
+                        <span
+                          key={d.district_id}
+                          className={
+                            d.district_id === i.district_id
+                              ? "inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs bg-violet-100 text-violet-800 font-medium"
+                              : "inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs bg-gray-100 text-gray-700"
+                          }
+                          title={d.district_id === i.district_id ? "Primary district" : undefined}
+                        >
+                          {d.district_id === i.district_id && <MapPin className="h-3 w-3" />}
+                          {d.name}
+                        </span>
+                      ))}
+                    </div>
+                  </td>
+                  <td className="px-4 py-3">
+                    <div className="text-gray-900">{i.trade_name}</div>
+                    <div className="text-xs text-gray-500">{i.contact_name}</div>
+                  </td>
+                  <td className="px-4 py-3 text-gray-600">{i.contact_email}</td>
+                  <td className="px-4 py-3 text-gray-600">{i.contact_phone}</td>
+                  <td className="px-4 py-3 font-mono text-xs text-gray-500">{i.ufid}</td>
+                  <td className="px-4 py-3 text-right space-x-1">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setManaging(i)}
+                      title="Manage districts"
+                    >
+                      <MapPin className="h-3.5 w-3.5" />
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setReassigning(i)}
+                      title="Change primary district"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="text-red-600 hover:text-red-700 hover:bg-red-50"
+                      onClick={() => handleDelete(i.node_id, i.trade_name)}
+                      title="Delete inspector"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
+                  </td>
+                </tr>
+              )
+            })}
           </tbody>
         </table>
       </div>
@@ -167,7 +209,11 @@ export default function AdminInspectorsPage() {
       {reassigning && (
         <ReassignModal
           inspector={reassigning}
-          districts={districts.filter((d) => !usedDistrictIds.has(d.district_id) || d.district_id === reassigning.district_id)}
+          districts={districts.filter(
+            (d) =>
+              !districtOwners.has(d.district_id) ||
+              districtOwners.get(d.district_id)?.node_id === reassigning.node_id,
+          )}
           onClose={() => setReassigning(null)}
           onSaved={() => {
             setReassigning(null)
@@ -175,6 +221,141 @@ export default function AdminInspectorsPage() {
           }}
         />
       )}
+
+      {managing && (
+        <ManageDistrictsModal
+          inspector={managing}
+          allDistricts={districts}
+          districtOwners={districtOwners}
+          onClose={() => setManaging(null)}
+          onSaved={() => {
+            setManaging(null)
+            refresh()
+          }}
+        />
+      )}
+    </div>
+  )
+}
+
+// ── Manage districts modal ─────────────────────────────────────────────────
+
+function ManageDistrictsModal({
+  inspector, allDistricts, districtOwners, onClose, onSaved,
+}: {
+  inspector: AdminInspectorItem
+  allDistricts: GeographyDistrict[]
+  districtOwners: Map<string, AdminInspectorItem>
+  onClose: () => void
+  onSaved: () => void
+}) {
+  const initial = new Set(
+    (inspector.districts?.length
+      ? inspector.districts
+      : [{ district_id: inspector.district_id }]
+    ).map((d) => d.district_id),
+  )
+  const [selected, setSelected] = useState<Set<string>>(initial)
+  const [busy, setBusy] = useState(false)
+
+  const toggle = (id: string) => {
+    setSelected((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (busy) return
+    if (!selected.has(inspector.district_id)) {
+      toast.error(
+        "The primary district must stay selected. Use 'Change primary' to move it first.",
+      )
+      return
+    }
+    setBusy(true)
+    try {
+      await apiPut<AdminInspectorDistrictsResponse>(
+        `/v1/admin/inspectors/${inspector.node_id}/districts`,
+        { district_ids: Array.from(selected) },
+      )
+      toast.success("Districts updated")
+      onSaved()
+    } catch (err) {
+      toast.error(extractError(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+      <form
+        onSubmit={submit}
+        className="bg-white rounded-lg w-full max-w-lg max-h-[90vh] overflow-y-auto"
+      >
+        <div className="px-6 py-4 border-b border-gray-200 flex items-center justify-between">
+          <div>
+            <h2 className="text-lg font-semibold">Manage districts</h2>
+            <p className="text-xs text-gray-500 mt-0.5">
+              {inspector.trade_name} · primary: {inspector.district}
+            </p>
+          </div>
+          <button type="button" onClick={onClose} className="text-gray-400 hover:text-gray-600">
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+        <div className="px-6 py-4">
+          <p className="text-xs text-gray-500 mb-3">
+            Pick every district this inspector should cover. Greyed-out rows are already
+            assigned to another inspector — each district may only be held by one.
+          </p>
+          <div className="space-y-1 max-h-[50vh] overflow-y-auto pr-1">
+            {allDistricts.map((d) => {
+              const owner = districtOwners.get(d.district_id)
+              const ownedByOther = owner && owner.node_id !== inspector.node_id
+              const isPrimary = d.district_id === inspector.district_id
+              return (
+                <label
+                  key={d.district_id}
+                  className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded text-sm ${
+                    ownedByOther ? "opacity-50 cursor-not-allowed" : "cursor-pointer hover:bg-gray-50"
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={selected.has(d.district_id)}
+                      disabled={ownedByOther}
+                      onChange={() => toggle(d.district_id)}
+                    />
+                    <span>{d.name}</span>
+                    {isPrimary && (
+                      <span className="text-[10px] uppercase font-medium text-violet-700 px-1.5 py-0.5 rounded bg-violet-50">
+                        Primary
+                      </span>
+                    )}
+                  </span>
+                  {ownedByOther && (
+                    <span className="text-[11px] text-gray-500 truncate max-w-[40%]">
+                      {owner!.trade_name}
+                    </span>
+                  )}
+                </label>
+              )
+            })}
+          </div>
+        </div>
+        <div className="px-6 py-4 border-t border-gray-100 flex justify-end gap-2">
+          <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button type="submit" disabled={busy || selected.size === 0}>
+            {busy ? "Saving…" : "Save"}
+          </Button>
+        </div>
+      </form>
     </div>
   )
 }

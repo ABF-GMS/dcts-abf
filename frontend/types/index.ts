@@ -272,6 +272,11 @@ export interface DistrictListResponse {
 
 // ─── Admin inspector accounts ──────────────────────────────────────────────
 
+export interface InspectorDistrictBrief {
+  district_id: string
+  name: string
+}
+
 export interface AdminInspectorItem {
   node_id: string
   ufid: string | null
@@ -281,11 +286,19 @@ export interface AdminInspectorItem {
   contact_name: string
   contact_email: string
   contact_phone: string
+  /** Primary / home district (matches the office address). */
   district: string
   district_id: string
   state: string
+  /** Full set of districts this inspector covers. */
+  districts: InspectorDistrictBrief[]
   created_at: string
   approved_at: string | null
+}
+
+export interface AdminInspectorDistrictsResponse {
+  node_id: string
+  districts: InspectorDistrictBrief[]
 }
 
 export interface AdminInspectorListResponse {
