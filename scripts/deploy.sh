@@ -128,11 +128,31 @@ ssh -i "$SSH_KEY" -o StrictHostKeyChecking=no "$SSH_TARGET" \
    INSPECTOR_PASSWORD='$INSPECTOR_PASSWORD' \
    SKIP_DEMO='$SKIP_DEMO' \
    bash -s" <<'REMOTE_SCRIPT'
-set -euo pipefail
+# Intentionally NOT using `set -e` — we want every seed step to attempt,
+# even if a previous one had a non-fatal hiccup. Each step's exit code is
+# captured + reported explicitly so failures are obvious.
+set -uo pipefail
 
 cd "$REMOTE_DIR"
 
 dc() { docker compose -f "$COMPOSE_FILE" "$@"; }
+
+# Wrapper that prints a clear ✓ / ✗ marker after each step.
+run_step() {
+  local label="$1"; shift
+  echo
+  echo "──────────────────────────────────────────────────────────────────"
+  echo "▸ $label"
+  echo "──────────────────────────────────────────────────────────────────"
+  if "$@"; then
+    echo "✓ $label — done"
+    return 0
+  else
+    local rc=$?
+    echo "✗ $label — FAILED (exit $rc)" >&2
+    return $rc
+  fi
+}
 
 # 1) Verify backend/.env exists — Cognito + S3 creds live there.
 if [[ ! -f backend/.env ]]; then
@@ -140,14 +160,8 @@ if [[ ! -f backend/.env ]]; then
   exit 1
 fi
 
-echo "▸ Tearing down stack + wiping postgres volume …"
-dc down -v
-echo "✓ Volumes destroyed"
-
-echo
-echo "▸ Building + starting stack …"
-dc up -d --build
-echo "✓ Stack started"
+run_step "Tearing down stack + wiping postgres volume" dc down -v || exit 1
+run_step "Building + starting stack"                    dc up -d --build || exit 1
 
 echo
 echo "▸ Waiting for backend to come up …"
@@ -157,57 +171,50 @@ echo "▸ Waiting for backend to come up …"
 BACKEND_PORT="$(dc port backend 8000 2>/dev/null | awk -F: '{print $NF}' | head -1)"
 BACKEND_PORT="${BACKEND_PORT:-8000}"
 echo "  backend mapped to host port $BACKEND_PORT"
+backend_ready=0
 for i in $(seq 1 60); do
-  # /health is always on; /docs is gated by DEBUG=true and 404s in prod.
   if curl -sf "http://localhost:$BACKEND_PORT/health" > /dev/null 2>&1; then
     echo "✓ Backend ready"
+    backend_ready=1
     break
-  fi
-  if [[ $i -eq 60 ]]; then
-    echo "✗ Backend did not become ready in 120s" >&2
-    dc logs --tail=80 backend >&2
-    exit 1
   fi
   sleep 2
 done
+if [[ "$backend_ready" -ne 1 ]]; then
+  echo "✗ Backend did not become ready in 120s" >&2
+  dc logs --tail=80 backend >&2
+  exit 1
+fi
 
-echo
-echo "▸ Verifying alembic is at head …"
-# The 'migrate' service already runs `alembic upgrade head` during `up -d`
-# (it's a depends_on with condition: service_completed_successfully on
-# backend). We re-run here as a belt-and-suspenders no-op so the deploy
-# is self-contained even when someone runs it against an older compose
-# file without the migrate service.
-dc exec -T backend uv run alembic upgrade head
-echo "✓ Migrations at head"
+# NOTE: the `migrate` service in docker-compose.prod.yml already ran
+# `alembic upgrade head` (as a depends_on with
+# condition: service_completed_successfully). We skip a redundant exec
+# here to avoid masking failures from the actual seed steps.
 
-echo
-echo "▸ Seeding admin ($ADMIN_EMAIL) …"
-dc exec -T \
-  -e ADMIN_EMAIL="$ADMIN_EMAIL" \
-  -e ADMIN_PASSWORD="$ADMIN_PASSWORD" \
-  -e ADMIN_NAME="System Administrator" \
-  backend uv run python seed_admin.py
-echo "✓ Admin seeded"
+failures=0
+run_step "Seeding admin ($ADMIN_EMAIL)" \
+  dc exec -T \
+    -e ADMIN_EMAIL="$ADMIN_EMAIL" \
+    -e ADMIN_PASSWORD="$ADMIN_PASSWORD" \
+    -e ADMIN_NAME="System Administrator" \
+    backend uv run python seed_admin.py \
+  || failures=$((failures + 1))
 
-echo
-echo "▸ Seeding inspector ($INSPECTOR_EMAIL) + multi-district link …"
-dc exec -T backend uv run python scripts/seed_inspector.py \
-  --email "$INSPECTOR_EMAIL" \
-  --password "$INSPECTOR_PASSWORD" \
-  --name "Drug Inspector"
-echo "✓ Inspector seeded"
+run_step "Seeding inspector ($INSPECTOR_EMAIL) + multi-district link" \
+  dc exec -T backend uv run python scripts/seed_inspector.py \
+    --email "$INSPECTOR_EMAIL" \
+    --password "$INSPECTOR_PASSWORD" \
+    --name "Drug Inspector" \
+  || failures=$((failures + 1))
 
-echo
-echo "▸ Seeding test firms (MFRs, C&F agents, Wholesaler) …"
-dc exec -T backend uv run python scripts/seed_test_firms.py
-echo "✓ Test firms seeded"
+run_step "Seeding test firms (MFRs, C&F agents, Wholesaler)" \
+  dc exec -T backend uv run python scripts/seed_test_firms.py \
+  || failures=$((failures + 1))
 
 if [[ "$SKIP_DEMO" != "1" ]]; then
-  echo
-  echo "▸ Seeding demo data (~30k rows + wholesalers + partnerships) …"
-  dc exec -T backend uv run python scripts/seed_demo.py --yes
-  echo "✓ Demo data seeded"
+  run_step "Seeding demo data (~30k rows + wholesalers + partnerships, ~3 min)" \
+    dc exec -T backend uv run python scripts/seed_demo.py --yes \
+    || failures=$((failures + 1))
 else
   echo
   echo "▸ Skipping demo data (SKIP_DEMO=1)"
@@ -225,7 +232,7 @@ HOST_IP="$(hostname -I | awk '{print $1}')"
 cat <<EOF
 
 ═══════════════════════════════════════════════════════════════════════
-  Deployment complete.
+  Deployment complete. (seed failures so far: ${failures})
 ═══════════════════════════════════════════════════════════════════════
   Backend       : http://${HOST_IP}:${BACKEND_PORT}/health
   Frontend      : http://${HOST_IP}:${FRONTEND_PORT}
@@ -241,6 +248,11 @@ cat <<EOF
 
   Tail logs:    docker compose -f $COMPOSE_FILE logs -f backend
 EOF
+
+# Bubble seed failures up to the outer script so the laptop side
+# also returns non-zero. Stack-up failures already short-circuited
+# above; this is for the seed steps.
+exit "$failures"
 REMOTE_SCRIPT
 
 echo
