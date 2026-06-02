@@ -1,13 +1,17 @@
 import re
 from datetime import date, datetime
 
+from decimal import Decimal
+
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
 from models.enums import (
     DocVerificationStatusEnum,
+    DosageFormEnum,
     GstinVerificationStatusEnum,
     NodeStatusEnum,
     NodeTypeEnum,
+    StrengthUnitEnum,
 )
 
 PHONE_RE = re.compile(r"^[6-9][0-9]{9}$")
@@ -118,6 +122,15 @@ class FirmBaseRequest(BaseModel):
         description="Additional licenses (FSSAI, Narcotics, etc.) with title + proof",
     )
 
+    formulations: list["FormulationDraftInput"] = Field(
+        default_factory=list,
+        description=(
+            "Manufacturer-only. One entry per controlled molecule the MFR makes, "
+            "each carrying its own drug document. Optional — can be left empty and "
+            "added later from the dashboard."
+        ),
+    )
+
     @field_validator("node_type")
     @classmethod
     def only_onboarding_roles(cls, v: NodeTypeEnum) -> NodeTypeEnum:
@@ -182,6 +195,52 @@ class FirmBaseRequest(BaseModel):
                 "Upload the Certificate of Incorporation issued by MCA."
             )
         return self
+
+    @model_validator(mode="after")
+    def formulations_only_for_manufacturer(self) -> "FirmBaseRequest":
+        if self.formulations and self.node_type != NodeTypeEnum.MANUFACTURER:
+            raise ValueError(
+                "Per-molecule drug documents can only be declared by manufacturers."
+            )
+        return self
+
+
+# ── Formulation draft (per-molecule doc at registration) ─────────────────────
+
+# XLN format mirrors the one in schemas/manufacturer_formulations.py — duplicated
+# here to avoid an import cycle. Allowed: A–Z, 0–9, '-', '/', '_'; 3–100 chars.
+_XLN_RE = re.compile(r"^[A-Z0-9\-/_]{3,100}$")
+
+
+class FormulationSkuDraft(BaseModel):
+    """A (dosage, strength) variant declared under a formulation at sign-up."""
+    dosage_form: DosageFormEnum
+    strength_value: Decimal = Field(gt=Decimal("0"), max_digits=12, decimal_places=4)
+    strength_unit: StrengthUnitEnum
+
+
+class FormulationDraftInput(BaseModel):
+    """One per-molecule entry: drug + XLN + doc + expiry + SKUs."""
+    drug_code: str = Field(min_length=1, max_length=20)
+    xln_id: str = Field(min_length=3, max_length=100,
+                        description="XLN-issued reference number on the approval certificate")
+    doc_s3_key: str = Field(min_length=1, max_length=500,
+                            description="S3 key of the drug document for this molecule")
+    doc_expires_at: date
+    skus: list[FormulationSkuDraft] = Field(
+        default_factory=list,
+        description="Optional list of (dosage, strength) variants under this molecule",
+    )
+
+    @field_validator("xln_id")
+    @classmethod
+    def _xln(cls, v: str) -> str:
+        v = v.strip().upper()
+        if not _XLN_RE.match(v):
+            raise ValueError(
+                "Invalid XLN ID. Allowed: A–Z, 0–9, '-', '/', '_'; 3–100 chars."
+            )
+        return v
 
 
 # ── Self-registration (firm-initiated) ───────────────────────────────────────

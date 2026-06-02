@@ -19,9 +19,13 @@ from models.enums import (
 )
 from models.firm_license import FirmLicense
 from models.geography_district import GeographyDistrict
+from models.manufacturer_molecule_approval import ManufacturerMoleculeApproval
+from models.manufacturer_sku import ManufacturerSku
 from models.node_registry import NodeRegistry
+from models.product_master import ProductMaster
 from schemas.firms import (
     FirmLicenseInput,
+    FormulationDraftInput,
     FirmReapplyRequest,
     FirmReapplyResponse,
     FirmRegisterRequest,
@@ -107,6 +111,80 @@ def generate_temp_password(length: int = 12) -> str:
             return pwd
 
 
+async def _validate_and_build_formulation_rows(
+    db: AsyncSession,
+    mfr_node_id: str,
+    drafts: list[FormulationDraftInput],
+) -> list[ManufacturerMoleculeApproval]:
+    """
+    Build PENDING ManufacturerMoleculeApproval (+ ManufacturerSku) rows for the
+    formulation drafts attached to a registration payload.
+
+    Raises ValueError on duplicate drug_code in the request, unknown drug_code
+    (not in product_master), or duplicate XLN id (already claimed by another firm).
+    The caller adds the returned rows to the session.
+    """
+    if not drafts:
+        return []
+
+    # 1) No duplicate molecules within the same submission.
+    seen_drugs: set[str] = set()
+    seen_xln: set[str] = set()
+    for d in drafts:
+        if d.drug_code in seen_drugs:
+            raise ValueError(
+                f"Duplicate molecule '{d.drug_code}' in submission — declare each molecule once."
+            )
+        seen_drugs.add(d.drug_code)
+        if d.xln_id in seen_xln:
+            raise ValueError(
+                f"Duplicate XLN ID '{d.xln_id}' in submission — each molecule needs its own XLN."
+            )
+        seen_xln.add(d.xln_id)
+
+    # 2) Every drug_code must exist in product_master.
+    existing_drugs = (await db.execute(
+        select(ProductMaster.drug_code).where(ProductMaster.drug_code.in_(seen_drugs))
+    )).scalars().all()
+    missing = seen_drugs - set(existing_drugs)
+    if missing:
+        raise ValueError(
+            f"Unknown drug code(s): {', '.join(sorted(missing))}"
+        )
+
+    # 3) Reject XLNs that another firm already owns.
+    taken = (await db.execute(
+        select(ManufacturerMoleculeApproval.xln_id).where(
+            ManufacturerMoleculeApproval.xln_id.in_(seen_xln)
+        )
+    )).scalars().all()
+    if taken:
+        raise ValueError(
+            f"XLN ID already in use: {', '.join(sorted(taken))}"
+        )
+
+    rows: list[ManufacturerMoleculeApproval] = []
+    for d in drafts:
+        approval_id = str(ulid.new())
+        rows.append(ManufacturerMoleculeApproval(
+            approval_id=approval_id,
+            mfr_node_id=mfr_node_id,
+            drug_code=d.drug_code,
+            xln_id=d.xln_id,
+            doc_s3_key=d.doc_s3_key,
+            doc_expires_at=d.doc_expires_at,
+        ))
+        for sku in d.skus:
+            db.add(ManufacturerSku(
+                sku_id=str(ulid.new()),
+                approval_id=approval_id,
+                dosage_form=sku.dosage_form,
+                strength_value=sku.strength_value,
+                strength_unit=sku.strength_unit,
+            ))
+    return rows
+
+
 def _new_license_rows(
     node_id: str, items: list[FirmLicenseInput]
 ) -> list[FirmLicense]:
@@ -176,6 +254,17 @@ class FirmService:
 
         for row in _new_license_rows(node_id, payload.additional_licenses):
             self._db.add(row)
+
+        # Per-molecule drug docs (manufacturers only — validated at the
+        # schema layer). Each draft becomes a PENDING ManufacturerMoleculeApproval
+        # plus any declared SKUs; inspectors review them after firm approval.
+        formulation_rows = await _validate_and_build_formulation_rows(
+            self._db, node_id, payload.formulations
+        )
+        for row in formulation_rows:
+            self._db.add(row)
+        if formulation_rows:
+            await self._db.flush()
 
         # admin_create_user needs a throwaway credential; the permanent
         # password is set immediately after using payload.password.

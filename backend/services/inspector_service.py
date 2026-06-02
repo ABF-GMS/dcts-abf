@@ -44,6 +44,7 @@ from schemas.inspector import (
 from services.cognito_service import CognitoService
 from services.firm_service import (
     _new_license_rows,
+    _validate_and_build_formulation_rows,
     generate_temp_password,
     generate_ufid,
     resolve_district,
@@ -280,6 +281,17 @@ class InspectorService:
             self._db.add(row)
         for row in _new_premise_photo_rows(node_id, payload.premise_photos):
             self._db.add(row)
+
+        # Per-molecule drug docs (manufacturers only). Inspector-/admin-initiated
+        # firms are APPROVED immediately so these approvals also start PENDING
+        # and go through the normal molecule-approval review flow.
+        formulation_rows = await _validate_and_build_formulation_rows(
+            self._db, node_id, payload.formulations
+        )
+        for row in formulation_rows:
+            self._db.add(row)
+        if formulation_rows:
+            await self._db.flush()
 
         temp = generate_temp_password()
         cognito_sub = self._cognito.admin_create_user(
