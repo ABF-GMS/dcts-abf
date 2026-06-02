@@ -2,6 +2,7 @@
 
 import { useState } from "react"
 import Link from "next/link"
+import { useSearchParams } from "next/navigation"
 import { useQuery } from "@tanstack/react-query"
 import { ArrowLeftRight, RefreshCw, ChevronLeft, ChevronRight, ExternalLink } from "lucide-react"
 
@@ -64,11 +65,34 @@ function Chip({
   )
 }
 
+function isDirectionFilter(v: string | null): v is DirectionFilter {
+  return v === "ALL" || v === "inbound" || v === "outbound"
+}
+function isStatusFilter(v: string | null): v is StatusFilter {
+  return v !== null && (STATUS_OPTIONS as readonly string[]).includes(v)
+}
+function isTypeFilter(v: string | null): v is TypeFilter {
+  return v !== null && (TYPE_OPTIONS as readonly string[]).includes(v)
+}
+
 export default function FirmTransactionsPage() {
   const { profile } = useAuthStore()
-  const [direction, setDirection] = useState<DirectionFilter>("ALL")
-  const [status, setStatus] = useState<StatusFilter>("ALL")
-  const [txnType, setTxnType] = useState<TypeFilter>("ALL")
+  const searchParams = useSearchParams()
+  const initialDirection = (() => {
+    const d = searchParams.get("direction")
+    return isDirectionFilter(d) ? d : "ALL"
+  })()
+  const initialStatus = (() => {
+    const s = searchParams.get("status")
+    return isStatusFilter(s) ? (s as StatusFilter) : "ALL"
+  })()
+  const initialType = (() => {
+    const t = searchParams.get("txn_type")
+    return isTypeFilter(t) ? (t as TypeFilter) : "ALL"
+  })()
+  const [direction, setDirection] = useState<DirectionFilter>(initialDirection)
+  const [status, setStatus] = useState<StatusFilter>(initialStatus)
+  const [txnType, setTxnType] = useState<TypeFilter>(initialType)
   const [offset, setOffset] = useState(0)
 
   const queryKey = ["firm-transactions", direction, status, txnType, offset]

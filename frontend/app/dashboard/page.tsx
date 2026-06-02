@@ -151,16 +151,17 @@ function StatusBanner({ status, rejectionReason }: { status: NodeStatus; rejecti
 }
 
 function KpiTile({
-  label, value, sub, Icon, accent,
+  label, value, sub, Icon, accent, href,
 }: {
   label: string
   value: string | number
   sub?: React.ReactNode
   Icon: typeof Package
   accent: string
+  href?: string
 }) {
-  return (
-    <Card>
+  const body = (
+    <Card className={href ? "transition-colors hover:bg-slate-50 cursor-pointer" : undefined}>
       <CardContent className="p-4 flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-xs text-muted-foreground truncate">{label}</p>
@@ -173,6 +174,7 @@ function KpiTile({
       </CardContent>
     </Card>
   )
+  return href ? <Link href={href} className="block">{body}</Link> : body
 }
 
 function pctDelta(curr: number, prev: number): string {
@@ -264,6 +266,7 @@ function DashboardOverview({ profile }: { profile: FirmProfile }) {
           accent: data.pending.outbound_acks > 0
             ? "bg-red-100 text-red-700"
             : "bg-slate-100 text-slate-700",
+          href: "/dashboard/transactions?status=INITIATED&direction=outbound",
         },
         {
           label: "Dispatched (7d)",
@@ -302,6 +305,7 @@ function DashboardOverview({ profile }: { profile: FirmProfile }) {
           accent: data.pending.inbound_acks > 0
             ? "bg-red-100 text-red-700"
             : "bg-slate-100 text-slate-700",
+          href: "/dashboard/transactions?status=INITIATED&direction=inbound",
         },
         {
           label: "Stock on hand",
@@ -426,6 +430,7 @@ function DashboardOverview({ profile }: { profile: FirmProfile }) {
             sub={t.sub}
             Icon={t.Icon}
             accent={t.accent}
+            href={t.href}
           />
         ))}
       </div>
