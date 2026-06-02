@@ -138,13 +138,18 @@ cd "$REMOTE_DIR"
 dc() { docker compose -f "$COMPOSE_FILE" "$@"; }
 
 # Wrapper that prints a clear ✓ / ✗ marker after each step.
+#
+# IMPORTANT: stdin is redirected to /dev/null so that `docker compose
+# exec -T` (and any subprocess it spawns) cannot consume the surrounding
+# heredoc. Without this, the very first `dc exec` swallows the rest of
+# the deploy script and every subsequent step silently vanishes.
 run_step() {
   local label="$1"; shift
   echo
   echo "──────────────────────────────────────────────────────────────────"
   echo "▸ $label"
   echo "──────────────────────────────────────────────────────────────────"
-  if "$@"; then
+  if "$@" </dev/null; then
     echo "✓ $label — done"
     return 0
   else
