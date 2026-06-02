@@ -70,7 +70,7 @@ class FirmPremisePhotoResponse(BaseModel):
 class FirmBaseRequest(BaseModel):
     """Fields common to both self-registration and inspector-created registration."""
 
-    node_type: NodeTypeEnum = Field(description="MANUFACTURER or CF_AGENT")
+    node_type: NodeTypeEnum = Field(description="MANUFACTURER, CF_AGENT, or WHOLESALER")
 
     trade_name: str = Field(min_length=2, max_length=255)
     legal_name: str = Field(min_length=2, max_length=255)
@@ -121,7 +121,11 @@ class FirmBaseRequest(BaseModel):
     @field_validator("node_type")
     @classmethod
     def only_onboarding_roles(cls, v: NodeTypeEnum) -> NodeTypeEnum:
-        allowed = {NodeTypeEnum.MANUFACTURER, NodeTypeEnum.CF_AGENT}
+        allowed = {
+            NodeTypeEnum.MANUFACTURER,
+            NodeTypeEnum.CF_AGENT,
+            NodeTypeEnum.WHOLESALER,
+        }
         if v not in allowed:
             raise ValueError(
                 f"Registration only available for: {', '.join(r.value for r in allowed)}"

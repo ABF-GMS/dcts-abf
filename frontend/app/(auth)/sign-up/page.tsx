@@ -13,6 +13,7 @@ import {
   Shield,
   Building2,
   Truck,
+  Warehouse,
   Upload,
   Check,
   CheckCircle2,
@@ -338,7 +339,7 @@ export default function SignUpPage() {
             </p>
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <button
               type="button"
               onClick={() => { setNodeType("MANUFACTURER"); setStep(2) }}
@@ -364,6 +365,20 @@ export default function SignUpPage() {
               <div className="text-center">
                 <p className="font-medium text-sm">C&amp;F Agent</p>
                 <p className="text-xs text-muted-foreground mt-0.5">Carrying &amp; forwarding agent</p>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => { setNodeType("WHOLESALER"); setStep(2) }}
+              className="flex flex-col items-center gap-3 border rounded-xl p-6 hover:border-slate-900 hover:bg-white transition-all group"
+            >
+              <div className="w-10 h-10 rounded-lg bg-slate-100 group-hover:bg-slate-900 flex items-center justify-center transition-colors">
+                <Warehouse className="w-5 h-5 text-slate-600 group-hover:text-white transition-colors" />
+              </div>
+              <div className="text-center">
+                <p className="font-medium text-sm">Wholesaler</p>
+                <p className="text-xs text-muted-foreground mt-0.5">Pharma wholesaler / distributor</p>
               </div>
             </button>
           </div>

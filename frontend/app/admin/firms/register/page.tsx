@@ -22,7 +22,7 @@ import type { DistrictListResponse, GeographyDistrict } from "@/types"
 // ─── Schema ───────────────────────────────────────────────────────────────────
 
 const schema = z.object({
-  node_type: z.enum(["MANUFACTURER", "CF_AGENT"]),
+  node_type: z.enum(["MANUFACTURER", "CF_AGENT", "WHOLESALER"]),
   trade_name: z.string().min(2, "Required"),
   legal_name: z.string().min(2, "Required"),
   license_no: z.string().min(3, "Required"),
@@ -263,10 +263,12 @@ export default function InspectorRegisterPage() {
           <Card>
             <CardHeader><CardTitle className="text-base">Firm type</CardTitle></CardHeader>
             <CardContent className="flex gap-3">
-              {(["MANUFACTURER", "CF_AGENT"] as const).map((t) => (
+              {(["MANUFACTURER", "CF_AGENT", "WHOLESALER"] as const).map((t) => (
                 <label key={t} className="flex items-center gap-2 cursor-pointer">
                   <input type="radio" value={t} {...register("node_type")} className="accent-slate-900" />
-                  <span className="text-sm font-medium">{t === "MANUFACTURER" ? "Manufacturer" : "C&F Agent"}</span>
+                  <span className="text-sm font-medium">
+                    {t === "MANUFACTURER" ? "Manufacturer" : t === "CF_AGENT" ? "C&F Agent" : "Wholesaler"}
+                  </span>
                 </label>
               ))}
             </CardContent>

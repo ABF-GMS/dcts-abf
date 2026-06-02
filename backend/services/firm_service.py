@@ -36,6 +36,7 @@ logger = logging.getLogger(__name__)
 _UFID_PREFIX: dict[NodeTypeEnum, str] = {
     NodeTypeEnum.MANUFACTURER: "MFR",
     NodeTypeEnum.CF_AGENT: "CNF",
+    NodeTypeEnum.WHOLESALER: "WHL",
     NodeTypeEnum.INSPECTOR: "INS",
 }
 

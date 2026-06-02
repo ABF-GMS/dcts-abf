@@ -1,4 +1,9 @@
-export type NodeType = "MANUFACTURER" | "CF_AGENT" | "INSPECTOR" | "ADMIN"
+export type NodeType =
+  | "MANUFACTURER"
+  | "CF_AGENT"
+  | "WHOLESALER"
+  | "INSPECTOR"
+  | "ADMIN"
 export type NodeStatus = "PENDING" | "APPROVED" | "REJECTED" | "SUSPENDED"
 
 export type DocVerificationStatus =

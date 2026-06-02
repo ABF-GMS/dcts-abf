@@ -91,7 +91,7 @@ async def get_dashboard(
     db: AsyncSession = Depends(get_db),
 ):
     # Enrolled counts — firms only (ADMIN / INSPECTOR are not "firms").
-    _FIRM_TYPES = [NodeTypeEnum.MANUFACTURER, NodeTypeEnum.CF_AGENT]
+    _FIRM_TYPES = [NodeTypeEnum.MANUFACTURER, NodeTypeEnum.CF_AGENT, NodeTypeEnum.WHOLESALER]
 
     by_type_rows = (await db.execute(
         select(NodeRegistry.node_type, func.count().label("cnt"))
@@ -178,7 +178,7 @@ async def get_dashboard(
             func.sum(case((NodeRegistry.state == "Punjab", 1), else_=0)).label("punjab"),
             func.sum(case((NodeRegistry.state != "Punjab", 1), else_=0)).label("other"),
         )
-        .where(NodeRegistry.node_type.in_([NodeTypeEnum.MANUFACTURER, NodeTypeEnum.CF_AGENT]))
+        .where(NodeRegistry.node_type.in_([NodeTypeEnum.MANUFACTURER, NodeTypeEnum.CF_AGENT, NodeTypeEnum.WHOLESALER]))
         .group_by(NodeRegistry.node_type)
     )).all()
     geo_by_type: dict[str, dict[str, int]] = {
@@ -206,7 +206,7 @@ async def get_dashboard(
         select(func.count()).select_from(NodeRegistry)
         .where(
             NodeRegistry.status == NodeStatusEnum.PENDING,
-            NodeRegistry.node_type.in_([NodeTypeEnum.MANUFACTURER, NodeTypeEnum.CF_AGENT]),
+            NodeRegistry.node_type.in_([NodeTypeEnum.MANUFACTURER, NodeTypeEnum.CF_AGENT, NodeTypeEnum.WHOLESALER]),
         )
     )).scalar_one()
 
@@ -228,7 +228,7 @@ async def get_dashboard(
     licenses_expiring_30d = (await db.execute(
         select(func.count()).select_from(NodeRegistry)
         .where(
-            NodeRegistry.node_type.in_([NodeTypeEnum.MANUFACTURER, NodeTypeEnum.CF_AGENT]),
+            NodeRegistry.node_type.in_([NodeTypeEnum.MANUFACTURER, NodeTypeEnum.CF_AGENT, NodeTypeEnum.WHOLESALER]),
             NodeRegistry.license_validity >= today,
             NodeRegistry.license_validity <= today + timedelta(days=LICENSE_EXPIRY_WARN_DAYS),
         )
@@ -255,7 +255,7 @@ async def get_dashboard(
     firms_with_bad_docs = (await db.execute(
         select(func.count()).select_from(NodeRegistry)
         .where(
-            NodeRegistry.node_type.in_([NodeTypeEnum.MANUFACTURER, NodeTypeEnum.CF_AGENT]),
+            NodeRegistry.node_type.in_([NodeTypeEnum.MANUFACTURER, NodeTypeEnum.CF_AGENT, NodeTypeEnum.WHOLESALER]),
             (NodeRegistry.drug_license_verification_status == DocVerificationStatusEnum.MISMATCH)
             | (NodeRegistry.gst_cert_verification_status == DocVerificationStatusEnum.MISMATCH),
         )
@@ -531,7 +531,7 @@ async def admin_search(
             NodeRegistry.state,
         )
         .where(
-            NodeRegistry.node_type.in_([NodeTypeEnum.MANUFACTURER, NodeTypeEnum.CF_AGENT]),
+            NodeRegistry.node_type.in_([NodeTypeEnum.MANUFACTURER, NodeTypeEnum.CF_AGENT, NodeTypeEnum.WHOLESALER]),
             (NodeRegistry.trade_name.ilike(like))
             | (NodeRegistry.legal_name.ilike(like))
             | (NodeRegistry.ufid.ilike(like))
@@ -630,11 +630,11 @@ async def list_nodes(
 ):
     # "Firms" excludes ADMIN / INSPECTOR — those are platform users, not firms.
     q = select(NodeRegistry).where(
-        NodeRegistry.node_type.in_([NodeTypeEnum.MANUFACTURER, NodeTypeEnum.CF_AGENT])
+        NodeRegistry.node_type.in_([NodeTypeEnum.MANUFACTURER, NodeTypeEnum.CF_AGENT, NodeTypeEnum.WHOLESALER])
     )
     if status_filter:
         q = q.where(NodeRegistry.status == status_filter)
-    if type_filter and type_filter in (NodeTypeEnum.MANUFACTURER, NodeTypeEnum.CF_AGENT):
+    if type_filter and type_filter in (NodeTypeEnum.MANUFACTURER, NodeTypeEnum.CF_AGENT, NodeTypeEnum.WHOLESALER):
         q = q.where(NodeRegistry.node_type == type_filter)
     if region == "punjab":
         q = q.where(NodeRegistry.state == "Punjab")
