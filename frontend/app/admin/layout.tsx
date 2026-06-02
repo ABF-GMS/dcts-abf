@@ -10,6 +10,7 @@ import {
   Pill,
   Trash2,
   MapPin,
+  KeyRound,
   LogOut,
   ChevronLeft,
   ChevronRight,
@@ -162,6 +163,14 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           {!collapsed && (
             <p className="px-3 text-[11px] text-gray-400 truncate">{profile.contact_email}</p>
           )}
+          <Link
+            href="/change-password"
+            title={collapsed ? "Change password" : undefined}
+            className={`flex items-center gap-2.5 px-3 py-2 rounded-md text-sm font-medium text-gray-600 hover:bg-gray-100 hover:text-gray-900 ${collapsed ? "justify-center" : ""}`}
+          >
+            <KeyRound className="h-4 w-4 shrink-0" />
+            {!collapsed && <span className="truncate">Change password</span>}
+          </Link>
           <Button
             variant="ghost"
             size="sm"

@@ -6,12 +6,15 @@ POST /v1/auth/refresh        Exchange refresh token → new access + id tokens
 POST /v1/auth/confirm-email  Confirm email with Cognito verification code
 POST /v1/auth/forgot-password        Trigger password reset email
 POST /v1/auth/reset-password         Complete password reset
+POST /v1/auth/change-password        Authenticated password change
 """
 import logging
 
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from schemas.auth import (
+    ChangePasswordRequest,
     ConfirmEmailRequest,
     ForgotPasswordRequest,
     RefreshRequest,
@@ -25,6 +28,8 @@ from services.cognito_service import get_cognito_service
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 logger = logging.getLogger(__name__)
+
+_bearer = HTTPBearer(auto_error=False)
 
 
 @router.post(
@@ -148,3 +153,49 @@ async def reset_password(body: ResetPasswordRequest):
         ) from exc
 
     return ApiResponse.ok({"message": "Password reset successfully. You can now sign in."})
+
+
+@router.post(
+    "/change-password",
+    response_model=ApiResponse[dict],
+    summary="Change password",
+    description="Change password for the currently signed-in user. Requires a valid access token.",
+)
+async def change_password(
+    body: ChangePasswordRequest,
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
+):
+    if credentials is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={"code": "MISSING_TOKEN", "message": "Authorization header required"},
+        )
+    if body.current_password == body.new_password:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "code": "SAME_PASSWORD",
+                "message": "New password must be different from current password",
+            },
+        )
+
+    cognito = get_cognito_service()
+    try:
+        cognito.change_password(
+            access_token=credentials.credentials,
+            previous_password=body.current_password,
+            proposed_password=body.new_password,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "CHANGE_PASSWORD_FAILED", "message": str(exc)},
+        ) from exc
+    except RuntimeError as exc:
+        logger.exception("Change password runtime error")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"code": "AUTH_SERVICE_ERROR", "message": str(exc)},
+        ) from exc
+
+    return ApiResponse.ok({"message": "Password changed successfully."})

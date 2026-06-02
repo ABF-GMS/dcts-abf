@@ -183,6 +183,33 @@ class CognitoService:
             logger.exception("admin_delete_user failed for %s", email)
             raise RuntimeError("Failed to delete authentication account") from exc
 
+    # ── Change password (authenticated) ───────────────────────────────────────
+
+    def change_password(
+        self, access_token: str, previous_password: str, proposed_password: str
+    ) -> None:
+        """Change password for the currently signed-in user (Cognito ChangePassword)."""
+        try:
+            self._client.change_password(
+                AccessToken=access_token,
+                PreviousPassword=previous_password,
+                ProposedPassword=proposed_password,
+            )
+        except ClientError as exc:
+            error_code = exc.response["Error"]["Code"]
+            if error_code == "NotAuthorizedException":
+                raise ValueError("Current password is incorrect") from exc
+            if error_code == "InvalidPasswordException":
+                raise ValueError(
+                    "New password does not meet the password policy"
+                ) from exc
+            if error_code == "LimitExceededException":
+                raise ValueError(
+                    "Too many attempts. Please try again later."
+                ) from exc
+            logger.exception("Cognito change_password failed")
+            raise RuntimeError("Password change failed") from exc
+
     # ── Email confirmation ────────────────────────────────────────────────────
 
     def confirm_sign_up(self, email: str, code: str) -> None:
