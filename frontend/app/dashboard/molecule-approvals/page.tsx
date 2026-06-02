@@ -368,7 +368,7 @@ function CreateModal({
             />
           </div>
           <div>
-            <Label>Proof document (PDF or image)</Label>
+            <Label>Drug document for this formulation (PDF or image)</Label>
             <div className="flex items-center gap-2">
               <input
                 ref={fileRef}
@@ -381,6 +381,10 @@ function CreateModal({
               </Button>
               {file && <span className="text-xs text-gray-600 truncate">{file.name}</span>}
             </div>
+            <p className="text-xs text-gray-500 mt-1">
+              Upload the schedule-specific approval / endorsement that authorises you for
+              this particular molecule. Inspectors review this alongside the formulation.
+            </p>
           </div>
         </div>
         <div className="px-6 py-4 border-t border-gray-100 flex justify-end gap-2">
@@ -449,7 +453,7 @@ function ReuploadModal({
               onChange={(e) => setDocExpires(e.target.value)} />
           </div>
           <div>
-            <Label>Fresh document</Label>
+            <Label>Fresh drug document for this formulation</Label>
             <div className="flex items-center gap-2">
               <input
                 ref={fileRef} type="file" accept="application/pdf,image/*" className="hidden"

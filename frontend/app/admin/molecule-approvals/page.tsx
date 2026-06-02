@@ -159,10 +159,16 @@ export default function InspectorMoleculeApprovalsPage() {
                         <Badge className={STATUS_COLOR[row.status]}>{row.status}</Badge>
                       </div>
                     </td>
-                    <td className="px-4 py-3 text-right space-x-1">
-                      <Button size="sm" variant="ghost"
-                        onClick={() => viewDoc(row.doc_s3_key)} title="View document">
+                    <td className="px-4 py-3 text-right space-x-1 whitespace-nowrap">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="gap-1"
+                        onClick={() => viewDoc(row.doc_s3_key)}
+                        title="Open the drug document filed for this formulation"
+                      >
                         <FileText className="h-3.5 w-3.5" />
+                        View document
                       </Button>
                       <Button size="sm" onClick={() => setReviewing(row)}>Review</Button>
                     </td>
@@ -170,18 +176,53 @@ export default function InspectorMoleculeApprovalsPage() {
                   {open && (
                     <tr key={`${row.approval_id}-skus`} className="bg-gray-50/50">
                       <td></td>
-                      <td colSpan={7} className="px-4 py-3 text-xs text-gray-700">
-                        {row.skus.length === 0 ? (
-                          <span className="text-gray-500">No SKUs yet.</span>
-                        ) : (
-                          <div className="space-y-1">
-                            {row.skus.map((s) => (
-                              <div key={s.sku_id}>
-                                {s.dosage_form} · {s.strength_value} {s.strength_unit}
+                      <td colSpan={7} className="px-4 py-4">
+                        <div className="rounded-md border border-gray-200 bg-white p-3 space-y-2">
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <div className="text-xs uppercase text-gray-500 tracking-wide">
+                                Drug document for this formulation
                               </div>
-                            ))}
+                              <div className="text-sm font-medium text-gray-900 mt-0.5 truncate">
+                                {row.generic_name ?? row.drug_code}
+                                {row.schedule_class && (
+                                  <span className="ml-2 text-xs font-normal text-gray-500">
+                                    Schedule {row.schedule_class}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-gray-500">
+                                XLN {row.xln_id} · expires{" "}
+                                {new Date(row.doc_expires_at).toLocaleDateString("en-IN")}
+                              </div>
+                            </div>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="gap-1 shrink-0"
+                              onClick={() => viewDoc(row.doc_s3_key)}
+                            >
+                              <FileText className="h-3.5 w-3.5" />
+                              Open document
+                            </Button>
                           </div>
-                        )}
+                          <div className="pt-2 border-t border-gray-100">
+                            <div className="text-xs uppercase text-gray-500 tracking-wide mb-1">
+                              SKUs covered by this document
+                            </div>
+                            {row.skus.length === 0 ? (
+                              <p className="text-xs text-gray-500">No SKUs declared yet.</p>
+                            ) : (
+                              <ul className="text-xs text-gray-700 space-y-0.5">
+                                {row.skus.map((s) => (
+                                  <li key={s.sku_id}>
+                                    {s.dosage_form} · {s.strength_value} {s.strength_unit}
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
+                        </div>
                       </td>
                     </tr>
                   )}
