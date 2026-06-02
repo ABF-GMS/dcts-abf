@@ -172,9 +172,14 @@ for i in $(seq 1 60); do
 done
 
 echo
-echo "▸ Applying alembic migrations …"
+echo "▸ Verifying alembic is at head …"
+# The 'migrate' service already runs `alembic upgrade head` during `up -d`
+# (it's a depends_on with condition: service_completed_successfully on
+# backend). We re-run here as a belt-and-suspenders no-op so the deploy
+# is self-contained even when someone runs it against an older compose
+# file without the migrate service.
 dc exec -T backend uv run alembic upgrade head
-echo "✓ Migrations applied"
+echo "✓ Migrations at head"
 
 echo
 echo "▸ Seeding admin ($ADMIN_EMAIL) …"
@@ -212,13 +217,18 @@ echo
 echo "▸ Final stack status …"
 dc ps
 
+# Resolve the frontend's host-side port for the summary message.
+FRONTEND_PORT="$(dc port frontend 3000 2>/dev/null | awk -F: '{print $NF}' | head -1)"
+FRONTEND_PORT="${FRONTEND_PORT:-3000}"
+HOST_IP="$(hostname -I | awk '{print $1}')"
+
 cat <<EOF
 
 ═══════════════════════════════════════════════════════════════════════
   Deployment complete.
 ═══════════════════════════════════════════════════════════════════════
-  Backend       : http://$(hostname -I | awk '{print $1}'):${BACKEND_PORT}/health
-  Frontend      : http://$(hostname -I | awk '{print $1}'):3000
+  Backend       : http://${HOST_IP}:${BACKEND_PORT}/health
+  Frontend      : http://${HOST_IP}:${FRONTEND_PORT}
 
   Sign in with any of:
     admin@dcts.gov.in              · Sky@2025  (admin)
