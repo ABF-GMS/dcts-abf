@@ -29,6 +29,7 @@ from .stock_ledger import StockLedger
 from .stock_destruction import StockDestruction
 from .license_renewal import LicenseRenewalRequest
 from .geography_district import GeographyDistrict
+from .inspector_district import InspectorDistrict
 from .notification import Notification
 from .audit_log import AuditLog
 
@@ -62,6 +63,7 @@ __all__ = [
     "StockDestruction",
     "LicenseRenewalRequest",
     "GeographyDistrict",
+    "InspectorDistrict",
     "Notification",
     "NotificationKindEnum",
     "AuditLog",
