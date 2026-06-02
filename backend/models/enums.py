@@ -20,6 +20,13 @@ class NodeStatusEnum(str, enum.Enum):
     SUSPENDED   = "SUSPENDED"
 
 
+class CfWholesalerLinkStatusEnum(str, enum.Enum):
+    """Lifecycle of a C&F ↔ Wholesaler partnership link."""
+    PENDING     = "PENDING"   # Request initiated, awaiting counterparty
+    APPROVED    = "APPROVED"  # Both sides linked
+    REJECTED    = "REJECTED"  # Counterparty declined the request
+
+
 class ScheduleClassEnum(str, enum.Enum):
     H   = "H"
     H1  = "H1"

@@ -30,6 +30,8 @@ from .stock_destruction import StockDestruction
 from .license_renewal import LicenseRenewalRequest
 from .geography_district import GeographyDistrict
 from .inspector_district import InspectorDistrict
+from .cf_wholesaler_link import CfWholesalerLink
+from .enums import CfWholesalerLinkStatusEnum
 from .notification import Notification
 from .audit_log import AuditLog
 
@@ -64,6 +66,8 @@ __all__ = [
     "LicenseRenewalRequest",
     "GeographyDistrict",
     "InspectorDistrict",
+    "CfWholesalerLink",
+    "CfWholesalerLinkStatusEnum",
     "Notification",
     "NotificationKindEnum",
     "AuditLog",
