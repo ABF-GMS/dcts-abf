@@ -26,7 +26,32 @@ sys.path.insert(0, ".")   # ensure backend/ is on path when run from backend/
 from core.config import get_settings
 from models.enums import NodeStatusEnum, NodeTypeEnum
 from models.geography_district import GeographyDistrict
+from models.inspector_district import InspectorDistrict
 from models.node_registry import NodeRegistry
+
+
+async def _ensure_district_link(
+    db: AsyncSession, *, inspector_node_id: str, district_id: str
+) -> None:
+    """Idempotently pin an inspector to a district. Each district may be held
+    by at most one inspector (PK on district_id); collisions are reported."""
+    existing = (await db.execute(
+        select(InspectorDistrict).where(InspectorDistrict.district_id == district_id)
+    )).scalar_one_or_none()
+    if existing is None:
+        db.add(InspectorDistrict(
+            district_id=district_id,
+            inspector_node_id=inspector_node_id,
+        ))
+        await db.flush()
+        print(f"✓ inspector_district row linked: district={district_id}")
+        return
+    if existing.inspector_node_id == inspector_node_id:
+        return  # already correct
+    print(
+        f"⚠ District {district_id} is currently held by a different inspector "
+        f"({existing.inspector_node_id}). Skipping link — reassign via admin UI."
+    )
 
 
 def parse_args() -> argparse.Namespace:
@@ -101,6 +126,15 @@ async def seed(email: str, password: str, name: str) -> None:
                 existing.cognito_sub = cognito_sub
                 await db.commit()
             print(f"⚠ Inspector DB row already exists: {existing.node_id}")
+            # Make sure the multi-district join row exists for this inspector's
+            # primary district. Without this, all district-scoped gates return
+            # empty for upgraded environments where the inspector predates the
+            # join-table migration's backfill (or was created by an older script).
+            await _ensure_district_link(
+                db,
+                inspector_node_id=existing.node_id,
+                district_id=existing.district_id,
+            )
         else:
             # district_id is NOT NULL since the Phase-1 FK migration.
             ludhiana = (await db.execute(
@@ -135,6 +169,16 @@ async def seed(email: str, password: str, name: str) -> None:
                 approved_at=datetime.now(UTC),
             )
             db.add(node)
+            await db.flush()
+            # Pin the inspector to their primary district in the multi-district
+            # join table. Every district gate (firms, renewals, destruction,
+            # molecule approvals) reads from this table — without it the
+            # inspector's dashboard would be empty.
+            await _ensure_district_link(
+                db,
+                inspector_node_id=node_id,
+                district_id=ludhiana.district_id,
+            )
             await db.commit()
             print(f"✓ Inspector DB row created: node_id={node_id}")
 

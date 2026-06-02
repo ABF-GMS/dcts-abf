@@ -102,6 +102,16 @@ TEST_FIRMS: list[TestFirm] = [
         contact_name="Owner CFA2",
         contact_phone="9990000004",
     ),
+    # ── Wholesalers ───────────────────────────────────────────────────────────
+    TestFirm(
+        email="test_whl1@gmail.com",
+        node_type=NodeTypeEnum.WHOLESALER,
+        district="Ludhiana",
+        trade_name="Test Wholesaler 1",
+        legal_name="Test Wholesale Pharma 1 Pvt Ltd",
+        contact_name="Owner WHL1",
+        contact_phone="9990000005",
+    ),
 ]
 
 
@@ -157,7 +167,11 @@ POLICE = {"Ludhiana": "Division 5", "Gurdaspur": "City Police Station", "Bathind
 
 
 def build_ufid(node_type: NodeTypeEnum, seq_seed: str) -> str:
-    prefix = "MFR" if node_type == NodeTypeEnum.MANUFACTURER else "CFA"
+    prefix = {
+        NodeTypeEnum.MANUFACTURER: "MFR",
+        NodeTypeEnum.CF_AGENT: "CFA",
+        NodeTypeEnum.WHOLESALER: "WHL",
+    }.get(node_type, "FRM")
     today = date.today()
     # Stable-ish suffix from the seq_seed string, mod 100k so it fits the demo format.
     suffix = int(seq_seed[-6:], 36) % 100_000
@@ -198,7 +212,11 @@ async def upsert_node(
 
     node_id = str(ulid.new())
     ufid = build_ufid(firm.node_type, node_id)
-    prefix = "PB-MFG" if firm.node_type == NodeTypeEnum.MANUFACTURER else "PB-CFA"
+    prefix = {
+        NodeTypeEnum.MANUFACTURER: "PB-MFG",
+        NodeTypeEnum.CF_AGENT: "PB-CFA",
+        NodeTypeEnum.WHOLESALER: "PB-WHL",
+    }.get(firm.node_type, "PB-FRM")
 
     node = NodeRegistry(
         node_id=node_id,

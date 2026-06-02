@@ -45,8 +45,10 @@ from core.config import get_settings  # noqa: E402
 
 import models  # noqa: F401,E402 — register relationships
 from models.batch_registry import BatchRegistry  # noqa: E402
+from models.cf_wholesaler_link import CfWholesalerLink  # noqa: E402
 from models.enums import (  # noqa: E402
     AckReasonCodeEnum,
+    CfWholesalerLinkStatusEnum,
     DestructionStatusEnum,
     DocVerificationStatusEnum,
     DosageFormEnum,
@@ -80,6 +82,7 @@ DEMO_BANNER_DISTRICTS = ["Ludhiana", "Gurdaspur", "Bathinda"]
 
 MFR_PER_DISTRICT = 4               # 12 total
 CFA_PER_DISTRICT = 9               # 27 total (>2x manufacturers)
+WHL_PER_DISTRICT = 2               # 6 total — exercises the partner UI
 
 TARGET_TXNS = 30_000               # spread across 365 days
 SEED_DAYS = 365
@@ -146,6 +149,11 @@ CFA_NAME_POOL = [
     "Behl & Co C&F", "Kohli Drug Agency", "Saini Distributors",
     "Dhillon Drug Carriers",
 ]
+WHL_NAME_POOL = [
+    "Ravi Wholesale Pharma", "Prime Drug Wholesalers", "Northern Pharma Hub",
+    "Trinity Wholesale Drugs", "Punjab Drug Wholesalers", "Anand Wholesale Agency",
+    "Sehgal Drug Wholesale", "Hari Pharma Wholesale", "Aastha Wholesalers",
+]
 
 # Anomaly mix for transactions
 TXN_OUTCOME_WEIGHTS = [
@@ -171,7 +179,11 @@ CANCEL_REASONS = [
 
 
 def _ufid(node_type: NodeTypeEnum, approved_at: datetime, n: int) -> str:
-    prefix = "MFR" if node_type == NodeTypeEnum.MANUFACTURER else "CFA"
+    prefix = {
+        NodeTypeEnum.MANUFACTURER: "MFR",
+        NodeTypeEnum.CF_AGENT: "CFA",       # legacy seed prefix (vs prod "CNF")
+        NodeTypeEnum.WHOLESALER: "WHL",
+    }.get(node_type, "FRM")
     return f"{prefix}-{approved_at.strftime('%Y%m%d')}-{n:05d}"
 
 
@@ -238,6 +250,13 @@ async def wipe_demo(db: AsyncSession) -> None:
     try:
         # Order matters — children before parents
         await db.execute(delete(Notification).where(Notification.node_id.in_(demo_ids)))
+        # Wholesaler partnership links — CASCADE-d by the FKs once the node
+        # rows go, but deleting explicitly keeps the demo idempotent if a
+        # cross-link was added by hand.
+        await db.execute(delete(CfWholesalerLink).where(
+            CfWholesalerLink.cf_node_id.in_(demo_ids)
+            | CfWholesalerLink.wholesaler_node_id.in_(demo_ids)
+        ))
         await db.execute(delete(TransactionAcknowledgement).where(
             TransactionAcknowledgement.acted_by_node_id.in_(demo_ids)
         ))
@@ -447,6 +466,122 @@ async def create_firms(
     await db.commit()
     print(f"  firms: {len(mfrs)} manufacturers, {len(cfas)} C&F agents")
     return mfrs, cfas
+
+
+async def create_wholesalers(
+    db: AsyncSession, admin: NodeRegistry
+) -> list[NodeRegistry]:
+    """Populate APPROVED Wholesaler firms across the demo districts.
+
+    Wholesalers don't yet participate in stock transactions (the C&F → Wholesaler
+    dispatch flow is a follow-up), but they need to exist for the partnership UI,
+    admin firm lists, and search endpoints to render meaningfully.
+    """
+    whls: list[NodeRegistry] = []
+    today = date.today()
+    seq = 0
+    name_idx = 0
+    district_ids = await _district_id_map(db)
+    SEED_RNG.shuffle(WHL_NAME_POOL)
+
+    for district in DEMO_BANNER_DISTRICTS:
+        for _ in range(WHL_PER_DISTRICT):
+            seq += 1
+            trade = WHL_NAME_POOL[name_idx % len(WHL_NAME_POOL)] + f" {district[:3].upper()}-{seq:02d}"
+            name_idx += 1
+            firm = _build_firm(
+                seq=seq,
+                node_type=NodeTypeEnum.WHOLESALER,
+                trade_name=trade,
+                district=district,
+                district_id=district_ids[district],
+                status=NodeStatusEnum.APPROVED,
+                license_validity=today + timedelta(days=SEED_RNG.randint(180, 900)),
+                license_no=f"PB-WHL-{SEED_RNG.randint(10000, 99999)}",
+                cin=f"U51900PB{SEED_RNG.randint(1990, 2024)}PTC{SEED_RNG.randint(100000, 999999)}",
+                contact_email=f"whl-{district.lower()}-{seq:02d}{DEMO_EMAIL_SUFFIX}",
+                approved_at=_backdated_dt(SEED_RNG.randint(80, 300)),
+            )
+            firm.approved_by = admin.node_id
+            db.add(firm)
+            whls.append(firm)
+
+    await db.commit()
+    print(f"  firms: {len(whls)} wholesalers")
+    return whls
+
+
+async def seed_partnerships(
+    db: AsyncSession,
+    cfas: list[NodeRegistry],
+    whls: list[NodeRegistry],
+) -> None:
+    """Create a handful of C&F ↔ Wholesaler links so the partners UI lights up.
+
+    Mix of states:
+      - One APPROVED link per district pair (most common case)
+      - A few PENDING outgoing requests (so the C&F sees a 'Sent' tab populated)
+      - One REJECTED row (for the wholesaler-side UX)
+    """
+    from collections import defaultdict
+    by_district: dict[str, list[NodeRegistry]] = defaultdict(list)
+    for n in cfas + whls:
+        by_district[n.district].append(n)
+
+    approved_n = 0
+    pending_n = 0
+    rejected_n = 0
+    now = datetime.now(UTC)
+
+    for district, nodes in by_district.items():
+        district_cfs = [n for n in nodes if n.node_type == NodeTypeEnum.CF_AGENT]
+        district_whls = [n for n in nodes if n.node_type == NodeTypeEnum.WHOLESALER]
+        if not district_cfs or not district_whls:
+            continue
+
+        # APPROVED: first two C&Fs each link with the first wholesaler.
+        for cf in district_cfs[:2]:
+            db.add(CfWholesalerLink(
+                link_id=str(ulid.new()),
+                cf_node_id=cf.node_id,
+                wholesaler_node_id=district_whls[0].node_id,
+                status=CfWholesalerLinkStatusEnum.APPROVED,
+                requested_by_node_id=cf.node_id,
+                requested_at=now - timedelta(days=SEED_RNG.randint(15, 60)),
+                responded_at=now - timedelta(days=SEED_RNG.randint(1, 14)),
+            ))
+            approved_n += 1
+
+        # PENDING outgoing from the third C&F to the second wholesaler.
+        if len(district_cfs) > 2 and len(district_whls) > 1:
+            db.add(CfWholesalerLink(
+                link_id=str(ulid.new()),
+                cf_node_id=district_cfs[2].node_id,
+                wholesaler_node_id=district_whls[1].node_id,
+                status=CfWholesalerLinkStatusEnum.PENDING,
+                requested_by_node_id=district_cfs[2].node_id,
+                requested_at=now - timedelta(days=SEED_RNG.randint(1, 7)),
+            ))
+            pending_n += 1
+
+        # REJECTED: fourth C&F got declined by the second wholesaler.
+        if len(district_cfs) > 3 and len(district_whls) > 1:
+            db.add(CfWholesalerLink(
+                link_id=str(ulid.new()),
+                cf_node_id=district_cfs[3].node_id,
+                wholesaler_node_id=district_whls[1].node_id,
+                status=CfWholesalerLinkStatusEnum.REJECTED,
+                requested_by_node_id=district_cfs[3].node_id,
+                requested_at=now - timedelta(days=SEED_RNG.randint(30, 60)),
+                responded_at=now - timedelta(days=SEED_RNG.randint(15, 29)),
+                response_note="Capacity full this quarter — please retry next month.",
+            ))
+            rejected_n += 1
+
+    await db.commit()
+    print(
+        f"  partnerships: {approved_n} approved · {pending_n} pending · {rejected_n} rejected"
+    )
 
 
 async def sprinkle_edge_case_firms(db: AsyncSession, admin: NodeRegistry) -> None:
@@ -1028,6 +1163,12 @@ async def main() -> None:
 
         print("\n[3] Firms")
         mfrs, cfas = await create_firms(db, admin)
+
+        print("\n[3b] Wholesalers")
+        whls = await create_wholesalers(db, admin)
+
+        print("\n[3c] C&F ↔ Wholesaler partnerships")
+        await seed_partnerships(db, cfas, whls)
 
         print("\n[4] Edge-case firms")
         await sprinkle_edge_case_firms(db, admin)
