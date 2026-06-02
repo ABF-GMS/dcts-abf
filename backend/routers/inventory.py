@@ -347,6 +347,45 @@ async def firm_lookup(
     return ApiResponse.ok(FirmLookupResponse.model_validate(target))
 
 
+@router.get(
+    "/firms/search",
+    response_model=ApiResponse[list[FirmLookupResponse]],
+    summary="Search approved firms by trade name / legal name / UFID (autocomplete)",
+)
+async def firm_search(
+    q: str = Query(min_length=2, max_length=80, description="Free-text query"),
+    node_type: Optional[NodeTypeEnum] = Query(
+        default=None,
+        description="Filter to a single node type (e.g. MANUFACTURER for return-to-stock)",
+    ),
+    limit: int = Query(default=10, ge=1, le=25),
+    db: AsyncSession = Depends(get_db),
+    _: NodeRegistry = Depends(require_approved),
+):
+    """
+    Case-insensitive prefix/contains search across trade name, legal name, and UFID.
+    Only APPROVED firms are returned so callers never see pending/rejected nodes.
+    """
+    pattern = f"%{q.strip()}%"
+    stmt = (
+        select(NodeRegistry)
+        .where(
+            NodeRegistry.status == NodeStatusEnum.APPROVED,
+            (
+                NodeRegistry.trade_name.ilike(pattern)
+                | NodeRegistry.legal_name.ilike(pattern)
+                | NodeRegistry.ufid.ilike(pattern)
+            ),
+        )
+        .order_by(NodeRegistry.trade_name.asc())
+        .limit(limit)
+    )
+    if node_type is not None:
+        stmt = stmt.where(NodeRegistry.node_type == node_type)
+    rows = (await db.execute(stmt)).scalars().all()
+    return ApiResponse.ok([FirmLookupResponse.model_validate(r) for r in rows])
+
+
 # ── Stock destruction (manufacturer) ─────────────────────────────────────────
 
 @router.post(

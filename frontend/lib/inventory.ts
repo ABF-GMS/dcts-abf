@@ -113,6 +113,14 @@ export const inventoryApi = {
       `/v1/inventory/firms/lookup?ufid=${encodeURIComponent(ufid)}`,
     ),
 
+  searchFirms: (q: string, nodeType?: "MANUFACTURER" | "CF_AGENT") => {
+    const params = new URLSearchParams({ q })
+    if (nodeType) params.set("node_type", nodeType)
+    return apiGet<FirmLookupSummary[]>(
+      `/v1/inventory/firms/search?${params.toString()}`,
+    )
+  },
+
   listApprovedCfAgents: () =>
     apiGet<FirmLookupSummary[]>("/v1/inventory/cf-agents"),
 }

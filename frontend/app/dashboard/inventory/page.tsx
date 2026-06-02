@@ -1635,6 +1635,7 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
     return_reason_code: "OTHER" as ReturnReasonCode,
     reason_note: "",
   })
+  const [nameQuery, setNameQuery] = useState("")
 
   const stock = useQuery<StockLedgerRow[]>({
     queryKey: ["inventory", "stock"],
@@ -1647,6 +1648,13 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
     queryFn: () => inventoryApi.lookupFirm(form.to_ufid.trim()),
     enabled: open && form.to_ufid.trim().length > 4,
     retry: false,
+  })
+
+  const nameSearch = useQuery({
+    queryKey: ["inventory", "firm-search", "MANUFACTURER", nameQuery.trim()],
+    queryFn: () => inventoryApi.searchFirms(nameQuery.trim(), "MANUFACTURER"),
+    enabled: open && nameQuery.trim().length >= 2,
+    staleTime: 30_000,
   })
 
   const submit = useMutation({
@@ -1672,6 +1680,7 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
         return_reason_code: "OTHER",
         reason_note: "",
       })
+      setNameQuery("")
       qc.invalidateQueries({ queryKey: ["inventory"] })
       refetch()
     },
@@ -1705,6 +1714,7 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
         <CardTitle className="text-base">Return stock to manufacturer</CardTitle>
       </CardHeader>
       <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="md:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-4">
         <div>
           <Label>Destination manufacturer (UFID)</Label>
           <Input
@@ -1721,6 +1731,44 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
             <p className="text-xs text-red-700 mt-1">No firm found</p>
           )}
         </div>
+        <div>
+          <Label>…or search by name</Label>
+          <div className="relative">
+            <Input
+              value={nameQuery}
+              onChange={(e) => setNameQuery(e.target.value)}
+              placeholder="Start typing manufacturer name"
+            />
+            {nameQuery.trim().length >= 2 && (nameSearch.data?.length ?? 0) > 0 && (
+              <div className="absolute z-10 mt-1 w-full max-h-56 overflow-auto rounded-md border bg-white shadow-sm">
+                {nameSearch.data!.map((f) => (
+                  <button
+                    type="button"
+                    key={f.node_id}
+                    onClick={() => {
+                      setForm({ ...form, to_ufid: f.ufid ?? "" })
+                      setNameQuery(f.trade_name)
+                    }}
+                    className="w-full text-left px-3 py-1.5 text-xs hover:bg-slate-100 flex flex-col"
+                  >
+                    <span className="font-medium truncate">{f.trade_name}</span>
+                    <span className="text-[11px] text-muted-foreground truncate">
+                      {f.ufid ?? "—"} · {f.district}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {nameQuery.trim().length >= 2 &&
+              !nameSearch.isFetching &&
+              (nameSearch.data?.length ?? 0) === 0 && (
+                <p className="text-xs text-muted-foreground mt-1">
+                  No manufacturers match “{nameQuery.trim()}”
+                </p>
+              )}
+          </div>
+        </div>
+      </div>
         <div>
           <Label>Batch (from your stock)</Label>
           <Select
