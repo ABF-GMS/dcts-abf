@@ -306,6 +306,29 @@ export interface AdminInspectorDistrictsResponse {
   districts: InspectorDistrictBrief[]
 }
 
+// ─── C&F ↔ Wholesaler partnership links ────────────────────────────────────
+
+export type CfWholesalerLinkStatus = "PENDING" | "APPROVED" | "REJECTED"
+
+export interface WholesalerLink {
+  link_id: string
+  status: CfWholesalerLinkStatus
+  direction: "incoming" | "outgoing"
+  counterparty_node_id: string
+  counterparty_ufid: string | null
+  counterparty_trade_name: string
+  counterparty_legal_name: string
+  counterparty_district: string
+  requested_at: string
+  responded_at: string | null
+  response_note: string | null
+}
+
+export interface WholesalerLinkListResponse {
+  items: WholesalerLink[]
+  total: number
+}
+
 export interface AdminInspectorListResponse {
   items: AdminInspectorItem[]
   total: number

@@ -12,6 +12,7 @@ import {
   FlaskConical,
   UserCircle,
   KeyRound,
+  Handshake,
   LogOut,
   ChevronLeft,
   ChevronRight,
@@ -124,20 +125,28 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
   const approved = profile.status === "APPROVED"
   const isMfr = profile.node_type === "MANUFACTURER"
+  const isCf = profile.node_type === "CF_AGENT"
+  const isWholesaler = profile.node_type === "WHOLESALER"
+  const isParty = isCf || isWholesaler  // C&F ↔ Wholesaler partnership eligible
 
   const allNavItems = [
-    { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard, exact: true, alwaysShow: true, mfrOnly: false },
-    { href: "/dashboard/inventory", label: "Inventory", icon: Boxes, alwaysShow: false, mfrOnly: false },
-    { href: "/dashboard/transactions", label: "Transactions", icon: ArrowLeftRight, alwaysShow: false, mfrOnly: false },
-    { href: "/dashboard/molecule-approvals", label: "My Molecule Approvals", icon: FlaskConical, alwaysShow: false, mfrOnly: true },
-    { href: "/dashboard/compliance", label: "Compliance", icon: ShieldCheck, alwaysShow: false, mfrOnly: false },
-    { href: "/dashboard/profile", label: "Profile", icon: UserCircle, alwaysShow: true, mfrOnly: false },
+    { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard, exact: true, alwaysShow: true, show: true },
+    { href: "/dashboard/inventory", label: "Inventory", icon: Boxes, alwaysShow: false, show: true },
+    { href: "/dashboard/transactions", label: "Transactions", icon: ArrowLeftRight, alwaysShow: false, show: true },
+    { href: "/dashboard/molecule-approvals", label: "My Molecule Approvals", icon: FlaskConical, alwaysShow: false, show: isMfr },
+    { href: "/dashboard/partners", label: isCf ? "Wholesaler partners" : "C&F partners", icon: Handshake, alwaysShow: false, show: isParty },
+    { href: "/dashboard/compliance", label: "Compliance", icon: ShieldCheck, alwaysShow: false, show: true },
+    { href: "/dashboard/profile", label: "Profile", icon: UserCircle, alwaysShow: true, show: true },
   ]
   const navItems = allNavItems.filter(
-    (n) => (n.alwaysShow || approved) && (!n.mfrOnly || isMfr),
+    (n) => n.show && (n.alwaysShow || approved),
   )
 
-  const roleLabel = isMfr ? "Manufacturer" : "C&F Agent"
+  const roleLabel = isMfr
+    ? "Manufacturer"
+    : isWholesaler
+      ? "Wholesaler"
+      : "C&F Agent"
 
   return (
     <div className="min-h-screen bg-slate-50 flex">
