@@ -233,11 +233,14 @@ class InspectorService:
         ufid = generate_ufid(payload.node_type)
         now = datetime.now(UTC)
         district = await resolve_district(self._db, payload.district_id)
-        # Inspectors can only create firms in their own district. Admins bypass.
-        if not _is_admin(inspector) and district.district_id != inspector.district_id:
-            raise ValueError(
-                f"You can only register firms in your assigned district ({inspector.district})."
-            )
+        # Inspectors can only create firms in a district they cover. Admins bypass.
+        if not _is_admin(inspector):
+            from services.inspector_districts import get_inspector_district_ids
+            covered = await get_inspector_district_ids(self._db, inspector.node_id)
+            if district.district_id not in covered:
+                raise ValueError(
+                    "You can only register firms in a district you are assigned to."
+                )
 
         node = NodeRegistry(
             node_id=node_id,
@@ -381,10 +384,13 @@ class InspectorService:
         node.gstin = payload.gstin
         node.address = payload.address
         _district = await resolve_district(self._db, payload.district_id)
-        if not _is_admin(inspector) and _district.district_id != inspector.district_id:
-            raise ValueError(
-                f"You can only edit firms in your assigned district ({inspector.district})."
-            )
+        if not _is_admin(inspector):
+            from services.inspector_districts import get_inspector_district_ids
+            covered = await get_inspector_district_ids(self._db, inspector.node_id)
+            if _district.district_id not in covered:
+                raise ValueError(
+                    "You can only edit firms in a district you are assigned to."
+                )
         node.district = _district.name
         node.district_id = _district.district_id
         node.state = payload.state

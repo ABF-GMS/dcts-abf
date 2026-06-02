@@ -56,6 +56,11 @@ class AdminCreateInspectorResponse(BaseModel):
     initial_password: str  # shown once — admin hands to inspector
 
 
+class InspectorDistrictBrief(BaseModel):
+    district_id: str
+    name: str
+
+
 class AdminInspectorItem(BaseModel):
     node_id: str
     ufid: str | None
@@ -65,9 +70,12 @@ class AdminInspectorItem(BaseModel):
     contact_name: str
     contact_email: str
     contact_phone: str
+    # Legacy "primary" district (still kept on node_registry for the office address).
     district: str
     district_id: str
     state: str
+    # Full set of districts this inspector covers (≥ 1 row in inspector_district).
+    districts: list[InspectorDistrictBrief] = []
     created_at: datetime
     approved_at: datetime | None = None
 
@@ -79,3 +87,13 @@ class AdminInspectorListResponse(BaseModel):
 
 class AdminReassignInspectorRequest(BaseModel):
     district_id: str = Field(min_length=1, max_length=36)
+
+
+class AdminSetInspectorDistrictsRequest(BaseModel):
+    """Replace the inspector's assigned districts with this set."""
+    district_ids: list[str] = Field(min_length=1, max_length=50)
+
+
+class AdminInspectorDistrictsResponse(BaseModel):
+    node_id: str
+    districts: list[InspectorDistrictBrief]

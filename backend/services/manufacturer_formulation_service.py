@@ -365,11 +365,15 @@ async def active_sku_options_for_mfr(
 
 # ── Reviewer (inspector + admin) ────────────────────────────────────────────
 
-def _reviewer_can_see(reviewer: NodeRegistry, mfr_district_id: str) -> bool:
+async def _reviewer_can_see(
+    db: AsyncSession, reviewer: NodeRegistry, mfr_district_id: str
+) -> bool:
     if reviewer.node_type == NodeTypeEnum.ADMIN:
         return True
     if reviewer.node_type == NodeTypeEnum.INSPECTOR:
-        return reviewer.district_id == mfr_district_id
+        from services.inspector_districts import get_inspector_district_ids
+        covered = await get_inspector_district_ids(db, reviewer.node_id)
+        return mfr_district_id in covered
     return False
 
 
@@ -387,7 +391,9 @@ async def reviewer_list(
         .order_by(ManufacturerMoleculeApproval.created_at.desc())
     )
     if reviewer.node_type == NodeTypeEnum.INSPECTOR:
-        q = q.where(NodeRegistry.district_id == reviewer.district_id)
+        from services.inspector_districts import get_inspector_district_ids
+        covered = await get_inspector_district_ids(db, reviewer.node_id)
+        q = q.where(NodeRegistry.district_id.in_(covered or {""}))
     if status:
         q = q.where(ManufacturerMoleculeApproval.status == status)
     rows = (await db.execute(q)).all()
@@ -407,7 +413,7 @@ async def reviewer_approve(
     if bundle is None:
         raise LookupError(f"Approval not found: {approval_id}")
     row, node, drug = bundle
-    if not _reviewer_can_see(reviewer, node.district_id):
+    if not await _reviewer_can_see(db, reviewer, node.district_id):
         raise PermissionError(
             f"Approval belongs to a firm outside your district ({reviewer.district})."
         )
@@ -451,7 +457,7 @@ async def reviewer_reject(
     if bundle is None:
         raise LookupError(f"Approval not found: {approval_id}")
     row, node, drug = bundle
-    if not _reviewer_can_see(reviewer, node.district_id):
+    if not await _reviewer_can_see(db, reviewer, node.district_id):
         raise PermissionError("Out of district scope.")
     if row.status != MfrFormulationStatusEnum.PENDING:
         raise ValueError(
@@ -492,7 +498,7 @@ async def reviewer_suspend(
     if bundle is None:
         raise LookupError(f"Approval not found: {approval_id}")
     row, node, drug = bundle
-    if not _reviewer_can_see(reviewer, node.district_id):
+    if not await _reviewer_can_see(db, reviewer, node.district_id):
         raise PermissionError("Out of district scope.")
     if row.status != MfrFormulationStatusEnum.ACTIVE:
         raise ValueError("Only ACTIVE approvals can be suspended.")
@@ -519,7 +525,7 @@ async def reviewer_reinstate(
     if bundle is None:
         raise LookupError(f"Approval not found: {approval_id}")
     row, node, drug = bundle
-    if not _reviewer_can_see(reviewer, node.district_id):
+    if not await _reviewer_can_see(db, reviewer, node.district_id):
         raise PermissionError("Out of district scope.")
     if row.status != MfrFormulationStatusEnum.SUSPENDED:
         raise ValueError("Only SUSPENDED approvals can be reinstated.")

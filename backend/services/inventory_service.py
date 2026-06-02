@@ -1223,8 +1223,10 @@ class InventoryService:
         if node.node_type == NodeTypeEnum.ADMIN:
             pass  # see all
         elif node.node_type == NodeTypeEnum.INSPECTOR:
+            from services.inspector_districts import get_inspector_district_ids
+            covered = await get_inspector_district_ids(self._db, node.node_id)
             q = q.join(NodeRegistry, NodeRegistry.node_id == StockDestruction.node_id).where(
-                NodeRegistry.district_id == node.district_id
+                NodeRegistry.district_id.in_(covered or {""})
             )
         else:
             q = q.where(StockDestruction.node_id == node.node_id)
@@ -1243,10 +1245,12 @@ class InventoryService:
         firm_district = (await self._db.execute(
             select(NodeRegistry.district_id).where(NodeRegistry.node_id == dr.node_id)
         )).scalar_one_or_none()
-        if firm_district != reviewer.district_id:
+        from services.inspector_districts import get_inspector_district_ids
+        covered = await get_inspector_district_ids(self._db, reviewer.node_id)
+        if firm_district not in covered:
             raise _bad(
                 "OUT_OF_DISTRICT",
-                f"This destruction belongs to a firm outside your district ({reviewer.district}).",
+                "This destruction belongs to a firm outside your assigned districts.",
                 http=status.HTTP_403_FORBIDDEN,
             )
 

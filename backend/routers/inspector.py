@@ -228,13 +228,16 @@ async def reverify_gstin(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"code": "FIRM_NOT_FOUND", "message": f"No firm with id {node_id}"},
         )
-    # District scoping — admins bypass.
-    if inspector.node_type == NodeTypeEnum.INSPECTOR and node.district_id != inspector.district_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={"code": "OUT_OF_DISTRICT",
-                    "message": f"Firm is not in your district ({inspector.district})"},
-        )
+    # District scoping — admins bypass; inspectors must own the district.
+    if inspector.node_type == NodeTypeEnum.INSPECTOR:
+        from services.inspector_districts import get_inspector_district_ids
+        covered = await get_inspector_district_ids(db, inspector.node_id)
+        if node.district_id not in covered:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={"code": "OUT_OF_DISTRICT",
+                        "message": "Firm is not in one of your assigned districts"},
+            )
 
     gstin_svc = get_gstin_service()
     verification = await gstin_svc.verify(
@@ -504,7 +507,11 @@ async def inspector_list_license_renewals(
     if status_filter:
         stmt = stmt.where(LicenseRenewalRequest.status == status_filter)
     if inspector.node_type == NodeTypeEnum.INSPECTOR:
-        stmt = stmt.where(NodeRegistry.district_id == inspector.district_id)
+        from services.inspector_districts import get_inspector_district_ids
+        covered = await get_inspector_district_ids(db, inspector.node_id)
+        # If the inspector has no districts assigned, return nothing rather
+        # than an empty IN() (which Postgres treats as false anyway).
+        stmt = stmt.where(NodeRegistry.district_id.in_(covered or {""}))
     rows = (await db.execute(stmt)).all()
     items = [_renewal_to_response(renewal, node) for renewal, node in rows]
     return ApiResponse.ok(LicenseRenewalListResponse(items=items, total=len(items)))
@@ -522,12 +529,15 @@ async def _get_renewal_in_scope(
     node = (await db.execute(
         sa_select(NodeRegistry).where(NodeRegistry.node_id == renewal.node_id)
     )).scalar_one()
-    if reviewer.node_type == NodeTypeEnum.INSPECTOR and node.district_id != reviewer.district_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={"code": "OUT_OF_DISTRICT",
-                    "message": f"Firm is not in your district ({reviewer.district})"},
-        )
+    if reviewer.node_type == NodeTypeEnum.INSPECTOR:
+        from services.inspector_districts import get_inspector_district_ids
+        covered = await get_inspector_district_ids(db, reviewer.node_id)
+        if node.district_id not in covered:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={"code": "OUT_OF_DISTRICT",
+                        "message": "Firm is not in one of your assigned districts"},
+            )
     return renewal, node
 
 

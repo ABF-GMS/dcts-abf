@@ -43,9 +43,12 @@ from schemas.common import ApiResponse
 from schemas.admin_inspectors import (
     AdminCreateInspectorRequest,
     AdminCreateInspectorResponse,
+    AdminInspectorDistrictsResponse,
     AdminInspectorItem,
     AdminInspectorListResponse,
     AdminReassignInspectorRequest,
+    AdminSetInspectorDistrictsRequest,
+    InspectorDistrictBrief,
 )
 from schemas.firms import InspectorUpdateFirmRequest
 from schemas.inspector import FirmListItem, RejectRequest
@@ -1233,11 +1236,38 @@ async def admin_list_inspectors(
     admin: NodeRegistry = _admin_dep,
     db: AsyncSession = Depends(get_db),
 ):
+    from models.geography_district import GeographyDistrict
+    from models.inspector_district import InspectorDistrict
+
     rows = (await db.execute(
         select(NodeRegistry)
         .where(NodeRegistry.node_type == NodeTypeEnum.INSPECTOR)
         .order_by(NodeRegistry.district.asc(), NodeRegistry.created_at.desc())
     )).scalars().all()
+
+    # Hydrate the full set of districts each inspector covers.
+    by_inspector: dict[str, list[InspectorDistrictBrief]] = {}
+    if rows:
+        join_rows = (await db.execute(
+            select(
+                InspectorDistrict.inspector_node_id,
+                InspectorDistrict.district_id,
+                GeographyDistrict.name,
+            )
+            .join(
+                GeographyDistrict,
+                GeographyDistrict.district_id == InspectorDistrict.district_id,
+            )
+            .where(
+                InspectorDistrict.inspector_node_id.in_({r.node_id for r in rows})
+            )
+            .order_by(GeographyDistrict.name.asc())
+        )).all()
+        for inspector_id, district_id, name in join_rows:
+            by_inspector.setdefault(inspector_id, []).append(
+                InspectorDistrictBrief(district_id=district_id, name=name)
+            )
+
     items = [
         AdminInspectorItem(
             node_id=r.node_id,
@@ -1251,6 +1281,7 @@ async def admin_list_inspectors(
             district=r.district,
             district_id=r.district_id,
             state=r.state,
+            districts=by_inspector.get(r.node_id, []),
             created_at=r.created_at,
             approved_at=r.approved_at,
         )
@@ -1349,6 +1380,25 @@ async def admin_create_inspector(
                     "message": f"{district.name} already has an inspector."},
         ) from exc
 
+    # Record the assignment in the join table — the source of truth for
+    # multi-district scoping. The legacy node_registry.district_id stays as
+    # the inspector's primary / home district.
+    from services.inspector_districts import add_inspector_district
+    try:
+        await add_inspector_district(
+            db,
+            inspector_node_id=node_id,
+            district_id=district.district_id,
+            assigned_by_node_id=admin.node_id,
+        )
+        await db.flush()
+    except ValueError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "DISTRICT_HAS_INSPECTOR", "message": str(exc)},
+        ) from exc
+
     cognito = get_cognito_service()
     temp = generate_temp_password()
     cognito_sub = cognito.admin_create_user(
@@ -1425,19 +1475,34 @@ async def admin_reassign_inspector(
                             detail={"code": "INVALID_DISTRICT", "message": str(exc)}) from exc
 
     if district.district_id != node.district_id:
-        clash = (await db.execute(
-            select(NodeRegistry).where(
-                NodeRegistry.node_type == NodeTypeEnum.INSPECTOR,
-                NodeRegistry.district_id == district.district_id,
-                NodeRegistry.node_id != node_id,
+        # Sync the join table: swap the old primary's row for the new district.
+        # Other districts the inspector covers (via the multi-district endpoint)
+        # are preserved untouched.
+        from sqlalchemy import delete as sa_delete
+
+        from models.inspector_district import InspectorDistrict
+        from services.inspector_districts import add_inspector_district
+
+        try:
+            await add_inspector_district(
+                db,
+                inspector_node_id=node_id,
+                district_id=district.district_id,
+                assigned_by_node_id=admin.node_id,
             )
-        )).scalar_one_or_none()
-        if clash:
+        except ValueError as exc:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail={"code": "DISTRICT_HAS_INSPECTOR",
-                        "message": f"{district.name} already has an inspector."},
+                detail={"code": "DISTRICT_HAS_INSPECTOR", "message": str(exc)},
+            ) from exc
+
+        await db.execute(
+            sa_delete(InspectorDistrict).where(
+                InspectorDistrict.inspector_node_id == node_id,
+                InspectorDistrict.district_id == node.district_id,
             )
+        )
+
         node.district = district.name
         node.district_id = district.district_id
         node.address = f"Office of the Inspector — {district.name}"
@@ -1452,6 +1517,117 @@ async def admin_reassign_inspector(
         contact_phone=node.contact_phone, district=node.district,
         district_id=node.district_id, state=node.state,
         created_at=node.created_at, approved_at=node.approved_at,
+    ))
+
+
+# ── Inspector district assignments (multi) ────────────────────────────────────
+
+@router.get(
+    "/inspectors/{node_id}/districts",
+    response_model=ApiResponse[AdminInspectorDistrictsResponse],
+    summary="List the districts an inspector covers",
+)
+async def admin_get_inspector_districts(
+    node_id: str,
+    admin: NodeRegistry = _admin_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    from models.geography_district import GeographyDistrict
+    from models.inspector_district import InspectorDistrict
+
+    if not (await db.execute(
+        select(NodeRegistry).where(
+            NodeRegistry.node_id == node_id,
+            NodeRegistry.node_type == NodeTypeEnum.INSPECTOR,
+        )
+    )).scalar_one_or_none():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "INSPECTOR_NOT_FOUND", "message": f"No inspector with id {node_id}"},
+        )
+
+    rows = (await db.execute(
+        select(InspectorDistrict.district_id, GeographyDistrict.name)
+        .join(GeographyDistrict, GeographyDistrict.district_id == InspectorDistrict.district_id)
+        .where(InspectorDistrict.inspector_node_id == node_id)
+        .order_by(GeographyDistrict.name.asc())
+    )).all()
+    return ApiResponse.ok(AdminInspectorDistrictsResponse(
+        node_id=node_id,
+        districts=[InspectorDistrictBrief(district_id=d, name=n) for d, n in rows],
+    ))
+
+
+@router.put(
+    "/inspectors/{node_id}/districts",
+    response_model=ApiResponse[AdminInspectorDistrictsResponse],
+    summary="Replace the set of districts an inspector covers (each district may be held by only one inspector)",
+)
+async def admin_set_inspector_districts(
+    node_id: str,
+    body: AdminSetInspectorDistrictsRequest,
+    admin: NodeRegistry = _admin_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    from models.geography_district import GeographyDistrict
+    from services.inspector_districts import set_inspector_districts
+
+    node = (await db.execute(
+        select(NodeRegistry).where(
+            NodeRegistry.node_id == node_id,
+            NodeRegistry.node_type == NodeTypeEnum.INSPECTOR,
+        )
+    )).scalar_one_or_none()
+    if not node:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "INSPECTOR_NOT_FOUND", "message": f"No inspector with id {node_id}"},
+        )
+
+    # Validate that every requested district actually exists.
+    requested = set(body.district_ids)
+    valid_rows = (await db.execute(
+        select(GeographyDistrict.district_id, GeographyDistrict.name)
+        .where(GeographyDistrict.district_id.in_(requested))
+    )).all()
+    valid_ids = {d for d, _ in valid_rows}
+    missing = requested - valid_ids
+    if missing:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "INVALID_DISTRICT",
+                    "message": f"Unknown district id(s): {', '.join(sorted(missing))}"},
+        )
+
+    # The primary district on node_registry must remain in the set so the
+    # office address stays consistent.
+    if node.district_id not in requested:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "PRIMARY_DISTRICT_REQUIRED",
+                    "message": "The inspector's primary district must be included. "
+                               "Use reassign to change the primary first."},
+        )
+
+    try:
+        await set_inspector_districts(
+            db,
+            inspector_node_id=node_id,
+            district_ids=requested,
+            assigned_by_node_id=admin.node_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "DISTRICT_HAS_INSPECTOR", "message": str(exc)},
+        ) from exc
+
+    await db.commit()
+
+    rows = sorted(valid_rows, key=lambda r: r[1])
+    return ApiResponse.ok(AdminInspectorDistrictsResponse(
+        node_id=node_id,
+        districts=[InspectorDistrictBrief(district_id=d, name=n) for d, n in rows],
     ))
 
 
