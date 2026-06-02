@@ -116,8 +116,8 @@ async def get_dashboard(
         .group_by(NodeRegistry.node_type, NodeRegistry.status)
     )).all()
     onboarding: dict[str, dict[str, int]] = {
-        NodeTypeEnum.MANUFACTURER.value: {"approved": 0, "pending": 0, "rejected": 0, "suspended": 0, "total": 0},
-        NodeTypeEnum.CF_AGENT.value: {"approved": 0, "pending": 0, "rejected": 0, "suspended": 0, "total": 0},
+        t.value: {"approved": 0, "pending": 0, "rejected": 0, "suspended": 0, "total": 0}
+        for t in _FIRM_TYPES
     }
     for r in onboarding_rows:
         bucket = onboarding[r.node_type.value]
@@ -182,8 +182,7 @@ async def get_dashboard(
         .group_by(NodeRegistry.node_type)
     )).all()
     geo_by_type: dict[str, dict[str, int]] = {
-        NodeTypeEnum.MANUFACTURER.value: {"punjab": 0, "other": 0},
-        NodeTypeEnum.CF_AGENT.value: {"punjab": 0, "other": 0},
+        t.value: {"punjab": 0, "other": 0} for t in _FIRM_TYPES
     }
     for r in geo_rows:
         geo_by_type[r.node_type.value] = {
