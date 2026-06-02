@@ -151,8 +151,15 @@ echo "✓ Stack started"
 
 echo
 echo "▸ Waiting for backend to come up …"
+# Resolve the host-side port the backend is mapped to (prod uses 10000:8000,
+# dev uses 8000:8000). Read it from `docker compose port` so we don't have
+# to keep the script in sync with the compose file.
+BACKEND_PORT="$(dc port backend 8000 2>/dev/null | awk -F: '{print $NF}' | head -1)"
+BACKEND_PORT="${BACKEND_PORT:-8000}"
+echo "  backend mapped to host port $BACKEND_PORT"
 for i in $(seq 1 60); do
-  if curl -sf http://localhost:8000/docs > /dev/null 2>&1; then
+  # /health is always on; /docs is gated by DEBUG=true and 404s in prod.
+  if curl -sf "http://localhost:$BACKEND_PORT/health" > /dev/null 2>&1; then
     echo "✓ Backend ready"
     break
   fi
@@ -210,7 +217,7 @@ cat <<EOF
 ═══════════════════════════════════════════════════════════════════════
   Deployment complete.
 ═══════════════════════════════════════════════════════════════════════
-  Backend       : http://$(hostname -I | awk '{print $1}'):8000/docs
+  Backend       : http://$(hostname -I | awk '{print $1}'):${BACKEND_PORT}/health
   Frontend      : http://$(hostname -I | awk '{print $1}'):3000
 
   Sign in with any of:
