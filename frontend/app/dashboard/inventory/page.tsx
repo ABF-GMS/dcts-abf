@@ -162,6 +162,7 @@ export default function InventoryPage() {
 
   const isManufacturer = profile.node_type === "MANUFACTURER"
   const isCf = profile.node_type === "CF_AGENT"
+  const isWholesaler = profile.node_type === "WHOLESALER"
 
   const tabs: { key: string; label: string; icon: React.ReactNode }[] =
     isManufacturer
@@ -176,10 +177,16 @@ export default function InventoryPage() {
         ? [
             { key: "stock", label: "Stock", icon: <Layers className="h-3.5 w-3.5" /> },
             { key: "inbound", label: "Inbound", icon: <Inbox className="h-3.5 w-3.5" /> },
-            { key: "outbound", label: "My dispatches", icon: <Truck className="h-3.5 w-3.5" /> },
+            { key: "outbound", label: "Dispatch", icon: <Truck className="h-3.5 w-3.5" /> },
             { key: "returns", label: "Returns", icon: <Undo2 className="h-3.5 w-3.5" /> },
           ]
-        : []
+        : isWholesaler
+          ? [
+              { key: "stock", label: "Stock", icon: <Layers className="h-3.5 w-3.5" /> },
+              { key: "inbound", label: "Inbound", icon: <Inbox className="h-3.5 w-3.5" /> },
+              { key: "returns", label: "Returns", icon: <Undo2 className="h-3.5 w-3.5" /> },
+            ]
+          : []
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -230,6 +237,9 @@ export default function InventoryPage() {
         {isCf && tab === "inbound" && <InboundSection />}
         {isCf && tab === "outbound" && <OutboundSection />}
         {isCf && tab === "returns" && <ReturnsSection />}
+
+        {isWholesaler && tab === "inbound" && <InboundSection />}
+        {isWholesaler && tab === "returns" && <ReturnsSection />}
       </main>
     </div>
   )
@@ -606,21 +616,22 @@ function OutboundSection() {
   return (
     <DispatchSection
       direction="outbound"
-      title="My dispatches (read-only)"
-      description="Returns you've initiated to manufacturers"
-      formMode="readonly"
+      title="Outward dispatches"
+      description="Goods you have shipped to wholesalers"
+      formMode="dispatch"
+      onlyType="SALE"
     />
   )
 }
 
-// ─── Inbound (C&F: incoming from manufacturer) ────────────────────────────
+// ─── Inbound (incoming shipments & returns awaiting acknowledgement) ───────
 
 function InboundSection() {
   return (
     <DispatchSection
       direction="inbound"
-      title="Inbound shipments"
-      description="Stock manufacturers have dispatched to you"
+      title="Inbound"
+      description="Shipments and returns sent to you, awaiting your acknowledgement"
       formMode="ack"
     />
   )
@@ -646,9 +657,10 @@ function ReturnsSection() {
   return (
     <DispatchSection
       direction="outbound"
-      title="Returns to manufacturer"
-      description="Stock you have returned to manufacturers"
+      title="Returns to supplier"
+      description="Stock you have returned upstream to a supplier"
       formMode="return"
+      onlyType="RETURN"
     />
   )
 }
@@ -1375,16 +1387,52 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
   const [ewayFile, setEwayFile] = useState<File | null>(null)
   const [uploading, setUploading] = useState(false)
 
+  const { data: profile } = useQuery<FirmProfile>({
+    queryKey: ["firm-profile"],
+    queryFn: () => apiGet<FirmProfile>("/v1/firms/me"),
+  })
+  const isManufacturer = profile?.node_type === "MANUFACTURER"
+
+  // Manufacturers dispatch their own production batches; resellers (C&F,
+  // wholesaler) dispatch whatever they hold in their ledger.
   const batches = useQuery<BatchSummary[]>({
     queryKey: ["inventory", "batches"],
     queryFn: () => inventoryApi.listBatches(),
-    enabled: open,
+    enabled: open && isManufacturer,
   })
+  const stock = useQuery<StockLedgerRow[]>({
+    queryKey: ["inventory", "stock"],
+    queryFn: () => inventoryApi.getStock(),
+    enabled: open && !isManufacturer,
+  })
+  // Normalise both sources to the few fields the form needs.
+  const batchOptions: {
+    batch_id: string
+    batch_no: string
+    drug_generic_name: string | null
+    qty_in_hand: number
+    pack_size: number
+  }[] = isManufacturer
+    ? (batches.data ?? [])
+    : (stock.data ?? [])
 
+  // Destination quick-pick: manufacturers send to C&F agents; everyone can
+  // search approved firms by name for the rest (server validates the edge).
   const approvedAgents = useQuery({
     queryKey: ["cf-agents", "approved"],
     queryFn: () => inventoryApi.listApprovedCfAgents(),
-    enabled: open,
+    enabled: open && isManufacturer,
+  })
+  const [nameQuery, setNameQuery] = useState("")
+  const nameSearch = useQuery({
+    queryKey: ["inventory", "firm-search", "dispatch-dest", nameQuery.trim()],
+    queryFn: () =>
+      inventoryApi.searchFirms(
+        nameQuery.trim(),
+        isManufacturer ? undefined : "WHOLESALER",
+      ),
+    enabled: open && nameQuery.trim().length >= 2,
+    staleTime: 30_000,
   })
 
   const lookup = useQuery({
@@ -1430,7 +1478,7 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
       })
     },
     onSuccess: () => {
-      toast.success("Dispatch logged — awaiting C&F acknowledgement")
+      toast.success("Dispatch logged — awaiting acknowledgement")
       setOpen(false)
       resetForm()
       qc.invalidateQueries({ queryKey: ["inventory"] })
@@ -1442,7 +1490,7 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
     },
   })
 
-  const selectedBatch = batches.data?.find((b) => b.batch_id === form.batch_id)
+  const selectedBatch = batchOptions.find((b) => b.batch_id === form.batch_id)
   const availablePacks = selectedBatch
     ? packsOf(selectedBatch.qty_in_hand, selectedBatch.pack_size)
     : 0
@@ -1471,9 +1519,11 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
       </CardHeader>
       <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div>
-          <Label>Destination C&F (UFID)</Label>
-          {/* Quick-pick from all approved C&F agents in the system */}
-          {(approvedAgents.data?.length ?? 0) > 0 && (
+          <Label>
+            {isManufacturer ? "Destination (C&F / Wholesaler)" : "Destination wholesaler"}
+          </Label>
+          {/* Manufacturer: quick-pick from approved C&F agents */}
+          {isManufacturer && (approvedAgents.data?.length ?? 0) > 0 && (
             <div className="flex flex-wrap gap-1 mb-1.5 mt-1">
               {approvedAgents.data!.map((a) => (
                 <button
@@ -1491,10 +1541,35 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
               ))}
             </div>
           )}
+          {/* Search any approved destination by name */}
+          <Input
+            value={nameQuery}
+            onChange={(e) => setNameQuery(e.target.value)}
+            placeholder={
+              isManufacturer
+                ? "Search by name, or paste a UFID below"
+                : "Search wholesaler by name, or paste a UFID below"
+            }
+            className="mb-1.5"
+          />
+          {(nameSearch.data?.length ?? 0) > 0 && (
+            <div className="flex flex-wrap gap-1 mb-1.5">
+              {nameSearch.data!.map((a) => (
+                <button
+                  key={a.node_id}
+                  type="button"
+                  onClick={() => { setForm({ ...form, to_ufid: a.ufid ?? "" }); setNameQuery("") }}
+                  className="text-xs px-2 py-0.5 rounded border bg-white text-slate-700 border-slate-300 hover:border-slate-500 transition-colors"
+                >
+                  {a.trade_name} · {a.node_type}
+                </button>
+              ))}
+            </div>
+          )}
           <Input
             value={form.to_ufid}
             onChange={(e) => setForm({ ...form, to_ufid: e.target.value })}
-            placeholder="CNF-YYYYMMDD-XXXXX"
+            placeholder="UFID"
           />
           {lookup.data && (
             <p className="text-xs text-green-700 mt-1">
@@ -1515,7 +1590,7 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
               <SelectValue placeholder="Pick a batch you hold" />
             </SelectTrigger>
             <SelectContent>
-              {(batches.data ?? [])
+              {batchOptions
                 .filter((b) => b.qty_in_hand > 0)
                 .map((b) => (
                   <SelectItem key={b.batch_id} value={b.batch_id}>
@@ -1637,6 +1712,18 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
   })
   const [nameQuery, setNameQuery] = useState("")
 
+  const { data: profile } = useQuery<FirmProfile>({
+    queryKey: ["firm-profile"],
+    queryFn: () => apiGet<FirmProfile>("/v1/firms/me"),
+  })
+  // Who a node may return to (reverse of the supply edges):
+  //   C&F → manufacturer; wholesaler → C&F or manufacturer.
+  // A single-type search covers C&F; wholesalers search all approved firms
+  // and the server validates the edge on submit.
+  const returnDestType =
+    profile?.node_type === "CF_AGENT" ? "MANUFACTURER" : undefined
+  const destNoun = returnDestType === "MANUFACTURER" ? "manufacturer" : "supplier"
+
   const stock = useQuery<StockLedgerRow[]>({
     queryKey: ["inventory", "stock"],
     queryFn: () => inventoryApi.getStock(),
@@ -1651,8 +1738,8 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
   })
 
   const nameSearch = useQuery({
-    queryKey: ["inventory", "firm-search", "MANUFACTURER", nameQuery.trim()],
-    queryFn: () => inventoryApi.searchFirms(nameQuery.trim(), "MANUFACTURER"),
+    queryKey: ["inventory", "firm-search", "return-dest", returnDestType ?? "ANY", nameQuery.trim()],
+    queryFn: () => inventoryApi.searchFirms(nameQuery.trim(), returnDestType),
     enabled: open && nameQuery.trim().length >= 2,
     staleTime: 30_000,
   })
@@ -1669,7 +1756,7 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
         reason_note: form.reason_note.trim() || null,
       }),
     onSuccess: () => {
-      toast.success("Return logged — awaiting manufacturer acknowledgement")
+      toast.success("Return logged — awaiting acknowledgement")
       setOpen(false)
       setForm({
         to_ufid: "",
@@ -1711,16 +1798,16 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-base">Return stock to manufacturer</CardTitle>
+        <CardTitle className="text-base">Return stock to {destNoun}</CardTitle>
       </CardHeader>
       <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div className="md:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-4">
         <div>
-          <Label>Destination manufacturer (UFID)</Label>
+          <Label>Destination {destNoun} (UFID)</Label>
           <Input
             value={form.to_ufid}
             onChange={(e) => setForm({ ...form, to_ufid: e.target.value })}
-            placeholder="MFR-YYYYMMDD-XXXXX"
+            placeholder="UFID"
           />
           {lookup.data && (
             <p className="text-xs text-green-700 mt-1">
@@ -1737,7 +1824,7 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
             <Input
               value={nameQuery}
               onChange={(e) => setNameQuery(e.target.value)}
-              placeholder="Start typing manufacturer name"
+              placeholder={`Start typing ${destNoun} name`}
             />
             {nameQuery.trim().length >= 2 && (nameSearch.data?.length ?? 0) > 0 && (
               <div className="absolute z-10 mt-1 w-full max-h-56 overflow-auto rounded-md border bg-white shadow-sm">
@@ -1763,7 +1850,7 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
               !nameSearch.isFetching &&
               (nameSearch.data?.length ?? 0) === 0 && (
                 <p className="text-xs text-muted-foreground mt-1">
-                  No manufacturers match “{nameQuery.trim()}”
+                  No {destNoun}s match “{nameQuery.trim()}”
                 </p>
               )}
           </div>
