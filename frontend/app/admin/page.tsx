@@ -51,7 +51,7 @@ const TXN_TYPE_STYLE: Record<TxnType, string> = {
 }
 
 type Region = "all" | "punjab" | "other"
-type NodeTypeFilter = "all" | "MANUFACTURER" | "CF_AGENT"
+type NodeTypeFilter = "all" | "MANUFACTURER" | "CF_AGENT" | "WHOLESALER" | "RETAILER"
 type StatusFilter = "all" | TxnStatus | "ANOMALIES"
 type SinceFilter = "all" | 1 | 7 | 30
 
@@ -225,7 +225,7 @@ function SearchBar() {
                         </p>
                       </div>
                       <span className="text-[10px] uppercase tracking-wide text-gray-400 shrink-0">
-                        {f.node_type === "CF_AGENT" ? "C&F" : "MFR"}
+                        {NODE_TYPE_LABEL[f.node_type as NodeType] ?? f.node_type}
                       </span>
                     </Link>
                   ))}
@@ -691,6 +691,8 @@ function FirmListWidget() {
             <option value="all">All types</option>
             <option value="MANUFACTURER">Manufacturer</option>
             <option value="CF_AGENT">C&F Agent</option>
+            <option value="WHOLESALER">Wholesaler</option>
+            <option value="RETAILER">Retailer</option>
           </select>
         </div>
       </div>
