@@ -130,6 +130,14 @@ class FirmBaseRequest(BaseModel):
             "added later from the dashboard."
         ),
     )
+    drug_authorizations: list["DrugAuthorizationDraft"] = Field(
+        default_factory=list,
+        description=(
+            "Wholesaler/Retailer-only. One entry per drug the firm handles, each "
+            "carrying its proof document. Optional — can be added later from the "
+            "dashboard."
+        ),
+    )
 
     @field_validator("node_type")
     @classmethod
@@ -205,6 +213,16 @@ class FirmBaseRequest(BaseModel):
             )
         return self
 
+    @model_validator(mode="after")
+    def drug_authorizations_only_for_resellers(self) -> "FirmBaseRequest":
+        if self.drug_authorizations and self.node_type not in (
+            NodeTypeEnum.WHOLESALER, NodeTypeEnum.RETAILER,
+        ):
+            raise ValueError(
+                "Per-drug authorizations can only be declared by wholesalers and retailers."
+            )
+        return self
+
 
 # ── Formulation draft (per-molecule doc at registration) ─────────────────────
 
@@ -218,6 +236,15 @@ class FormulationSkuDraft(BaseModel):
     dosage_form: DosageFormEnum
     strength_value: Decimal = Field(gt=Decimal("0"), max_digits=12, decimal_places=4)
     strength_unit: StrengthUnitEnum
+
+
+class DrugAuthorizationDraft(BaseModel):
+    """One per-drug authorization declared by a wholesaler/retailer at sign-up:
+    drug + proof document + expiry (no XLN, no SKUs)."""
+    drug_code: str = Field(min_length=1, max_length=20)
+    doc_s3_key: str = Field(min_length=1, max_length=500,
+                            description="S3 key of the authorization document for this drug")
+    doc_expires_at: date
 
 
 class FormulationDraftInput(BaseModel):
@@ -380,7 +407,7 @@ class FirmReapplyResponse(BaseModel):
 class PresignedUrlRequest(BaseModel):
     filename: str = Field(max_length=255)
     content_type: str
-    doc_type: str = Field(pattern="^(drug_license|gst_cert|cin_cert|additional_license|premise_photo|license_renewal|mfr_formulation_doc)$")
+    doc_type: str = Field(pattern="^(drug_license|gst_cert|cin_cert|additional_license|premise_photo|license_renewal|mfr_formulation_doc|firm_drug_auth)$")
 
 
 class PresignedUrlResponse(BaseModel):

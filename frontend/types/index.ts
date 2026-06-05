@@ -139,6 +139,40 @@ export interface Formulation {
   updated_at: string
 }
 
+// ── Wholesaler / Retailer per-drug authorizations ──────────────────────────
+export interface DrugAuthorization {
+  authorization_id: string
+  node_id: string
+  trade_name: string | null
+  node_type: NodeType | null
+  drug_code: string
+  generic_name: string | null
+  schedule_class: ScheduleClass | null
+  doc_s3_key: string
+  doc_expires_at: string
+  status: MfrFormulationStatus
+  reviewed_by: string | null
+  reviewed_at: string | null
+  review_notes: string | null
+  created_at: string
+}
+
+export interface DrugAuthorizationListResponse {
+  items: DrugAuthorization[]
+  total: number
+}
+
+export interface DrugAuthorizationCreateRequest {
+  drug_code: string
+  doc_s3_key: string
+  doc_expires_at: string
+}
+
+export interface DrugAuthorizationReuploadRequest {
+  doc_s3_key: string
+  doc_expires_at: string
+}
+
 export interface FormulationListResponse {
   items: Formulation[]
   total: number
