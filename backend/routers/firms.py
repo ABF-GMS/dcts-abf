@@ -58,6 +58,13 @@ from schemas.manufacturer_formulations import (
     SkuItem,
 )
 from services import manufacturer_formulation_service as mfr_form
+from services import firm_drug_authorization_service as drug_auth
+from schemas.firm_drug_authorizations import (
+    DrugAuthorizationCreateRequest,
+    DrugAuthorizationListResponse,
+    DrugAuthorizationResponse,
+    DrugAuthorizationReuploadRequest,
+)
 from services.cognito_service import get_cognito_service
 from services.firm_service import FirmService
 from services.gstin_service import get_gstin_service
@@ -858,6 +865,109 @@ def _require_mfr(node: NodeRegistry) -> None:
             detail={"code": "ROLE_FORBIDDEN",
                     "message": "Only manufacturers can manage molecule approvals"},
         )
+
+
+def _require_reseller(node: NodeRegistry) -> None:
+    if node.node_type not in (NodeTypeEnum.WHOLESALER, NodeTypeEnum.RETAILER):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"code": "ROLE_FORBIDDEN",
+                    "message": "Only wholesalers and retailers manage drug authorizations"},
+        )
+
+
+# ── Drug authorizations (wholesaler / retailer self-service) ─────────────────
+
+@router.get(
+    "/me/drug-authorizations",
+    response_model=ApiResponse[DrugAuthorizationListResponse],
+    summary="List the firm's per-drug authorizations",
+)
+async def list_my_drug_authorizations(
+    node: NodeRegistry = Depends(require_approved),
+    db: AsyncSession = Depends(get_db),
+):
+    _require_reseller(node)
+    return ApiResponse.ok(await drug_auth.authorization_list(db, node))
+
+
+@router.post(
+    "/me/drug-authorizations",
+    response_model=ApiResponse[DrugAuthorizationResponse],
+    status_code=status.HTTP_201_CREATED,
+    summary="Submit a new per-drug authorization (document + expiry)",
+)
+async def create_my_drug_authorization(
+    body: DrugAuthorizationCreateRequest,
+    node: NodeRegistry = Depends(require_approved),
+    db: AsyncSession = Depends(get_db),
+):
+    _require_reseller(node)
+    try:
+        result = await drug_auth.authorization_create(db, node, body)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail={"code": "UNKNOWN_DRUG", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail={"code": "AUTHORIZATION_CONFLICT", "message": str(exc)}) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail={"code": "ROLE_FORBIDDEN", "message": str(exc)}) from exc
+    await db.commit()
+    return ApiResponse.ok(result)
+
+
+@router.patch(
+    "/me/drug-authorizations/{authorization_id}/reupload",
+    response_model=ApiResponse[DrugAuthorizationResponse],
+    summary="Re-upload doc for an EXPIRED or REJECTED authorization (returns to PENDING)",
+)
+async def reupload_my_drug_authorization(
+    authorization_id: str,
+    body: DrugAuthorizationReuploadRequest,
+    node: NodeRegistry = Depends(require_approved),
+    db: AsyncSession = Depends(get_db),
+):
+    _require_reseller(node)
+    try:
+        result = await drug_auth.authorization_reupload(db, node, authorization_id, body)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail={"code": "FORBIDDEN", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail={"code": "AUTHORIZATION_CONFLICT", "message": str(exc)}) from exc
+    await db.commit()
+    return ApiResponse.ok(result)
+
+
+@router.delete(
+    "/me/drug-authorizations/{authorization_id}",
+    summary="Withdraw a PENDING drug authorization",
+)
+async def withdraw_my_drug_authorization(
+    authorization_id: str,
+    node: NodeRegistry = Depends(require_approved),
+    db: AsyncSession = Depends(get_db),
+):
+    _require_reseller(node)
+    try:
+        await drug_auth.authorization_withdraw(db, node, authorization_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail={"code": "FORBIDDEN", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail={"code": "AUTHORIZATION_CONFLICT", "message": str(exc)}) from exc
+    await db.commit()
+    return ApiResponse.ok({"deleted": authorization_id})
 
 
 @router.get(

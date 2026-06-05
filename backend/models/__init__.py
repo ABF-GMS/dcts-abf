@@ -31,6 +31,7 @@ from .license_renewal import LicenseRenewalRequest
 from .geography_district import GeographyDistrict
 from .inspector_district import InspectorDistrict
 from .cf_wholesaler_link import CfWholesalerLink
+from .firm_drug_authorization import FirmDrugAuthorization
 from .enums import CfWholesalerLinkStatusEnum
 from .notification import Notification
 from .audit_log import AuditLog
@@ -55,6 +56,7 @@ __all__ = [
     "ProductMaster",
     "ManufacturerMoleculeApproval",
     "ManufacturerSku",
+    "FirmDrugAuthorization",
     "BatchRegistry",
     "DosageFormEnum",
     "StrengthUnitEnum",

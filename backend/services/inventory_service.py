@@ -382,6 +382,18 @@ class InventoryService:
                 field="batch_id",
             )
 
+        # ── Guard: drug authorization (wholesalers/retailers) ─────────────
+        # A wholesaler/retailer may only trade drugs it is verified for. Both
+        # the sender and the receiver must be cleared for this drug (no-op for
+        # manufacturers and C&F agents, which carry no authorizations).
+        from services.firm_drug_authorization_service import assert_drug_authorized
+        for party in (sender, receiver):
+            try:
+                await assert_drug_authorized(self._db, party, batch.drug_code)
+            except ValueError as exc:
+                raise _bad("DRUG_NOT_AUTHORIZED", str(exc),
+                           field="batch_id", http=status.HTTP_409_CONFLICT) from exc
+
         # Packs are the unit of trade — convert to atomic units for the ledger.
         qty = payload.num_packs * batch.pack_size
 
@@ -825,6 +837,16 @@ class InventoryService:
         ip = _client_ip(request)
 
         if new_status == TxnStatusEnum.CONFIRMED:
+            # Re-check the receiver's drug authorization at accept time — it may
+            # have expired/suspended since the dispatch was created. (Returns
+            # are never gated, so only guard SALEs.)
+            if txn.txn_type == TxnTypeEnum.SALE:
+                from services.firm_drug_authorization_service import assert_drug_authorized
+                try:
+                    await assert_drug_authorized(self._db, actor, txn.drug_code)
+                except ValueError as exc:
+                    raise _bad("DRUG_NOT_AUTHORIZED", str(exc),
+                               http=status.HTTP_409_CONFLICT) from exc
             await self._credit(
                 node_id=txn.to_node_id, batch_id=txn.batch_id,
                 drug_code=txn.drug_code, qty=txn.qty,
