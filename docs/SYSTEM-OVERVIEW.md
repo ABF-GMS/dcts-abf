@@ -37,23 +37,33 @@ automatically taken to their own dashboard.
 
 | User | Who they are | What they do |
 |------|--------------|--------------|
-| **Manufacturer** | A pharma company that *produces* the drugs | Registers production batches, ships stock to C&F agents, requests destruction of bad stock |
-| **C&F Agent** | A "Carrying & Forwarding" agent — a warehouse/logistics partner that *holds and forwards* stock for a manufacturer | Receives shipments, returns stock to the manufacturer |
+| **Manufacturer** | A pharma company that *produces* the drugs | Registers production batches, ships stock to C&F agents and wholesalers, requests destruction of bad stock |
+| **C&F Agent** | A "Carrying & Forwarding" agent — a warehouse/logistics partner that *holds and forwards* stock for a manufacturer | Receives shipments, dispatches onward to wholesalers and retailers, returns stock upstream |
+| **Wholesaler** | A pharma wholesaler/distributor | Receives stock from manufacturers and C&F agents, dispatches onward to retailers, returns stock upstream |
+| **Retailer** | A pharmacy / chemist / retail outlet | Receives stock from C&F agents and wholesalers, returns stock to its supplier (end of the chain) |
 | **Inspector** | A government Drug Inspector (Punjab State Drugs Controller) | Approves new firms, manages the official drug list, approves destruction of stock |
 | **Admin** | The system administrator | Oversees everything — system-wide statistics and full control over all accounts |
 
-In the current version, stock moves between **Manufacturers** and **C&F Agents**.
-Later phases will add distributors, wholesalers, retailers, and hospitals.
+Stock flows down the chain **Manufacturer → C&F Agent → Wholesaler → Retailer**.
+A retailer may be supplied by anyone except the manufacturer; each step can also
+return stock back to whoever supplied it. (C&F → Wholesaler additionally requires
+an approved partnership link between the two firms.) Hospitals and super-stockists
+are planned for a later phase.
 
 ```mermaid
 graph LR
-    M[Manufacturer<br/>makes the drugs] -->|ships stock| C[C&F Agent<br/>stores & forwards]
-    C -->|returns stock| M
+    M[Manufacturer<br/>makes the drugs] -->|ships stock| C[C&F Agent]
+    M -->|ships stock| W[Wholesaler]
+    C -->|ships stock| W
+    C -->|ships stock| R[Retailer<br/>pharmacy / chemist]
+    W -->|ships stock| R
+    C -.returns.-> M
+    W -.returns.-> M
+    W -.returns.-> C
+    R -.returns.-> C
+    R -.returns.-> W
     I[Inspector<br/>the regulator] -.watches everything.-> M
-    I -.watches everything.-> C
     A[Admin<br/>system owner] -.manages all accounts.-> M
-    A -.manages all accounts.-> C
-    A -.manages all accounts.-> I
 ```
 
 ---
@@ -66,13 +76,15 @@ day it's used up or destroyed:
 ```mermaid
 graph TD
     A[Manufacturer registers<br/>a new batch] --> B[Stock sits in the<br/>manufacturer's inventory]
-    B --> C[Manufacturer ships<br/>some packs to a C&F Agent]
-    C --> D{C&F Agent checks<br/>the delivery}
-    D -->|Accepts| E[Stock is now in the<br/>C&F Agent's inventory]
+    B --> C[Manufacturer ships packs<br/>to a C&F Agent or Wholesaler]
+    C --> D{Receiver checks<br/>the delivery}
+    D -->|Accepts| E[Stock is now in the<br/>receiver's inventory]
     D -->|Rejects| B
-    E --> F[C&F Agent returns<br/>some packs to manufacturer]
-    F --> G{Manufacturer checks<br/>the return}
-    G -->|Accepts| B
+    E --> K[Receiver ships onward<br/>down the chain<br/>→ Wholesaler → Retailer]
+    K --> D
+    E --> F[Receiver returns<br/>some packs to its supplier]
+    F --> G{Supplier checks<br/>the return}
+    G -->|Accepts| E
     G -->|Rejects| E
     B --> H[Stock expires or<br/>is damaged]
     H --> I[Manufacturer requests<br/>destruction]
