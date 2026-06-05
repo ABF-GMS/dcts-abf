@@ -100,6 +100,10 @@ const baseSchema = z.object({
     .regex(/[0-9]/, "Must contain a number"),
   additional_licenses: z.array(additionalLicenseSchema).optional(),
   formulations: z.array(formulationSchema).optional(),
+  drug_authorizations: z.array(z.object({
+    drug_code: z.string().min(1, "Select a drug"),
+    doc_expires_at: z.string().min(1, "Expiry is required"),
+  })).optional(),
 })
 
 type FormValues = z.infer<typeof baseSchema>
@@ -120,6 +124,7 @@ async function uploadDoc(
     | "cin_cert"
     | "additional_license"
     | "mfr_formulation_doc"
+    | "firm_drug_auth"
 ): Promise<string> {
   const res = await api.post<{ success: boolean; data: PresignedUrlResponse }>(
     "/v1/firms/documents/upload-url",
@@ -453,6 +458,8 @@ export default function SignUpPage() {
   >([])
   const [formulationFiles, setFormulationFiles] = useState<(File | null)[]>([])
   const [formulationFileErrors, setFormulationFileErrors] = useState<boolean[]>([])
+  const [authFiles, setAuthFiles] = useState<(File | null)[]>([])
+  const [authFileErrors, setAuthFileErrors] = useState<boolean[]>([])
 
   useEffect(() => {
     apiGet<DistrictListResponse>("/v1/geography/districts?state=Punjab")
@@ -469,6 +476,7 @@ export default function SignUpPage() {
   const isMfr = nodeType === "MANUFACTURER"
   const isWholesaler = nodeType === "WHOLESALER"
   const isRetailer = nodeType === "RETAILER"
+  const isReseller = isWholesaler || isRetailer
   // CIN (Certificate of Incorporation) only applies to company-type firms.
   // Retailers register as individuals/proprietorships — no CIN.
   const requiresCin = !isRetailer
@@ -489,7 +497,7 @@ export default function SignUpPage() {
     formState: { errors },
   } = useForm<FormValues>({
     resolver: zodResolver(baseSchema),
-    defaultValues: { additional_licenses: [], formulations: [], state: DEFAULT_STATE },
+    defaultValues: { additional_licenses: [], formulations: [], drug_authorizations: [], state: DEFAULT_STATE },
   })
 
   const { fields, append, remove } = useFieldArray({
@@ -513,6 +521,24 @@ export default function SignUpPage() {
     removeFormulation(idx)
     setFormulationFiles((s) => s.filter((_, i) => i !== idx))
     setFormulationFileErrors((s) => s.filter((_, i) => i !== idx))
+  }
+
+  const {
+    fields: authFields,
+    append: appendAuth,
+    remove: removeAuth,
+  } = useFieldArray({ control, name: "drug_authorizations" })
+
+  const addAuth = () => {
+    appendAuth({ drug_code: "", doc_expires_at: "" })
+    setAuthFiles((s) => [...s, null])
+    setAuthFileErrors((s) => [...s, false])
+  }
+
+  const dropAuth = (idx: number) => {
+    removeAuth(idx)
+    setAuthFiles((s) => s.filter((_, i) => i !== idx))
+    setAuthFileErrors((s) => s.filter((_, i) => i !== idx))
   }
 
   const addLicense = () => {
@@ -551,19 +577,26 @@ export default function SignUpPage() {
       : []
     setFormulationFileErrors(formulationFileErrs)
 
+    const authFileErrs = isReseller
+      ? (values.drug_authorizations ?? []).map((_, i) => !authFiles[i])
+      : []
+    setAuthFileErrors(authFileErrs)
+
     if (
       missingDrug ||
       missingGst ||
       missingCin ||
       (requiresCin && !values.cin) ||
       fileErrors.some(Boolean) ||
-      formulationFileErrs.some(Boolean)
+      formulationFileErrs.some(Boolean) ||
+      authFileErrs.some(Boolean)
     )
       return
 
     setLoading(true)
     try {
       const formulationsForUpload = isMfr ? (values.formulations ?? []) : []
+      const authsForUpload = isReseller ? (values.drug_authorizations ?? []) : []
       const [
         drugLicenseKey,
         gstCertKey,
@@ -577,9 +610,17 @@ export default function SignUpPage() {
         ...formulationFiles
           .slice(0, formulationsForUpload.length)
           .map((f) => uploadDoc(f as File, "mfr_formulation_doc")),
+        ...authFiles
+          .slice(0, authsForUpload.length)
+          .map((f) => uploadDoc(f as File, "firm_drug_auth")),
       ])
+      // rest = [...licenseKeys, ...formulationKeys, ...authKeys] in that order.
       const licenseKeys = rest.slice(0, licenseFiles.length)
-      const formulationKeys = rest.slice(licenseFiles.length)
+      const formulationKeys = rest.slice(
+        licenseFiles.length,
+        licenseFiles.length + formulationsForUpload.length,
+      )
+      const authKeys = rest.slice(licenseFiles.length + formulationsForUpload.length)
 
       const additional_licenses = (values.additional_licenses ?? []).map(
         (lic, i) => ({
@@ -605,6 +646,12 @@ export default function SignUpPage() {
           })),
       }))
 
+      const drug_authorizations = authsForUpload.map((a, i) => ({
+        drug_code: a.drug_code,
+        doc_s3_key: authKeys[i],
+        doc_expires_at: a.doc_expires_at,
+      }))
+
       await apiPost("/v1/firms/register", {
         ...values,
         node_type: nodeType,
@@ -613,6 +660,7 @@ export default function SignUpPage() {
         cin_doc_s3_key: cinDocKey,
         additional_licenses,
         formulations,
+        drug_authorizations,
       })
 
       toast.success("Registration submitted! Sign in to track your application.")
@@ -1027,6 +1075,94 @@ export default function SignUpPage() {
                   >
                     <Plus className="mr-2 h-4 w-4" />
                     Add a molecule
+                  </Button>
+                </CardContent>
+              </Card>
+            )}
+
+            {isReseller && (
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-base">Drugs you handle</CardTitle>
+                  <CardDescription>
+                    Optional. For each drug you trade, upload its authorization
+                    document and set the expiry. You can only receive or dispatch
+                    a drug once it&apos;s verified. You can also add these later
+                    from the dashboard.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  {authFields.length === 0 && (
+                    <p className="text-sm text-muted-foreground">No drugs added yet.</p>
+                  )}
+
+                  {authFields.map((field, idx) => (
+                    <div key={field.id} className="rounded-lg border p-3 space-y-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="text-sm font-medium">Drug #{idx + 1}</span>
+                        <button
+                          type="button"
+                          onClick={() => dropAuth(idx)}
+                          className="text-muted-foreground hover:text-destructive"
+                          aria-label="Remove"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="space-y-1">
+                          <Label>Drug</Label>
+                          <select
+                            className="w-full h-10 px-3 border border-input rounded-md text-sm bg-background"
+                            {...register(`drug_authorizations.${idx}.drug_code` as const)}
+                          >
+                            <option value="">Select a drug…</option>
+                            {products.map((p) => (
+                              <option key={p.drug_code} value={p.drug_code}>
+                                {p.generic_name} ({p.drug_code}) · Sched. {p.schedule_class}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="space-y-1">
+                          <Label>Document expiry</Label>
+                          <Input
+                            type="date"
+                            {...register(`drug_authorizations.${idx}.doc_expires_at` as const)}
+                          />
+                        </div>
+                      </div>
+                      <div className="space-y-1">
+                        <Label>Authorization document (PDF or image)</Label>
+                        <input
+                          type="file"
+                          accept="application/pdf,image/jpeg,image/jpg,image/png"
+                          className="block w-full text-sm text-muted-foreground file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border file:border-input file:text-sm file:cursor-pointer"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0] ?? null
+                            setAuthFiles((s) => { const c = [...s]; c[idx] = f; return c })
+                            if (f) setAuthFileErrors((s) => { const c = [...s]; c[idx] = false; return c })
+                          }}
+                        />
+                        {authFiles[idx] && (
+                          <p className="text-xs text-green-700">✓ {authFiles[idx]!.name}</p>
+                        )}
+                        {authFileErrors[idx] && (
+                          <p className="text-xs text-destructive">Document is required</p>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={addAuth}
+                    className="w-full"
+                  >
+                    <Plus className="mr-2 h-4 w-4" />
+                    Add a drug
                   </Button>
                 </CardContent>
               </Card>
