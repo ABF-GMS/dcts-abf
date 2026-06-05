@@ -106,7 +106,8 @@ def _client_ip(request: Request) -> str:
 # node-type checks scattered through the dispatch/return entry points.
 SUPPLY_EDGES: dict[NodeTypeEnum, set[NodeTypeEnum]] = {
     NodeTypeEnum.MANUFACTURER: {NodeTypeEnum.CF_AGENT, NodeTypeEnum.WHOLESALER},
-    NodeTypeEnum.CF_AGENT: {NodeTypeEnum.WHOLESALER},
+    NodeTypeEnum.CF_AGENT: {NodeTypeEnum.WHOLESALER, NodeTypeEnum.RETAILER},
+    NodeTypeEnum.WHOLESALER: {NodeTypeEnum.RETAILER},
 }
 
 

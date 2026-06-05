@@ -2,6 +2,7 @@ export type NodeType =
   | "MANUFACTURER"
   | "CF_AGENT"
   | "WHOLESALER"
+  | "RETAILER"
   | "INSPECTOR"
   | "ADMIN"
 export type NodeStatus = "PENDING" | "APPROVED" | "REJECTED" | "SUSPENDED"

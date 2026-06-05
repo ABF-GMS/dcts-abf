@@ -41,6 +41,7 @@ _UFID_PREFIX: dict[NodeTypeEnum, str] = {
     NodeTypeEnum.MANUFACTURER: "MFR",
     NodeTypeEnum.CF_AGENT: "CNF",
     NodeTypeEnum.WHOLESALER: "WHL",
+    NodeTypeEnum.RETAILER: "RET",
     NodeTypeEnum.INSPECTOR: "INS",
 }
 

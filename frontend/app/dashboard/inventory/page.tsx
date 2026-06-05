@@ -163,6 +163,7 @@ export default function InventoryPage() {
   const isManufacturer = profile.node_type === "MANUFACTURER"
   const isCf = profile.node_type === "CF_AGENT"
   const isWholesaler = profile.node_type === "WHOLESALER"
+  const isRetailer = profile.node_type === "RETAILER"
 
   const tabs: { key: string; label: string; icon: React.ReactNode }[] =
     isManufacturer
@@ -184,9 +185,16 @@ export default function InventoryPage() {
           ? [
               { key: "stock", label: "Stock", icon: <Layers className="h-3.5 w-3.5" /> },
               { key: "inbound", label: "Inbound", icon: <Inbox className="h-3.5 w-3.5" /> },
+              { key: "outbound", label: "Dispatch", icon: <Truck className="h-3.5 w-3.5" /> },
               { key: "returns", label: "Returns", icon: <Undo2 className="h-3.5 w-3.5" /> },
             ]
-          : []
+          : isRetailer
+            ? [
+                { key: "stock", label: "Stock", icon: <Layers className="h-3.5 w-3.5" /> },
+                { key: "inbound", label: "Inbound", icon: <Inbox className="h-3.5 w-3.5" /> },
+                { key: "returns", label: "Returns", icon: <Undo2 className="h-3.5 w-3.5" /> },
+              ]
+            : []
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -239,7 +247,11 @@ export default function InventoryPage() {
         {isCf && tab === "returns" && <ReturnsSection />}
 
         {isWholesaler && tab === "inbound" && <InboundSection />}
+        {isWholesaler && tab === "outbound" && <OutboundSection />}
         {isWholesaler && tab === "returns" && <ReturnsSection />}
+
+        {isRetailer && tab === "inbound" && <InboundSection />}
+        {isRetailer && tab === "returns" && <ReturnsSection />}
       </main>
     </div>
   )
@@ -617,7 +629,7 @@ function OutboundSection() {
     <DispatchSection
       direction="outbound"
       title="Outward dispatches"
-      description="Goods you have shipped to wholesalers"
+      description="Goods you have shipped downstream"
       formMode="dispatch"
       onlyType="SALE"
     />
@@ -1392,6 +1404,15 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
     queryFn: () => apiGet<FirmProfile>("/v1/firms/me"),
   })
   const isManufacturer = profile?.node_type === "MANUFACTURER"
+  // What this node may dispatch to (mirrors backend SUPPLY_EDGES) — for labels.
+  const destHint =
+    profile?.node_type === "MANUFACTURER"
+      ? "C&F / Wholesaler"
+      : profile?.node_type === "CF_AGENT"
+        ? "Wholesaler / Retailer"
+        : profile?.node_type === "WHOLESALER"
+          ? "Retailer"
+          : "downstream firm"
 
   // Manufacturers dispatch their own production batches; resellers (C&F,
   // wholesaler) dispatch whatever they hold in their ledger.
@@ -1424,13 +1445,10 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
     enabled: open && isManufacturer,
   })
   const [nameQuery, setNameQuery] = useState("")
+  // Search all approved firms; the server validates the supply edge on submit.
   const nameSearch = useQuery({
     queryKey: ["inventory", "firm-search", "dispatch-dest", nameQuery.trim()],
-    queryFn: () =>
-      inventoryApi.searchFirms(
-        nameQuery.trim(),
-        isManufacturer ? undefined : "WHOLESALER",
-      ),
+    queryFn: () => inventoryApi.searchFirms(nameQuery.trim()),
     enabled: open && nameQuery.trim().length >= 2,
     staleTime: 30_000,
   })
@@ -1519,9 +1537,7 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
       </CardHeader>
       <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div>
-          <Label>
-            {isManufacturer ? "Destination (C&F / Wholesaler)" : "Destination wholesaler"}
-          </Label>
+          <Label>Destination ({destHint})</Label>
           {/* Manufacturer: quick-pick from approved C&F agents */}
           {isManufacturer && (approvedAgents.data?.length ?? 0) > 0 && (
             <div className="flex flex-wrap gap-1 mb-1.5 mt-1">
@@ -1545,11 +1561,7 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
           <Input
             value={nameQuery}
             onChange={(e) => setNameQuery(e.target.value)}
-            placeholder={
-              isManufacturer
-                ? "Search by name, or paste a UFID below"
-                : "Search wholesaler by name, or paste a UFID below"
-            }
+            placeholder="Search by name, or paste a UFID below"
             className="mb-1.5"
           />
           {(nameSearch.data?.length ?? 0) > 0 && (
