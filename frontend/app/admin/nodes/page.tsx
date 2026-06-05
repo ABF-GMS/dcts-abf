@@ -34,6 +34,8 @@ const STATUS_LABELS: Record<NodeStatus, string> = {
 const TYPE_LABELS: Record<string, string> = {
   MANUFACTURER: "Manufacturer",
   CF_AGENT: "C&F Agent",
+  WHOLESALER: "Wholesaler",
+  RETAILER: "Retailer",
   INSPECTOR: "Inspector",
   ADMIN: "Admin",
 }

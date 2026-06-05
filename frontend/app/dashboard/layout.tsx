@@ -25,6 +25,7 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { NotificationBell } from "@/components/NotificationBell"
 import type { NodeStatus } from "@/types"
+import { NODE_TYPE_LABELS } from "@/types"
 
 const SIDEBAR_KEY = "firm_sidebar_collapsed"
 
@@ -142,11 +143,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     (n) => n.show && (n.alwaysShow || approved),
   )
 
-  const roleLabel = isMfr
-    ? "Manufacturer"
-    : isWholesaler
-      ? "Wholesaler"
-      : "C&F Agent"
+  const roleLabel = NODE_TYPE_LABELS[profile.node_type] ?? profile.node_type
 
   return (
     <div className="min-h-screen bg-slate-50 flex">

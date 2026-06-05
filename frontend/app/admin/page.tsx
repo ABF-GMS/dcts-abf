@@ -21,6 +21,7 @@ import type {
   RecentTransaction, TxnStatus, TxnType,
   AdminSearchResponse,
   StockAlertBucket, StockAlertsResponse,
+  NodeType,
 } from "@/types"
 
 // ─── Data fetching ────────────────────────────────────────────────────────────
@@ -63,9 +64,11 @@ const STATUS_FILTER_LABEL: Record<StatusFilter, string> = {
   ANOMALIES: "Anomalies (rejected + cancelled)",
 }
 
-const NODE_TYPE_LABEL: Record<"MANUFACTURER" | "CF_AGENT", string> = {
+const NODE_TYPE_LABEL: Partial<Record<NodeType, string>> = {
   MANUFACTURER: "Manufacturer",
   CF_AGENT: "C&F Agent",
+  WHOLESALER: "Wholesaler",
+  RETAILER: "Retailer",
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -725,7 +728,7 @@ function FirmRow({ firm }: { firm: FirmListItem }) {
       <div className="flex-1 min-w-0">
         <p className="text-gray-900 font-medium truncate">{firm.trade_name}</p>
         <p className="text-gray-400 text-[11px] truncate">
-          {firm.ufid ?? "—"} · {NODE_TYPE_LABEL[firm.node_type as "MANUFACTURER" | "CF_AGENT"] ?? firm.node_type}
+          {firm.ufid ?? "—"} · {NODE_TYPE_LABEL[firm.node_type as NodeType] ?? firm.node_type}
         </p>
       </div>
       <div className="text-right shrink-0">

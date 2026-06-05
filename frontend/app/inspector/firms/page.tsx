@@ -20,6 +20,7 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { apiGet, apiPatch } from "@/lib/api"
+import { NODE_TYPE_LABELS, type NodeType } from "@/types"
 
 type FirmStatus = "PENDING" | "APPROVED" | "REJECTED" | "SUSPENDED"
 
@@ -117,7 +118,7 @@ function FirmCard({ firm, onAction }: { firm: FirmRow; onAction: () => void }) {
             <h3 className="font-semibold truncate">{firm.trade_name}</h3>
             <Badge className={STATUS_STYLE[firm.status]}>{firm.status}</Badge>
             <span className="text-[10px] uppercase tracking-wider text-gray-400">
-              {firm.node_type === "CF_AGENT" ? "C&F" : "Manufacturer"}
+              {NODE_TYPE_LABELS[firm.node_type as NodeType] ?? firm.node_type}
             </span>
           </div>
           <p className="text-xs text-gray-500 mt-1">{firm.legal_name} · {firm.ufid ?? "UFID pending"}</p>
