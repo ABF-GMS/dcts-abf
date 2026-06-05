@@ -41,6 +41,8 @@ from models.enums import (
     TxnTypeEnum,
 )
 from services.notification_service import notify
+from models.cf_wholesaler_link import CfWholesalerLink
+from models.enums import CfWholesalerLinkStatusEnum
 from models.stock_destruction import StockDestruction
 from models.node_registry import NodeRegistry
 from models.product_master import ProductMaster
@@ -94,6 +96,29 @@ def _client_ip(request: Request) -> str:
     if request.client and request.client.host:
         return request.client.host
     return "0.0.0.0"
+
+
+# ── Supply-chain edges ─────────────────────────────────────────────────────
+#
+# The directed graph of who may dispatch stock to whom. A SALE is permitted
+# along an edge; a RETURN is permitted along its reverse. This is the single
+# source of truth for routing — extend it here rather than adding new
+# node-type checks scattered through the dispatch/return entry points.
+SUPPLY_EDGES: dict[NodeTypeEnum, set[NodeTypeEnum]] = {
+    NodeTypeEnum.MANUFACTURER: {NodeTypeEnum.CF_AGENT, NodeTypeEnum.WHOLESALER},
+    NodeTypeEnum.CF_AGENT: {NodeTypeEnum.WHOLESALER, NodeTypeEnum.RETAILER},
+    NodeTypeEnum.WHOLESALER: {NodeTypeEnum.RETAILER},
+}
+
+
+def _can_dispatch(from_type: NodeTypeEnum, to_type: NodeTypeEnum) -> bool:
+    """True if `from_type` may send a SALE to `to_type`."""
+    return to_type in SUPPLY_EDGES.get(from_type, set())
+
+
+def _can_return(from_type: NodeTypeEnum, to_type: NodeTypeEnum) -> bool:
+    """True if `from_type` may return stock to `to_type` (reverse of a supply edge)."""
+    return from_type in SUPPLY_EDGES.get(to_type, set())
 
 
 # ── Service ──────────────────────────────────────────────────────────────────
@@ -246,7 +271,7 @@ class InventoryService:
             out.append(self._to_batch_response(batch, drug, qty_in_hand))
         return out
 
-    # ── Outward dispatch (Manufacturer → C&F) ───────────────────────────
+    # ── Outward dispatch (Manufacturer/C&F → downstream) ─────────────────
 
     async def dispatch_outward(
         self,
@@ -255,7 +280,9 @@ class InventoryService:
         request: Request,
     ) -> TransactionResponse:
         """
-        Manufacturer ships stock to a C&F agent.
+        A node ships stock downstream along an allowed supply edge
+        (see SUPPLY_EDGES). Today: Manufacturer → C&F / Wholesaler, and
+        C&F → Wholesaler.
 
         Two-phase escrow:
           - On INITIATED: sender's ledger is decremented; receiver is NOT yet
@@ -263,23 +290,27 @@ class InventoryService:
           - The transaction_log row is INITIATED until the receiver acts.
 
         Effect (single DB transaction, with FOR UPDATE on sender's ledger):
-          - validate sender = MANUFACTURER, recipient = APPROVED CF_AGENT
+          - validate sender→receiver edge, recipient APPROVED
           - SELECT FOR UPDATE on (sender, batch) ledger row
           - check qty_in_hand >= qty
           - INSERT transaction_log: txn_type=SALE, status=INITIATED
           - UPDATE sender ledger: qty_in_hand -= qty
-          - UPDATE batch_registry: qty_released += qty
+          - UPDATE batch_registry: qty_released += qty  (manufacturer origin only)
           - INSERT audit_log
-        """
-        if sender.node_type != NodeTypeEnum.MANUFACTURER:
-            raise _bad("ROLE_FORBIDDEN", "Only manufacturers can dispatch outward",
-                       http=status.HTTP_403_FORBIDDEN)
 
+        qty_released accounting: the batch counter only moves when the
+        *manufacturer* dispatches its own stock. A reseller (C&F) passing
+        goods onward leaves qty_released untouched — the units were already
+        counted as released when they first left the manufacturer.
+        """
         receiver = await self._lookup_node_by_ufid(payload.to_ufid)
-        if receiver.node_type != NodeTypeEnum.CF_AGENT:
-            raise _bad("UNSUPPORTED_DESTINATION",
-                       "In this phase manufacturers can only dispatch to a C&F agent",
-                       field="to_ufid")
+        if not _can_dispatch(sender.node_type, receiver.node_type):
+            raise _bad(
+                "UNSUPPORTED_DESTINATION",
+                f"A {sender.node_type.value} cannot dispatch to a "
+                f"{receiver.node_type.value}",
+                field="to_ufid",
+            )
         if receiver.status != NodeStatusEnum.APPROVED:
             raise _bad("FIRM_NOT_APPROVED",
                        "Destination firm is not approved", field="to_ufid",
@@ -288,7 +319,22 @@ class InventoryService:
             raise _bad("SAME_NODE", "Sender and receiver cannot be the same firm",
                        field="to_ufid")
 
-        batch = await self._load_owned_batch(sender.node_id, payload.batch_id)
+        is_manufacturer_origin = sender.node_type == NodeTypeEnum.MANUFACTURER
+
+        # A C&F may only ship to a wholesaler it has an APPROVED partnership
+        # link with — that link subsystem is the gate for this trade edge.
+        if (sender.node_type == NodeTypeEnum.CF_AGENT
+                and receiver.node_type == NodeTypeEnum.WHOLESALER):
+            await self._assert_cf_wholesaler_link(sender.node_id, receiver.node_id)
+
+        if is_manufacturer_origin:
+            # Manufacturer can only dispatch a batch it produced.
+            batch = await self._load_owned_batch(sender.node_id, payload.batch_id)
+        else:
+            # A reseller dispatches stock it holds in its own ledger; the
+            # FOR UPDATE lock + qty check in _create_transit_txn enforces
+            # that it actually holds enough.
+            batch = await self._load_batch(payload.batch_id)
 
         # ── Guard: expired batch must not be dispatched ───────────────────
         if batch.expiry_date < date.today():
@@ -300,22 +346,25 @@ class InventoryService:
             )
 
         # ── Guard: molecule approval must be ACTIVE to dispatch stock ─────
-        # If the MFR's approval has lapsed (EXPIRED/SUSPENDED/REJECTED), the
-        # firm cannot send out any stock under that molecule, even from
-        # batches produced when the approval was still valid.
-        from services.manufacturer_formulation_service import assert_sku_dispatchable
-        try:
-            await assert_sku_dispatchable(self._db, batch.mfr_sku_id)
-        except LookupError as exc:
-            raise _bad(
-                "UNKNOWN_SKU", str(exc),
-                field="batch_id", http=status.HTTP_404_NOT_FOUND,
-            ) from exc
-        except ValueError as exc:
-            raise _bad(
-                "APPROVAL_NOT_ACTIVE", str(exc),
-                field="batch_id", http=status.HTTP_409_CONFLICT,
-            ) from exc
+        # Only meaningful for the manufacturer dispatching its own production:
+        # if the MFR's approval has lapsed (EXPIRED/SUSPENDED/REJECTED), it
+        # cannot send out any stock under that molecule, even from batches
+        # produced when the approval was still valid. Resellers downstream are
+        # not gated on the manufacturer's approval state.
+        if is_manufacturer_origin:
+            from services.manufacturer_formulation_service import assert_sku_dispatchable
+            try:
+                await assert_sku_dispatchable(self._db, batch.mfr_sku_id)
+            except LookupError as exc:
+                raise _bad(
+                    "UNKNOWN_SKU", str(exc),
+                    field="batch_id", http=status.HTTP_404_NOT_FOUND,
+                ) from exc
+            except ValueError as exc:
+                raise _bad(
+                    "APPROVAL_NOT_ACTIVE", str(exc),
+                    field="batch_id", http=status.HTTP_409_CONFLICT,
+                ) from exc
 
         # ── Guard: active destruction request blocks dispatch ─────────────
         active_dr_count_row = await self._db.execute(
@@ -349,11 +398,11 @@ class InventoryService:
             original_txn_id=None,
             invoice_doc_s3_key=payload.invoice_doc_s3_key,
             eway_bill_s3_key=payload.eway_bill_s3_key,
-            update_qty_released_delta=+qty,
+            update_qty_released_delta=(+qty if is_manufacturer_origin else 0),
             request=request,
         )
 
-    # ── Return (C&F → Manufacturer) ─────────────────────────────────────
+    # ── Return (downstream → its supplier) ──────────────────────────────
 
     async def initiate_return(
         self,
@@ -362,34 +411,41 @@ class InventoryService:
         request: Request,
     ) -> TransactionResponse:
         """
-        C&F sends stock back to the manufacturer (full or partial).
+        A node sends stock back to a node that may supply it (the reverse of
+        a supply edge). Today: C&F → Manufacturer, Wholesaler → C&F /
+        Manufacturer.
 
-        Two-phase: on INITIATED, the C&F's ledger is decremented and the
-        manufacturer is NOT yet credited. Manufacturer accepts/rejects
-        downstream.
+        Two-phase: on INITIATED, the sender's ledger is decremented and the
+        receiver is NOT yet credited. The receiver accepts/rejects downstream.
 
-        On INITIATED we DO NOT touch batch_registry.qty_released — the
-        goods have left the C&F but have not yet returned to the manufacturer.
-        qty_released is only adjusted when the return is CONFIRMED by the
-        manufacturer (then -= qty), keeping the invariant
+        On INITIATED we DO NOT touch batch_registry.qty_released. It is only
+        adjusted when a return is CONFIRMED *back to the manufacturer* (then
+        -= qty), keeping the invariant
         qty_released = qty_produced - qty_in_hand(mfr) - qty_destroyed.
+        A return that lands at a reseller (e.g. Wholesaler → C&F) leaves
+        qty_released untouched — the goods are still in the market.
         """
-        if sender.node_type != NodeTypeEnum.CF_AGENT:
-            raise _bad("ROLE_FORBIDDEN", "Only C&F agents can return stock in this phase",
-                       http=status.HTTP_403_FORBIDDEN)
-
         receiver = await self._lookup_node_by_ufid(payload.to_ufid)
-        if receiver.node_type != NodeTypeEnum.MANUFACTURER:
-            raise _bad("UNSUPPORTED_DESTINATION",
-                       "Returns must be sent to a manufacturer in this phase",
-                       field="to_ufid")
+        if not _can_return(sender.node_type, receiver.node_type):
+            raise _bad(
+                "UNSUPPORTED_DESTINATION",
+                f"A {sender.node_type.value} cannot return stock to a "
+                f"{receiver.node_type.value}",
+                field="to_ufid",
+            )
         if receiver.status != NodeStatusEnum.APPROVED:
             raise _bad("FIRM_NOT_APPROVED",
-                       "Destination manufacturer is not approved",
+                       "Destination firm is not approved",
                        field="to_ufid", http=status.HTTP_403_FORBIDDEN)
+        if receiver.node_id == sender.node_id:
+            raise _bad("SAME_NODE", "Sender and receiver cannot be the same firm",
+                       field="to_ufid")
 
         batch = await self._load_batch(payload.batch_id)
-        if batch.manufacturer_id != receiver.node_id:
+        # When returning to a manufacturer, it must be the batch's own
+        # manufacturer. Returns to a reseller carry no such constraint.
+        if (receiver.node_type == NodeTypeEnum.MANUFACTURER
+                and batch.manufacturer_id != receiver.node_id):
             raise _bad("WRONG_MANUFACTURER",
                        "Batch is not owned by the destination manufacturer",
                        field="to_ufid")
@@ -774,12 +830,14 @@ class InventoryService:
                 drug_code=txn.drug_code, qty=txn.qty,
                 last_txn_id=txn.txn_id, when=now,
             )
-            # On CONFIRMED return: the manufacturer just got the goods back —
-            # qty_released decreases by the returned qty (it's no longer
-            # "released" once it's back in the manufacturer's hands).
+            # On CONFIRMED return: qty_released only decreases when the goods
+            # land back with the batch's *manufacturer* (no longer "released"
+            # once in the manufacturer's hands). A return that lands at a
+            # reseller (e.g. Wholesaler → C&F) leaves qty_released untouched.
             if txn.txn_type == TxnTypeEnum.RETURN:
                 batch = await self._load_batch(txn.batch_id)
-                batch.qty_released -= txn.qty
+                if batch.manufacturer_id == txn.to_node_id:
+                    batch.qty_released -= txn.qty
 
         elif new_status in (TxnStatusEnum.REJECTED, TxnStatusEnum.CANCELLED):
             # Sender's ledger row exists (it was decremented at INITIATED).
@@ -792,10 +850,14 @@ class InventoryService:
             ledger_row.qty_in_hand += txn.qty
             ledger_row.last_txn_id = txn.txn_id
             ledger_row.last_updated = now
-            # Reverse the qty_released bump we applied at SALE INITIATED.
+            # Reverse the qty_released bump we applied at SALE INITIATED —
+            # but only if there was one. The bump only happens when the
+            # manufacturer dispatches its own stock; a reseller's SALE
+            # (e.g. C&F → Wholesaler) never moved qty_released.
             if txn.txn_type == TxnTypeEnum.SALE:
                 batch = await self._load_batch(txn.batch_id)
-                batch.qty_released -= txn.qty
+                if batch.manufacturer_id == txn.from_node_id:
+                    batch.qty_released -= txn.qty
 
         # ── Acknowledgement row ─────────────────────────────────────────
         self._db.add(TransactionAcknowledgement(
@@ -953,6 +1015,28 @@ class InventoryService:
             .limit(1)
         )
         return result.scalar_one_or_none()
+
+    async def _assert_cf_wholesaler_link(
+        self, cf_node_id: str, wholesaler_node_id: str
+    ) -> None:
+        """Require an APPROVED C&F ↔ Wholesaler partnership before trade."""
+        link = (
+            await self._db.execute(
+                select(CfWholesalerLink).where(
+                    CfWholesalerLink.cf_node_id == cf_node_id,
+                    CfWholesalerLink.wholesaler_node_id == wholesaler_node_id,
+                    CfWholesalerLink.status == CfWholesalerLinkStatusEnum.APPROVED,
+                )
+            )
+        ).scalar_one_or_none()
+        if link is None:
+            raise _bad(
+                "NO_PARTNERSHIP_LINK",
+                "You must have an approved partnership link with this "
+                "wholesaler before dispatching stock to them.",
+                field="to_ufid",
+                http=status.HTTP_403_FORBIDDEN,
+            )
 
     async def _lookup_node_by_ufid(self, ufid: str) -> NodeRegistry:
         result = await self._db.execute(

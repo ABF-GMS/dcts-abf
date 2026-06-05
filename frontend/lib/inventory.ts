@@ -113,7 +113,7 @@ export const inventoryApi = {
       `/v1/inventory/firms/lookup?ufid=${encodeURIComponent(ufid)}`,
     ),
 
-  searchFirms: (q: string, nodeType?: "MANUFACTURER" | "CF_AGENT" | "WHOLESALER") => {
+  searchFirms: (q: string, nodeType?: "MANUFACTURER" | "CF_AGENT" | "WHOLESALER" | "RETAILER") => {
     const params = new URLSearchParams({ q })
     if (nodeType) params.set("node_type", nodeType)
     return apiGet<FirmLookupSummary[]>(

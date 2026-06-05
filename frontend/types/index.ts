@@ -2,8 +2,19 @@ export type NodeType =
   | "MANUFACTURER"
   | "CF_AGENT"
   | "WHOLESALER"
+  | "RETAILER"
   | "INSPECTOR"
   | "ADMIN"
+
+// Single source of truth for human-readable node-type labels.
+export const NODE_TYPE_LABELS: Record<NodeType, string> = {
+  MANUFACTURER: "Manufacturer",
+  CF_AGENT: "C&F Agent",
+  WHOLESALER: "Wholesaler",
+  RETAILER: "Retailer",
+  INSPECTOR: "Inspector",
+  ADMIN: "Admin",
+}
 export type NodeStatus = "PENDING" | "APPROVED" | "REJECTED" | "SUSPENDED"
 
 export type DocVerificationStatus =

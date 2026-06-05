@@ -9,6 +9,7 @@ import { Separator } from "@/components/ui/separator"
 import { useAuthStore } from "@/store/auth"
 import { apiGet } from "@/lib/api"
 import { LicenseRenewalCard } from "../_license-renewal"
+import { NODE_TYPE_LABELS, type NodeType } from "@/types"
 
 function Field({
   label,
@@ -120,14 +121,13 @@ export default function ProfilePage() {
   const { profile } = useAuthStore()
   if (!profile) return null
 
-  const isMfr = profile.node_type === "MANUFACTURER"
 
   return (
     <div className="max-w-5xl mx-auto px-4 py-6 space-y-6">
       <div>
         <h1 className="text-xl font-bold">Profile</h1>
         <p className="text-sm text-muted-foreground mt-0.5">
-          {isMfr ? "Manufacturer" : "C&F Agent"} ·{" "}
+          {NODE_TYPE_LABELS[profile.node_type as NodeType] ?? profile.node_type} ·{" "}
           {profile.ufid ?? <span className="italic">UFID pending approval</span>}
         </p>
       </div>

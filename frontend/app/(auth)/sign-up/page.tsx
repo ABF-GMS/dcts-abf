@@ -14,6 +14,7 @@ import {
   Building2,
   Truck,
   Warehouse,
+  Store,
   Upload,
   Check,
   CheckCircle2,
@@ -70,10 +71,15 @@ const baseSchema = z.object({
   license_no: z.string().min(3, "License number is required"),
   license_authority: z.string().min(2, "Issuing authority is required"),
   license_validity: z.string().min(1, "License expiry date is required"),
+  // Optional at the schema level (retailers/hospitals have no CIN). Required-
+  // for-company enforcement happens in onSubmit based on the selected role.
   cin: z
     .string()
     .toUpperCase()
-    .regex(CIN_REGEX, "Invalid CIN. Expected 21 chars, e.g. U17110MH2020PTC123456"),
+    .refine(
+      (v) => v === "" || CIN_REGEX.test(v),
+      "Invalid CIN. Expected 21 chars, e.g. U17110MH2020PTC123456",
+    ),
   gstin: z
     .string()
     .regex(/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/, "Invalid GSTIN format"),
@@ -461,12 +467,25 @@ export default function SignUpPage() {
 
   const isCF = nodeType === "CF_AGENT"
   const isMfr = nodeType === "MANUFACTURER"
+  const isWholesaler = nodeType === "WHOLESALER"
+  const isRetailer = nodeType === "RETAILER"
+  // CIN (Certificate of Incorporation) only applies to company-type firms.
+  // Retailers register as individuals/proprietorships — no CIN.
+  const requiresCin = !isRetailer
+  const roleLabel = isCF
+    ? "C&F Agent"
+    : isMfr
+      ? "Manufacturer"
+      : isWholesaler
+        ? "Wholesaler"
+        : "Retailer"
 
   const {
     register,
     handleSubmit,
     control,
     getValues,
+    setError,
     formState: { errors },
   } = useForm<FormValues>({
     resolver: zodResolver(baseSchema),
@@ -513,10 +532,14 @@ export default function SignUpPage() {
 
     const missingDrug = !drugLicenseFile
     const missingGst = !gstCertFile
-    // CIN cert required for company-type firms (MFR / CFA — currently the only
-    // self-registration roles). Backend will re-validate, but flag early.
-    const missingCin = !cinDocFile
+    // CIN cert + number required only for company-type firms (MFR / C&F /
+    // Wholesaler). Retailers register without a CIN. Backend re-validates.
+    const missingCin = requiresCin && !cinDocFile
     setDocErrors({ drugLicense: missingDrug, gstCert: missingGst, cinDoc: missingCin })
+
+    if (requiresCin && !values.cin) {
+      setError("cin", { message: "CIN is required for company-type firms" })
+    }
 
     const fileErrors = (values.additional_licenses ?? []).map(
       (_, i) => !licenseFiles[i],
@@ -532,6 +555,7 @@ export default function SignUpPage() {
       missingDrug ||
       missingGst ||
       missingCin ||
+      (requiresCin && !values.cin) ||
       fileErrors.some(Boolean) ||
       formulationFileErrs.some(Boolean)
     )
@@ -548,7 +572,7 @@ export default function SignUpPage() {
       ] = await Promise.all([
         uploadDoc(drugLicenseFile, "drug_license"),
         uploadDoc(gstCertFile, "gst_cert"),
-        uploadDoc(cinDocFile as File, "cin_cert"),
+        cinDocFile ? uploadDoc(cinDocFile, "cin_cert") : Promise.resolve(null),
         ...licenseFiles.map((f) => uploadDoc(f as File, "additional_license")),
         ...formulationFiles
           .slice(0, formulationsForUpload.length)
@@ -620,7 +644,7 @@ export default function SignUpPage() {
             </p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
             <button
               type="button"
               onClick={() => { setNodeType("MANUFACTURER"); setStep(2) }}
@@ -662,6 +686,20 @@ export default function SignUpPage() {
                 <p className="text-xs text-muted-foreground mt-0.5">Pharma wholesaler / distributor</p>
               </div>
             </button>
+
+            <button
+              type="button"
+              onClick={() => { setNodeType("RETAILER"); setStep(2) }}
+              className="flex flex-col items-center gap-3 border rounded-xl p-6 hover:border-slate-900 hover:bg-white transition-all group"
+            >
+              <div className="w-10 h-10 rounded-lg bg-slate-100 group-hover:bg-slate-900 flex items-center justify-center transition-colors">
+                <Store className="w-5 h-5 text-slate-600 group-hover:text-white transition-colors" />
+              </div>
+              <div className="text-center">
+                <p className="font-medium text-sm">Retailer</p>
+                <p className="text-xs text-muted-foreground mt-0.5">Pharmacy / chemist / retail outlet</p>
+              </div>
+            </button>
           </div>
 
           <p className="text-center text-sm text-muted-foreground">
@@ -701,7 +739,7 @@ export default function SignUpPage() {
             <span className="font-semibold">DCTS Registration</span>
           </div>
           <Badge variant="secondary">
-            {isCF ? "C&F Agent" : isMfr ? "Manufacturer" : "Wholesaler"}
+            {roleLabel}
           </Badge>
         </div>
 
@@ -745,20 +783,22 @@ export default function SignUpPage() {
                   {formErrors.license_validity && <p className="text-xs text-destructive">{formErrors.license_validity.message}</p>}
                 </div>
 
-                <div className="space-y-1.5">
-                  <Label htmlFor="cin">CIN *</Label>
-                  <Input
-                    id="cin"
-                    placeholder="U17110MH2020PTC123456"
-                    maxLength={21}
-                    style={{ textTransform: "uppercase" }}
-                    {...register("cin")}
-                  />
-                  <p className="text-xs text-muted-foreground">
-                    21-char Company Identification Number issued by MCA
-                  </p>
-                  {formErrors.cin && <p className="text-xs text-destructive">{formErrors.cin.message}</p>}
-                </div>
+                {requiresCin && (
+                  <div className="space-y-1.5">
+                    <Label htmlFor="cin">CIN *</Label>
+                    <Input
+                      id="cin"
+                      placeholder="U17110MH2020PTC123456"
+                      maxLength={21}
+                      style={{ textTransform: "uppercase" }}
+                      {...register("cin")}
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      21-char Company Identification Number issued by MCA
+                    </p>
+                    {formErrors.cin && <p className="text-xs text-destructive">{formErrors.cin.message}</p>}
+                  </div>
+                )}
 
                 <div className="space-y-1.5">
                   <Label htmlFor="gstin">GSTIN *</Label>
@@ -916,21 +956,23 @@ export default function SignUpPage() {
                     <p className="text-xs text-destructive">GST certificate is required</p>
                   )}
                 </div>
-                <div className="space-y-1 sm:col-span-2">
-                  <FilePicker
-                    label="CIN Certificate *"
-                    hint="Upload Certificate of Incorporation from MCA (PDF / image)"
-                    file={cinDocFile}
-                    hasError={docErrors.cinDoc}
-                    onChange={(f) => {
-                      setCinDocFile(f)
-                      if (f) setDocErrors((e) => ({ ...e, cinDoc: false }))
-                    }}
-                  />
-                  {docErrors.cinDoc && (
-                    <p className="text-xs text-destructive">CIN certificate is required for company-type firms</p>
-                  )}
-                </div>
+                {requiresCin && (
+                  <div className="space-y-1 sm:col-span-2">
+                    <FilePicker
+                      label="CIN Certificate *"
+                      hint="Upload Certificate of Incorporation from MCA (PDF / image)"
+                      file={cinDocFile}
+                      hasError={docErrors.cinDoc}
+                      onChange={(f) => {
+                        setCinDocFile(f)
+                        if (f) setDocErrors((e) => ({ ...e, cinDoc: false }))
+                      }}
+                    />
+                    {docErrors.cinDoc && (
+                      <p className="text-xs text-destructive">CIN certificate is required for company-type firms</p>
+                    )}
+                  </div>
+                )}
               </CardContent>
             </Card>
 

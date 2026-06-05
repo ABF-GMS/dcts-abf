@@ -21,6 +21,7 @@ import type {
   RecentTransaction, TxnStatus, TxnType,
   AdminSearchResponse,
   StockAlertBucket, StockAlertsResponse,
+  NodeType,
 } from "@/types"
 
 // ─── Data fetching ────────────────────────────────────────────────────────────
@@ -50,7 +51,7 @@ const TXN_TYPE_STYLE: Record<TxnType, string> = {
 }
 
 type Region = "all" | "punjab" | "other"
-type NodeTypeFilter = "all" | "MANUFACTURER" | "CF_AGENT"
+type NodeTypeFilter = "all" | "MANUFACTURER" | "CF_AGENT" | "WHOLESALER" | "RETAILER"
 type StatusFilter = "all" | TxnStatus | "ANOMALIES"
 type SinceFilter = "all" | 1 | 7 | 30
 
@@ -63,9 +64,11 @@ const STATUS_FILTER_LABEL: Record<StatusFilter, string> = {
   ANOMALIES: "Anomalies (rejected + cancelled)",
 }
 
-const NODE_TYPE_LABEL: Record<"MANUFACTURER" | "CF_AGENT", string> = {
+const NODE_TYPE_LABEL: Partial<Record<NodeType, string>> = {
   MANUFACTURER: "Manufacturer",
   CF_AGENT: "C&F Agent",
+  WHOLESALER: "Wholesaler",
+  RETAILER: "Retailer",
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -222,7 +225,7 @@ function SearchBar() {
                         </p>
                       </div>
                       <span className="text-[10px] uppercase tracking-wide text-gray-400 shrink-0">
-                        {f.node_type === "CF_AGENT" ? "C&F" : "MFR"}
+                        {NODE_TYPE_LABEL[f.node_type as NodeType] ?? f.node_type}
                       </span>
                     </Link>
                   ))}
@@ -688,6 +691,8 @@ function FirmListWidget() {
             <option value="all">All types</option>
             <option value="MANUFACTURER">Manufacturer</option>
             <option value="CF_AGENT">C&F Agent</option>
+            <option value="WHOLESALER">Wholesaler</option>
+            <option value="RETAILER">Retailer</option>
           </select>
         </div>
       </div>
@@ -725,7 +730,7 @@ function FirmRow({ firm }: { firm: FirmListItem }) {
       <div className="flex-1 min-w-0">
         <p className="text-gray-900 font-medium truncate">{firm.trade_name}</p>
         <p className="text-gray-400 text-[11px] truncate">
-          {firm.ufid ?? "—"} · {NODE_TYPE_LABEL[firm.node_type as "MANUFACTURER" | "CF_AGENT"] ?? firm.node_type}
+          {firm.ufid ?? "—"} · {NODE_TYPE_LABEL[firm.node_type as NodeType] ?? firm.node_type}
         </p>
       </div>
       <div className="text-right shrink-0">

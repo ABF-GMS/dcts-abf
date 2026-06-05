@@ -18,21 +18,24 @@ import { Badge } from "@/components/ui/badge"
 import { Separator } from "@/components/ui/separator"
 import { api, apiGet, apiPost } from "@/lib/api"
 import type { DistrictListResponse, GeographyDistrict } from "@/types"
+import { NODE_TYPE_LABELS } from "@/types"
 
 // ─── Schema ───────────────────────────────────────────────────────────────────
 
 const schema = z.object({
-  node_type: z.enum(["MANUFACTURER", "CF_AGENT", "WHOLESALER"]),
+  node_type: z.enum(["MANUFACTURER", "CF_AGENT", "WHOLESALER", "RETAILER"]),
   trade_name: z.string().min(2, "Required"),
   legal_name: z.string().min(2, "Required"),
   license_no: z.string().min(3, "Required"),
   license_authority: z.string().min(2, "Required"),
   license_validity: z.string().min(1, "Required"),
+  // Optional at schema level (retailers have no CIN); required-for-company
+  // enforced in onSubmit based on the selected node type.
   cin: z
     .string()
     .toUpperCase()
-    .regex(
-      /^[LU][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}$/,
+    .refine(
+      (v) => v === "" || /^[LU][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}$/.test(v),
       "Invalid CIN. Expected 21 chars, e.g. U17110MH2020PTC123456",
     ),
   gstin: z.string().regex(/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/, "Invalid GSTIN"),
@@ -160,10 +163,12 @@ export default function InspectorRegisterPage() {
       .catch(() => setDistricts([]))
   }, [])
 
-  const { register, handleSubmit, control, formState: { errors } } = useForm<FormInput, unknown, FormValues>({
+  const { register, handleSubmit, control, watch, setError, formState: { errors } } = useForm<FormInput, unknown, FormValues>({
     resolver: zodResolver(schema),
     defaultValues: { node_type: "MANUFACTURER", additional_licenses: [] },
   })
+  // CIN only applies to company-type firms; retailers register without one.
+  const requiresCin = watch("node_type") !== "RETAILER"
   const { fields: licenseFields, append, remove } = useFieldArray({
     control,
     name: "additional_licenses",
@@ -172,12 +177,16 @@ export default function InspectorRegisterPage() {
   const onSubmit = async (values: FormValues) => {
     const missingDrug = !drugFile
     const missingGst = !gstFile
-    // CIN required for company-type firms (MFR / CFA). Backend will re-validate.
-    const missingCin = !cinFile
+    // CIN required only for company-type firms (MFR / C&F / Wholesaler).
+    // Retailers register without a CIN. Backend re-validates.
+    const missingCin = requiresCin && !cinFile
     setDocErrors({ drug: missingDrug, gst: missingGst, cin: missingCin })
+    if (requiresCin && !values.cin) {
+      setError("cin", { message: "CIN is required for company-type firms" })
+    }
     const fileErrors = (values.additional_licenses ?? []).map((_, i) => !licenseFiles[i])
     setLicenseFileErrors(fileErrors)
-    if (missingDrug || missingGst || missingCin || fileErrors.some(Boolean)) return
+    if (missingDrug || missingGst || missingCin || (requiresCin && !values.cin) || fileErrors.some(Boolean)) return
 
     setLoading(true)
     try {
@@ -193,7 +202,7 @@ export default function InspectorRegisterPage() {
       const [drugKey, gstKey, cinKey, ...restKeys] = await Promise.all([
         upload(drugFile!, "drug_license"),
         upload(gstFile!, "gst_cert"),
-        upload(cinFile!, "cin_cert"),
+        cinFile ? upload(cinFile, "cin_cert") : Promise.resolve(null),
         ...licenseFiles.map((file) => upload(file as File, "additional_license")),
         ...premiseFiles.map((file) => upload(file, "premise_photo")),
       ])
@@ -263,12 +272,10 @@ export default function InspectorRegisterPage() {
           <Card>
             <CardHeader><CardTitle className="text-base">Firm type</CardTitle></CardHeader>
             <CardContent className="flex gap-3">
-              {(["MANUFACTURER", "CF_AGENT", "WHOLESALER"] as const).map((t) => (
+              {(["MANUFACTURER", "CF_AGENT", "WHOLESALER", "RETAILER"] as const).map((t) => (
                 <label key={t} className="flex items-center gap-2 cursor-pointer">
                   <input type="radio" value={t} {...register("node_type")} className="accent-slate-900" />
-                  <span className="text-sm font-medium">
-                    {t === "MANUFACTURER" ? "Manufacturer" : t === "CF_AGENT" ? "C&F Agent" : "Wholesaler"}
-                  </span>
+                  <span className="text-sm font-medium">{NODE_TYPE_LABELS[t]}</span>
                 </label>
               ))}
             </CardContent>
@@ -296,20 +303,22 @@ export default function InspectorRegisterPage() {
                 <Input id="license_validity" type="date" {...register("license_validity")} />
                 {fe.license_validity && <p className="text-xs text-destructive">{fe.license_validity.message}</p>}
               </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="cin">CIN *</Label>
-                <Input
-                  id="cin"
-                  placeholder="U17110MH2020PTC123456"
-                  maxLength={21}
-                  style={{ textTransform: "uppercase" }}
-                  {...register("cin")}
-                />
-                <p className="text-xs text-muted-foreground">
-                  21-char Company Identification Number
-                </p>
-                {fe.cin && <p className="text-xs text-destructive">{fe.cin.message}</p>}
-              </div>
+              {requiresCin && (
+                <div className="space-y-1.5">
+                  <Label htmlFor="cin">CIN *</Label>
+                  <Input
+                    id="cin"
+                    placeholder="U17110MH2020PTC123456"
+                    maxLength={21}
+                    style={{ textTransform: "uppercase" }}
+                    {...register("cin")}
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    21-char Company Identification Number
+                  </p>
+                  {fe.cin && <p className="text-xs text-destructive">{fe.cin.message}</p>}
+                </div>
+              )}
             </CardContent>
           </Card>
 
@@ -381,7 +390,7 @@ export default function InspectorRegisterPage() {
           <Card>
             <CardHeader>
               <CardTitle className="text-base">Documents</CardTitle>
-              <CardDescription>All three required</CardDescription>
+              <CardDescription>{requiresCin ? "All three required" : "Drug license and GST certificate required"}</CardDescription>
             </CardHeader>
             <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-1">
@@ -394,13 +403,15 @@ export default function InspectorRegisterPage() {
                   onChange={(f) => { setGstFile(f); if (f) setDocErrors((e) => ({ ...e, gst: false })) }} />
                 {docErrors.gst && <p className="text-xs text-destructive">GST certificate is required</p>}
               </div>
-              <div className="space-y-1 sm:col-span-2">
-                <FilePicker label="CIN Certificate *" file={cinFile} hasError={docErrors.cin}
-                  onChange={(f) => { setCinFile(f); if (f) setDocErrors((e) => ({ ...e, cin: false })) }} />
-                {docErrors.cin && (
-                  <p className="text-xs text-destructive">CIN certificate (Certificate of Incorporation) is required</p>
-                )}
-              </div>
+              {requiresCin && (
+                <div className="space-y-1 sm:col-span-2">
+                  <FilePicker label="CIN Certificate *" file={cinFile} hasError={docErrors.cin}
+                    onChange={(f) => { setCinFile(f); if (f) setDocErrors((e) => ({ ...e, cin: false })) }} />
+                  {docErrors.cin && (
+                    <p className="text-xs text-destructive">CIN certificate (Certificate of Incorporation) is required</p>
+                  )}
+                </div>
+              )}
             </CardContent>
           </Card>
 

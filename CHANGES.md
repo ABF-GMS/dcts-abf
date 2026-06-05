@@ -1,5 +1,36 @@
 # DCTS — Development Session Changes
 
+## 2026-06-05 — Wholesaler & Retailer supply chain
+
+Extended the stock flow beyond Manufacturer ↔ C&F to the full chain
+**Manufacturer → C&F → Wholesaler → Retailer**.
+
+- **Supply-chain edge map.** Replaced the hard-coded pairwise dispatch/return
+  checks in `inventory_service.py` with a single `SUPPLY_EDGES` graph
+  (MFR→{C&F, WHL}, C&F→{WHL, RET}, WHL→{RET}); returns flow along the reverse.
+- **Wholesaler** can now receive from manufacturers and C&F agents and return
+  upstream. **C&F → Wholesaler** requires an approved partnership link;
+  Manufacturer → Wholesaler does not.
+- **Retailer** is a new node type: receives from C&F and wholesalers (never the
+  manufacturer), returns to its supplier, and is a sink (no onward dispatch /
+  no patient-dispense yet). Self-registers without a CIN.
+- **`qty_released` correctness.** The batch counter now only moves when the
+  *manufacturer* is the dispatcher (SALE) or confirmed-return receiver — reseller
+  hops leave it untouched. Fixed in both the dispatch and acknowledgement paths.
+- **Frontend.** Wholesaler + Retailer inventory views (stock / inbound /
+  dispatch / returns); dispatch form sources reseller stock from the ledger;
+  Retailer added to self sign-up and the admin "register firm on behalf" form
+  (CIN optional). Shared `NODE_TYPE_LABELS` map fixes role mislabels across
+  sidebar, profile, inspector, and admin lists.
+- **Seed data.** New `scripts/seed_retailer_demo.py` — one real Cognito retailer
+  (`test_retailer1@gmail.com` / `Sky@2025`) pre-loaded with stock + pending
+  transactions, plus a DB-only supply chain.
+- **Verification.** End-to-end smoke test through the live `InventoryService`
+  against dockerized Postgres: 11/11 checks (edge rules, link gate, ledger math,
+  `qty_released`). No DB migration required.
+
+---
+
 > Session date: 2026-05-12 / 2026-05-13 / 2026-05-14  
 > Author: Dhananjay Panage
 

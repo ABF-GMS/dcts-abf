@@ -3,10 +3,11 @@
 > **Sensitive file.** These are working logins for the DCTS staff accounts.
 > Do not share outside the team. Change the passwords before any real deployment.
 
-The system has four kinds of users: **Manufacturer**, **C&F Agent**, **Inspector**,
-and **Admin**. Manufacturers and C&F Agents sign themselves up through the website.
-The two **staff** accounts below (Inspector and Admin) are created by a seed script —
-they cannot self-register, so their logins are recorded here.
+The system has these kinds of users: **Manufacturer**, **C&F Agent**,
+**Wholesaler**, **Retailer**, **Inspector**, and **Admin**. The four firm types
+(Manufacturer, C&F Agent, Wholesaler, Retailer) sign themselves up through the
+website. The two **staff** accounts below (Inspector and Admin) are created by a
+seed script — they cannot self-register, so their logins are recorded here.
 
 All users log in at the same place: **`/sign-in`** on the website
 (`http://localhost:3000/sign-in` in local development). The system reads the
@@ -42,22 +43,46 @@ of controlled drugs, and signs off on stock-destruction requests.
 
 ---
 
-## Test firm accounts (Manufacturer / C&F Agent)
+## Test firm accounts (Manufacturer / C&F Agent / Wholesaler / Retailer)
 
-There are **no pre-seeded** manufacturer or C&F agent logins. To get one:
+To get a firm login:
 
-- **Self sign-up:** go to `/sign-up`, fill in the firm details, and choose a
-  password. The account starts as *Pending* until the Inspector approves it.
-- **Inspector-created:** the Inspector can create a firm in person from the
-  inspector dashboard. The system generates a one-time password that is shown
-  to the Inspector once — record it when you do this.
+- **Self sign-up:** go to `/sign-up`, pick the firm type (Manufacturer, C&F
+  Agent, Wholesaler, or Retailer), fill in the details, and choose a password.
+  The account starts as *Pending* until the Inspector approves it. (Retailers
+  register without a CIN; the other three require one.)
+- **Inspector / Admin created:** the Inspector (or Admin, via *Register firm on
+  behalf*) can create a firm in person. The system generates a one-time password
+  shown once — record it when you do this.
 
-If you create test firms, note their credentials here:
+### Seeded retailer demo (real login)
+
+`backend/scripts/seed_retailer_demo.py` creates **one real Cognito retailer**
+pre-loaded with stock, pending inbound shipments, and a pending return — plus a
+DB-only supply chain (manufacturer, C&F, wholesaler, two more retailers) that
+**cannot** log in. Run it after the admin seed:
+
+```bash
+# from backend/
+uv run python scripts/seed_retailer_demo.py --yes
+# re-seed: uv run python scripts/seed_retailer_demo.py --reset --yes
+```
+
+| Role     | Email                      | Password   | Notes |
+|----------|----------------------------|------------|-------|
+| Retailer | `test_retailer1@gmail.com` | `Sky@2025` | Seeded with inventory + pending txns |
+
+`backend/scripts/seed_test_firms.py` similarly seeds real Manufacturer / C&F /
+Wholesaler logins (also password `Sky@2025`) — skeleton accounts with no stock.
+
+If you create other test firms, note their credentials here:
 
 | Role          | Email | Password | UFID | Status |
 |---------------|-------|----------|------|--------|
 | Manufacturer  |       |          |      |        |
 | C&F Agent     |       |          |      |        |
+| Wholesaler    |       |          |      |        |
+| Retailer      |       |          |      |        |
 
 ---
 

@@ -138,6 +138,7 @@ class FirmBaseRequest(BaseModel):
             NodeTypeEnum.MANUFACTURER,
             NodeTypeEnum.CF_AGENT,
             NodeTypeEnum.WHOLESALER,
+            NodeTypeEnum.RETAILER,
         }
         if v not in allowed:
             raise ValueError(

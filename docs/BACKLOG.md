@@ -1,6 +1,6 @@
 # DCTS Backlog
 
-> Last updated: 2026-05-20
+> Last updated: 2026-06-05
 
 Living list of pending requirements distilled from working sessions. Items are
 ranked by "next-up" vs "deferred", not by raw priority — re-rank as priorities
@@ -36,7 +36,7 @@ shift. Each item has a rough scope tag: **XS** (hours), **S** (1 day),
 | # | Item | Why |
 |---|---|---|
 | 9 | **Inspector = location-scoped admin** | Needs district↔inspector mapping + permission rewrite. Design phase. Today inspector role is global. |
-| 10 | **Geography master in registration form** | No retailer/end-agent registration exists yet. Geography master is admin-managed and ready when registration is built. |
+| 10 | **Geography master in registration form** | Retailer registration now exists (self sign-up + admin/inspector). Wire the admin-managed geography master into the registration district field. |
 | 11 | **Pincode → district auto-fill on registration** | Blocked by #10. Decision: dropdown sourced from geography master, free-text pincode separately — no live API lookup (name-mismatch risk). |
 | 12 | **Tier-1 backend tests** | Destruction state machine, transaction state machine, dashboard endpoint shape, permission checks. Backlog. |
 | 13 | **Anomaly / alert engine** | Server-side job that scans for unusual patterns (off-hours dispatches, sudden volume spikes, etc.) and creates `ANOMALY_DETECTED` notifications. Wave C — not yet started. |
