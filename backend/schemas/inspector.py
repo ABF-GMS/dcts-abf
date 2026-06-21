@@ -23,7 +23,7 @@ class FirmListItem(BaseModel):
     license_no: str
     license_authority: str
     license_validity: date
-    gstin: str
+    gstin: str | None
     cin: str | None
     address: str
     district: str

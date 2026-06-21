@@ -27,10 +27,12 @@ from .transaction_log import TransactionLog
 from .transaction_acknowledgement import TransactionAcknowledgement
 from .stock_ledger import StockLedger
 from .stock_destruction import StockDestruction
+from .customer_sale import CustomerSale
 from .license_renewal import LicenseRenewalRequest
 from .geography_district import GeographyDistrict
 from .inspector_district import InspectorDistrict
 from .cf_wholesaler_link import CfWholesalerLink
+from .firm_drug_authorization import FirmDrugAuthorization
 from .enums import CfWholesalerLinkStatusEnum
 from .notification import Notification
 from .audit_log import AuditLog
@@ -55,6 +57,7 @@ __all__ = [
     "ProductMaster",
     "ManufacturerMoleculeApproval",
     "ManufacturerSku",
+    "FirmDrugAuthorization",
     "BatchRegistry",
     "DosageFormEnum",
     "StrengthUnitEnum",
@@ -63,6 +66,7 @@ __all__ = [
     "TransactionAcknowledgement",
     "StockLedger",
     "StockDestruction",
+    "CustomerSale",
     "LicenseRenewalRequest",
     "GeographyDistrict",
     "InspectorDistrict",

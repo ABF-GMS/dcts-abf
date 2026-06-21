@@ -54,6 +54,8 @@ from core.config import get_settings  # noqa: E402
 import models  # noqa: F401,E402 — register relationships
 from models.batch_registry import BatchRegistry  # noqa: E402
 from models.cf_wholesaler_link import CfWholesalerLink  # noqa: E402
+from models.customer_sale import CustomerSale  # noqa: E402
+from models.firm_drug_authorization import FirmDrugAuthorization  # noqa: E402
 from models.enums import (  # noqa: E402
     CfWholesalerLinkStatusEnum,
     DocVerificationStatusEnum,
@@ -129,6 +131,8 @@ _UFID_PREFIX = {
     NodeTypeEnum.CF_AGENT: "CNF",
     NodeTypeEnum.WHOLESALER: "WHL",
     NodeTypeEnum.RETAILER: "RET",
+    NodeTypeEnum.HOSPITAL: "HOSP",
+    NodeTypeEnum.DE_ADDICTION_CENTER: "DAC",
 }
 
 
@@ -152,7 +156,12 @@ def _build_firm(
     cognito_sub: str | None,
 ) -> NodeRegistry:
     node_id = str(ulid.new())
-    is_company = node_type != NodeTypeEnum.RETAILER
+    # Healthcare establishments (hospital / de-addiction centre) register
+    # GST-exempt and without a CIN; retailers have no CIN either.
+    is_healthcare = node_type in (
+        NodeTypeEnum.HOSPITAL, NodeTypeEnum.DE_ADDICTION_CENTER,
+    )
+    is_company = node_type not in (NodeTypeEnum.RETAILER,) and not is_healthcare
     return NodeRegistry(
         node_id=node_id,
         ufid=_ufid(node_type, seq),
@@ -163,8 +172,11 @@ def _build_firm(
         license_authority="State Drugs Controller, Punjab",
         license_validity=date(2028, 12, 31),
         cin=(f"U24299PB2020PTC{seq:06d}" if is_company else None),
-        gstin=f"03ABCDE{1000 + seq}F1Z{seq % 9 + 1}",
-        gstin_verification_status=GstinVerificationStatusEnum.VERIFIED,
+        gstin=(None if is_healthcare else f"03ABCDE{1000 + seq}F1Z{seq % 9 + 1}"),
+        gstin_verification_status=(
+            GstinVerificationStatusEnum.UNAVAILABLE if is_healthcare
+            else GstinVerificationStatusEnum.VERIFIED
+        ),
         drug_license_verification_status=DocVerificationStatusEnum.VERIFIED,
         gst_cert_verification_status=DocVerificationStatusEnum.VERIFIED,
         trade_name=trade_name,
@@ -179,7 +191,7 @@ def _build_firm(
         contact_phone=f"9810{100000 + seq:06d}",
         contact_email=contact_email,
         drug_license_doc=_stub_s3("drug-license", node_id),
-        gst_cert_doc=_stub_s3("gst-cert", node_id),
+        gst_cert_doc=(None if is_healthcare else _stub_s3("gst-cert", node_id)),
         cin_doc_s3_key=(_stub_s3("cin-cert", node_id) if is_company else None),
         approved_by=admin_id,
         approved_at=datetime.now(UTC) - timedelta(days=60),
@@ -218,6 +230,10 @@ async def reset(db: AsyncSession) -> None:
                 TransactionAcknowledgement.txn_id.in_(txn_ids)))
             await db.execute(delete(TransactionLog).where(TransactionLog.txn_id.in_(txn_ids)))
 
+        await db.execute(delete(CustomerSale).where(
+            CustomerSale.retailer_node_id.in_(node_ids)))
+        await db.execute(delete(FirmDrugAuthorization).where(
+            FirmDrugAuthorization.node_id.in_(node_ids)))
         await db.execute(delete(StockLedger).where(StockLedger.node_id.in_(node_ids)))
         await db.execute(delete(CfWholesalerLink).where(
             CfWholesalerLink.cf_node_id.in_(node_ids)
@@ -323,7 +339,14 @@ async def main() -> None:
         ret3 = _build_firm(seq=6, node_type=NodeTypeEnum.RETAILER, trade_name="Apollo Pharmacy",
                            district_id=district.district_id,
                            contact_email=f"ret3{DBONLY_SUFFIX}", admin_id=admin.node_id, cognito_sub=None)
-        for f in (mfr, cfa, whl, ret2, ret3):
+        hosp = _build_firm(seq=7, node_type=NodeTypeEnum.HOSPITAL, trade_name="Civil Hospital Ludhiana",
+                           district_id=district.district_id,
+                           contact_email=f"hosp{DBONLY_SUFFIX}", admin_id=admin.node_id, cognito_sub=None)
+        dac = _build_firm(seq=8, node_type=NodeTypeEnum.DE_ADDICTION_CENTER,
+                          trade_name="Nava Jeevan De-addiction Centre",
+                          district_id=district.district_id,
+                          contact_email=f"dac{DBONLY_SUFFIX}", admin_id=admin.node_id, cognito_sub=None)
+        for f in (mfr, cfa, whl, ret2, ret3, hosp, dac):
             db.add(f)
 
         # C&F ↔ Wholesaler partnership (required for C&F → WHL dispatch)
@@ -339,6 +362,8 @@ async def main() -> None:
         await db.flush()
 
         # ── 3. Manufacturer batch (approval → SKU → batch) ────────────────────
+        # (drug authorization for the real retailer is added after the batch,
+        #  once we know the drug_code — see below.)
         print("[3] Batch")
         approval = ManufacturerMoleculeApproval(
             approval_id=str(ulid.new()), mfr_node_id=mfr.node_id, drug_code=product.drug_code,
@@ -364,6 +389,20 @@ async def main() -> None:
             pack_size=PACK_SIZE, qty_produced=qty_produced, qty_released=0, qty_destroyed=0,
         )
         db.add(batch)
+
+        # Authorize the real retailer to trade this drug so the retailer-outbound
+        # (dispatch + customer sale) UI works out of the box for the demo login.
+        db.add(FirmDrugAuthorization(
+            authorization_id=str(ulid.new()),
+            node_id=retailer.node_id,
+            drug_code=product.drug_code,
+            doc_s3_key=_stub_s3("drug-auth", retailer.node_id),
+            doc_expires_at=date.today() + timedelta(days=400),
+            status=MfrFormulationStatusEnum.ACTIVE,
+            reviewed_at=datetime.now(UTC) - timedelta(days=50),
+            review_notes="Seed: auto-approved",
+        ))
+        await db.flush()
 
         # In-memory ledger: (node_id, batch_id) -> qty_in_hand
         ledger: dict[tuple[str, str], int] = {(mfr.node_id, batch.batch_id): qty_produced}
@@ -416,6 +455,12 @@ async def main() -> None:
         dispatch(cfa, ret2, 30, days_ago=28, status=TxnStatusEnum.CONFIRMED)      # C&F → City Chemist
         dispatch(whl, ret3, 20, days_ago=22, status=TxnStatusEnum.CONFIRMED)      # WHL → Apollo
 
+        # Retailer outbound to registered end-points (hospital / de-addiction)
+        dispatch(retailer, hosp, 8, days_ago=12, status=TxnStatusEnum.CONFIRMED)   # → Civil Hospital
+        dispatch(retailer, dac, 5,  days_ago=8,  status=TxnStatusEnum.CONFIRMED)   # → De-addiction centre
+        # Pending outbound to the hospital (awaits its acknowledgement)
+        dispatch(retailer, hosp, 4, days_ago=1, status=TxnStatusEnum.INITIATED)
+
         # Pending inbound to the real retailer (await acknowledgement)
         dispatch(cfa, retailer, 20, days_ago=3, status=TxnStatusEnum.INITIATED)
         dispatch(whl, retailer, 25, days_ago=1, status=TxnStatusEnum.INITIATED)
@@ -423,6 +468,25 @@ async def main() -> None:
         # Pending return from the real retailer up to its C&F
         dispatch(retailer, cfa, 10, days_ago=2, status=TxnStatusEnum.INITIATED,
                  txn_type=TxnTypeEnum.RETURN)
+
+        # Terminal sale to a walk-in customer (no UFID, single-phase).
+        cs_qty = 3 * PACK_SIZE
+        ledger[(retailer.node_id, batch.batch_id)] = (
+            ledger.get((retailer.node_id, batch.batch_id), 0) - cs_qty
+        )
+        db.add(CustomerSale(
+            sale_id=str(ulid.new()),
+            retailer_node_id=retailer.node_id,
+            batch_id=batch.batch_id,
+            drug_code=batch.drug_code,
+            qty=cs_qty,
+            customer_name="Walk-in Customer",
+            invoice_no=f"CS-{date.today():%Y%m%d}-0001",
+            invoice_date=date.today() - timedelta(days=5),
+            logged_by=retailer.node_id,
+            sold_at=datetime.now(UTC) - timedelta(days=5),
+            ip_address="10.0.0.1",
+        ))
 
         # ── 5. Persist ledger snapshot ────────────────────────────────────────
         now = datetime.now(UTC)
@@ -444,9 +508,11 @@ async def main() -> None:
     print("=" * 64)
     print(f"  Log in:   {COGNITO_RETAILER_EMAIL}")
     print(f"  Password: {RETAILER_PASSWORD}")
-    print("  → Inventory: confirmed stock, 2 pending inbound, 1 pending return.")
+    print("  → Inventory: confirmed stock, 2 pending inbound, 1 pending return,")
+    print("    retailer-outbound dispatches + a customer sale.")
     print("  DB-only firms (no login): Orion Pharma, Gill Drug Distributors,")
-    print("    Prime Drug Wholesalers, City Chemist, Apollo Pharmacy.")
+    print("    Prime Drug Wholesalers, City Chemist, Apollo Pharmacy,")
+    print("    Civil Hospital Ludhiana, Nava Jeevan De-addiction Centre.")
     print("  Re-seed: uv run python scripts/seed_retailer_demo.py --reset --yes")
 
 

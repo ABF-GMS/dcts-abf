@@ -40,15 +40,30 @@ automatically taken to their own dashboard.
 | **Manufacturer** | A pharma company that *produces* the drugs | Registers production batches, ships stock to C&F agents and wholesalers, requests destruction of bad stock |
 | **C&F Agent** | A "Carrying & Forwarding" agent — a warehouse/logistics partner that *holds and forwards* stock for a manufacturer | Receives shipments, dispatches onward to wholesalers and retailers, returns stock upstream |
 | **Wholesaler** | A pharma wholesaler/distributor | Receives stock from manufacturers and C&F agents, dispatches onward to retailers, returns stock upstream |
-| **Retailer** | A pharmacy / chemist / retail outlet | Receives stock from C&F agents and wholesalers, returns stock to its supplier (end of the chain) |
-| **Inspector** | A government Drug Inspector (Punjab State Drugs Controller) | Approves new firms, manages the official drug list, approves destruction of stock |
+| **Retailer** | A pharmacy / chemist / retail outlet | Receives stock from C&F agents and wholesalers, dispatches onward to hospitals / de-addiction centres, sells to walk-in customers, returns stock to its supplier |
+| **Hospital** | A hospital pharmacy / dispensary | Receives controlled stock from retailers (consumes it — end of the chain) |
+| **De-addiction Centre** | A de-addiction / rehab facility | Receives controlled stock from retailers (consumes it — end of the chain) |
+| **Inspector** | A government Drug Inspector (Punjab State Drugs Controller) | Approves new firms (incl. hospitals & de-addiction centres), manages the official drug list, approves destruction of stock |
 | **Admin** | The system administrator | Oversees everything — system-wide statistics and full control over all accounts |
 
-Stock flows down the chain **Manufacturer → C&F Agent → Wholesaler → Retailer**.
-A retailer may be supplied by anyone except the manufacturer; each step can also
-return stock back to whoever supplied it. (C&F → Wholesaler additionally requires
-an approved partnership link between the two firms.) Hospitals and super-stockists
-are planned for a later phase.
+Stock flows down the chain **Manufacturer → C&F Agent → Wholesaler → Retailer**,
+and from the retailer outward to **hospitals, de-addiction centres, or walk-in
+customers**. A retailer may be supplied by anyone except the manufacturer; each
+step up to the retailer can also return stock back to whoever supplied it.
+(C&F → Wholesaler additionally requires an approved partnership link between the
+two firms.)
+
+A retailer's outbound options:
+
+- **Hospital / De-addiction centre** — registered firms with their own UFID.
+  They sign up and are verified by an inspector (with a healthcare-specific
+  document set — no CIN, GST optional), and the dispatch is acknowledged like
+  any other shipment.
+- **Customer** — a walk-in end consumer with no UFID and no account. This is a
+  terminal, single-phase sale: the retailer's stock is decremented immediately
+  and there is nothing to acknowledge.
+
+Super-stockists are planned for a later phase.
 
 ```mermaid
 graph LR
@@ -57,6 +72,9 @@ graph LR
     C -->|ships stock| W
     C -->|ships stock| R[Retailer<br/>pharmacy / chemist]
     W -->|ships stock| R
+    R -->|ships stock| H[Hospital]
+    R -->|ships stock| D[De-addiction<br/>Centre]
+    R -->|sells| Cu[Customer<br/>no UFID]
     C -.returns.-> M
     W -.returns.-> M
     W -.returns.-> C

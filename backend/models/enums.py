@@ -8,7 +8,8 @@ class NodeTypeEnum(str, enum.Enum):
     DISTRIBUTOR     = "DISTRIBUTOR"       # Phase 2
     WHOLESALER      = "WHOLESALER"        # Phase 2
     RETAILER        = "RETAILER"          # Phase 2
-    HOSPITAL        = "HOSPITAL"          # Phase 2
+    HOSPITAL        = "HOSPITAL"          # Retailer outbound destination
+    DE_ADDICTION_CENTER = "DE_ADDICTION_CENTER"  # Retailer outbound destination
     INSPECTOR       = "INSPECTOR"
     ADMIN           = "ADMIN"
 

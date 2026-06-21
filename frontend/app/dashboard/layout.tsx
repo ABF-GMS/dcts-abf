@@ -10,6 +10,7 @@ import {
   ArrowLeftRight,
   ShieldCheck,
   FlaskConical,
+  FileCheck2,
   UserCircle,
   KeyRound,
   Handshake,
@@ -128,13 +129,16 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const isMfr = profile.node_type === "MANUFACTURER"
   const isCf = profile.node_type === "CF_AGENT"
   const isWholesaler = profile.node_type === "WHOLESALER"
+  const isRetailer = profile.node_type === "RETAILER"
   const isParty = isCf || isWholesaler  // C&F ↔ Wholesaler partnership eligible
+  const isReseller = isWholesaler || isRetailer  // carry per-drug authorizations
 
   const allNavItems = [
     { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard, exact: true, alwaysShow: true, show: true },
     { href: "/dashboard/inventory", label: "Inventory", icon: Boxes, alwaysShow: false, show: true },
     { href: "/dashboard/transactions", label: "Transactions", icon: ArrowLeftRight, alwaysShow: false, show: true },
     { href: "/dashboard/molecule-approvals", label: "My Molecule Approvals", icon: FlaskConical, alwaysShow: false, show: isMfr },
+    { href: "/dashboard/drug-authorizations", label: "Drug Authorizations", icon: FileCheck2, alwaysShow: false, show: isReseller },
     { href: "/dashboard/partners", label: isCf ? "Wholesaler partners" : "C&F partners", icon: Handshake, alwaysShow: false, show: isParty },
     { href: "/dashboard/compliance", label: "Compliance", icon: ShieldCheck, alwaysShow: false, show: true },
     { href: "/dashboard/profile", label: "Profile", icon: UserCircle, alwaysShow: true, show: true },

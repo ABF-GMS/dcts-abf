@@ -3,6 +3,8 @@ export type NodeType =
   | "CF_AGENT"
   | "WHOLESALER"
   | "RETAILER"
+  | "HOSPITAL"
+  | "DE_ADDICTION_CENTER"
   | "INSPECTOR"
   | "ADMIN"
 
@@ -12,6 +14,8 @@ export const NODE_TYPE_LABELS: Record<NodeType, string> = {
   CF_AGENT: "C&F Agent",
   WHOLESALER: "Wholesaler",
   RETAILER: "Retailer",
+  HOSPITAL: "Hospital",
+  DE_ADDICTION_CENTER: "De-addiction Centre",
   INSPECTOR: "Inspector",
   ADMIN: "Admin",
 }
@@ -139,6 +143,40 @@ export interface Formulation {
   updated_at: string
 }
 
+// ── Wholesaler / Retailer per-drug authorizations ──────────────────────────
+export interface DrugAuthorization {
+  authorization_id: string
+  node_id: string
+  trade_name: string | null
+  node_type: NodeType | null
+  drug_code: string
+  generic_name: string | null
+  schedule_class: ScheduleClass | null
+  doc_s3_key: string
+  doc_expires_at: string
+  status: MfrFormulationStatus
+  reviewed_by: string | null
+  reviewed_at: string | null
+  review_notes: string | null
+  created_at: string
+}
+
+export interface DrugAuthorizationListResponse {
+  items: DrugAuthorization[]
+  total: number
+}
+
+export interface DrugAuthorizationCreateRequest {
+  drug_code: string
+  doc_s3_key: string
+  doc_expires_at: string
+}
+
+export interface DrugAuthorizationReuploadRequest {
+  doc_s3_key: string
+  doc_expires_at: string
+}
+
 export interface FormulationListResponse {
   items: Formulation[]
   total: number
@@ -248,6 +286,20 @@ export interface StockLedgerRow {
   qty_in_transit_out: number
   last_updated: string
   is_expired: boolean
+}
+
+export interface CustomerSale {
+  sale_id: string
+  retailer_node_id: string
+  batch_id: string
+  batch_no: string | null
+  drug_code: string
+  drug_generic_name: string | null
+  qty: number
+  customer_name: string
+  invoice_no: string
+  invoice_date: string
+  sold_at: string
 }
 
 export interface FirmLookupSummary {

@@ -49,12 +49,15 @@ from models.product_master import ProductMaster
 from models.stock_ledger import StockLedger
 from models.transaction_acknowledgement import TransactionAcknowledgement
 from models.transaction_log import TransactionLog
+from models.customer_sale import CustomerSale
 from schemas.inventory import (
     AcceptRequest,
     AcknowledgementResponse,
     BatchRegisterRequest,
     BatchResponse,
     CancelRequest,
+    CustomerSaleRequest,
+    CustomerSaleResponse,
     DestructionRequestCreate,
     DestructionRequestResponse,
     OutwardDispatchRequest,
@@ -108,6 +111,12 @@ SUPPLY_EDGES: dict[NodeTypeEnum, set[NodeTypeEnum]] = {
     NodeTypeEnum.MANUFACTURER: {NodeTypeEnum.CF_AGENT, NodeTypeEnum.WHOLESALER},
     NodeTypeEnum.CF_AGENT: {NodeTypeEnum.WHOLESALER, NodeTypeEnum.RETAILER},
     NodeTypeEnum.WHOLESALER: {NodeTypeEnum.RETAILER},
+    # Retailer outbound: a retailer dispatches to registered end-points
+    # (hospitals, de-addiction centres). Sales to walk-in customers have no
+    # UFID and are handled out-of-band via CustomerSale, not this graph.
+    NodeTypeEnum.RETAILER: {
+        NodeTypeEnum.HOSPITAL, NodeTypeEnum.DE_ADDICTION_CENTER,
+    },
 }
 
 
@@ -382,6 +391,18 @@ class InventoryService:
                 field="batch_id",
             )
 
+        # ── Guard: drug authorization (wholesalers/retailers) ─────────────
+        # A wholesaler/retailer may only trade drugs it is verified for. Both
+        # the sender and the receiver must be cleared for this drug (no-op for
+        # manufacturers and C&F agents, which carry no authorizations).
+        from services.firm_drug_authorization_service import assert_drug_authorized
+        for party in (sender, receiver):
+            try:
+                await assert_drug_authorized(self._db, party, batch.drug_code)
+            except ValueError as exc:
+                raise _bad("DRUG_NOT_AUTHORIZED", str(exc),
+                           field="batch_id", http=status.HTTP_409_CONFLICT) from exc
+
         # Packs are the unit of trade — convert to atomic units for the ledger.
         qty = payload.num_packs * batch.pack_size
 
@@ -401,6 +422,200 @@ class InventoryService:
             update_qty_released_delta=(+qty if is_manufacturer_origin else 0),
             request=request,
         )
+
+    # ── Customer sale (retailer → walk-in consumer, terminal) ───────────
+
+    async def sell_to_customer(
+        self,
+        seller: NodeRegistry,
+        payload: CustomerSaleRequest,
+        request: Request,
+    ) -> CustomerSaleResponse:
+        """
+        A RETAILER sells stock to an end consumer who has no UFID.
+
+        Single-phase and terminal: there is no receiving node to acknowledge,
+        so the retailer's ledger is decremented immediately and the goods leave
+        the tracked chain. Recorded in customer_sale (not transaction_log).
+
+        Effect (single DB transaction, FOR UPDATE on the retailer's ledger):
+          - validate seller is an APPROVED retailer
+          - guard batch expiry, active destruction request, drug authorization
+          - SELECT FOR UPDATE on (retailer, batch) ledger row, check qty
+          - INSERT customer_sale, decrement ledger, INSERT audit_log
+        batch_registry.qty_released is untouched — the units were counted as
+        released when they first left the manufacturer.
+        """
+        if seller.node_type != NodeTypeEnum.RETAILER:
+            raise _bad("ROLE_FORBIDDEN",
+                       "Only retailers can sell to customers",
+                       http=status.HTTP_403_FORBIDDEN)
+        if seller.status != NodeStatusEnum.APPROVED:
+            raise _bad("FIRM_NOT_APPROVED",
+                       "Your firm is not approved to trade",
+                       http=status.HTTP_403_FORBIDDEN)
+
+        batch = await self._load_batch(payload.batch_id)
+
+        if batch.expiry_date < date.today():
+            raise _bad(
+                "BATCH_EXPIRED",
+                "This batch has expired and cannot be sold. "
+                "Return it to your supplier or request destruction instead.",
+                field="batch_id",
+            )
+
+        # An active destruction request locks the batch from any movement.
+        active_dr_count_row = await self._db.execute(
+            select(func.count(StockDestruction.destruction_id)).where(
+                StockDestruction.batch_id == batch.batch_id,
+                StockDestruction.node_id == seller.node_id,
+                StockDestruction.status.in_(self._ACTIVE_DESTRUCTION_STATUSES),
+            )
+        )
+        if (active_dr_count_row.scalar() or 0) > 0:
+            raise _bad(
+                "ACTIVE_DESTRUCTION_REQUEST",
+                "This batch has an active destruction request. "
+                "Cancel or complete it before selling.",
+                field="batch_id",
+            )
+
+        # A retailer may only sell drugs it is authorized for.
+        from services.firm_drug_authorization_service import assert_drug_authorized
+        try:
+            await assert_drug_authorized(self._db, seller, batch.drug_code)
+        except ValueError as exc:
+            raise _bad("DRUG_NOT_AUTHORIZED", str(exc),
+                       field="batch_id", http=status.HTTP_409_CONFLICT) from exc
+
+        qty = payload.num_packs * batch.pack_size
+        if qty <= 0:
+            raise _bad("INVALID_QTY", "qty must be positive", field="num_packs")
+
+        # Lock + validate the retailer's stock on hand.
+        ledger_row = await self._lock_ledger_row(seller.node_id, batch.batch_id)
+        if ledger_row is None:
+            raise _bad("STOCK_INSUFFICIENT",
+                       "You hold no stock of this batch", field="batch_id")
+        if ledger_row.qty_in_hand < qty:
+            raise _bad(
+                "STOCK_INSUFFICIENT",
+                f"Stock on hand ({ledger_row.qty_in_hand}) is less than "
+                f"requested qty ({qty})",
+                field="num_packs",
+            )
+
+        now = _now()
+        sale_id = str(ulid.new())
+        ip = _client_ip(request)
+        user_agent = request.headers.get("user-agent") if request else None
+
+        sale = CustomerSale(
+            sale_id=sale_id,
+            retailer_node_id=seller.node_id,
+            batch_id=batch.batch_id,
+            drug_code=batch.drug_code,
+            qty=qty,
+            customer_name=payload.customer_name,
+            invoice_no=payload.invoice_no,
+            invoice_date=payload.invoice_date,
+            logged_by=seller.node_id,
+            sold_at=now,
+            ip_address=ip,
+        )
+        self._db.add(sale)
+
+        ledger_row.qty_in_hand -= qty
+        ledger_row.last_updated = now
+
+        self._db.add(AuditLog(
+            log_id=str(ulid.new()),
+            node_id=seller.node_id,
+            action=AuditActionEnum.CREATE,
+            entity_type="customer_sale",
+            entity_id=sale_id,
+            old_value=None,
+            new_value={
+                "retailer_node_id": seller.node_id,
+                "batch_id": batch.batch_id,
+                "qty": qty,
+                "customer_name": payload.customer_name,
+                "invoice_no": payload.invoice_no,
+            },
+            ip_address=ip,
+            user_agent=user_agent,
+            logged_at=now,
+        ))
+
+        try:
+            await self._db.commit()
+        except IntegrityError as exc:
+            await self._db.rollback()
+            msg = str(exc.orig) if exc.orig else str(exc)
+            if "uq_customer_sale_invoice" in msg:
+                raise _bad(
+                    "DUPLICATE_INVOICE",
+                    "A sale with this invoice number and date already exists",
+                    field="invoice_no", http=status.HTTP_409_CONFLICT,
+                ) from exc
+            if "chk_stock_non_negative" in msg:
+                raise _bad("STOCK_INSUFFICIENT",
+                           "Stock would go negative — concurrent sale detected",
+                           field="num_packs") from exc
+            raise
+
+        drug_map = await self._drug_name_map({batch.drug_code})
+        drug = drug_map.get(batch.drug_code)
+        return CustomerSaleResponse(
+            sale_id=sale_id,
+            retailer_node_id=seller.node_id,
+            batch_id=batch.batch_id,
+            batch_no=batch.batch_no,
+            drug_code=batch.drug_code,
+            drug_generic_name=drug.generic_name if drug else None,
+            qty=qty,
+            customer_name=payload.customer_name,
+            invoice_no=payload.invoice_no,
+            invoice_date=payload.invoice_date,
+            sold_at=now,
+        )
+
+    async def list_customer_sales(
+        self,
+        seller: NodeRegistry,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[CustomerSaleResponse]:
+        """Customer sales logged by a retailer, most recent first."""
+        rows = (
+            await self._db.execute(
+                select(CustomerSale, BatchRegistry, ProductMaster)
+                .join(BatchRegistry, CustomerSale.batch_id == BatchRegistry.batch_id)
+                .join(ProductMaster, CustomerSale.drug_code == ProductMaster.drug_code)
+                .where(CustomerSale.retailer_node_id == seller.node_id)
+                .order_by(CustomerSale.sold_at.desc())
+                .limit(limit)
+                .offset(offset)
+            )
+        ).all()
+        return [
+            CustomerSaleResponse(
+                sale_id=sale.sale_id,
+                retailer_node_id=sale.retailer_node_id,
+                batch_id=sale.batch_id,
+                batch_no=batch.batch_no,
+                drug_code=sale.drug_code,
+                drug_generic_name=drug.generic_name,
+                qty=sale.qty,
+                customer_name=sale.customer_name,
+                invoice_no=sale.invoice_no,
+                invoice_date=sale.invoice_date,
+                sold_at=sale.sold_at,
+            )
+            for sale, batch, drug in rows
+        ]
 
     # ── Return (downstream → its supplier) ──────────────────────────────
 
@@ -727,6 +942,34 @@ class InventoryService:
             logged_at=now,
         ))
 
+        async def _commit_translating_integrity(coro):
+            """Run a flush/commit, translating the txn-level constraint
+            violations into the API error codes callers expect."""
+            try:
+                await coro
+            except IntegrityError as exc:
+                await self._db.rollback()
+                msg = str(exc.orig) if exc.orig else str(exc)
+                if "uq_txn_sender_invoice" in msg:
+                    raise _bad(
+                        "DUPLICATE_INVOICE",
+                        "An invoice with this number and date already exists for your firm",
+                        field="invoice_no", http=status.HTTP_409_CONFLICT,
+                    ) from exc
+                if "chk_stock_non_negative" in msg:
+                    raise _bad("STOCK_INSUFFICIENT",
+                               "Stock would go negative — concurrent dispatch detected",
+                               field="qty") from exc
+                if "chk_batch_qty" in msg:
+                    raise _bad("RELEASED_EXCEEDS_PRODUCED",
+                               "Released quantity would exceed produced quantity") from exc
+                raise
+
+        # Flush the txn/ledger/batch writes now so a duplicate-invoice (or
+        # stock) constraint violation is surfaced here and translated — before
+        # notify()'s own flush would otherwise raise it untranslated.
+        await _commit_translating_integrity(self._db.flush())
+
         # ── Step 6: notify the receiver (in-app bell) ───────────────────
         verb = "return" if txn_type == TxnTypeEnum.RETURN else "shipment"
         await notify(
@@ -741,25 +984,7 @@ class InventoryService:
             link=f"/dashboard/inventory?tab=inbound&txn={txn_id}",
         )
 
-        try:
-            await self._db.commit()
-        except IntegrityError as exc:
-            await self._db.rollback()
-            msg = str(exc.orig) if exc.orig else str(exc)
-            if "uq_txn_sender_invoice" in msg:
-                raise _bad(
-                    "DUPLICATE_INVOICE",
-                    "An invoice with this number and date already exists for your firm",
-                    field="invoice_no", http=status.HTTP_409_CONFLICT,
-                ) from exc
-            if "chk_stock_non_negative" in msg:
-                raise _bad("STOCK_INSUFFICIENT",
-                           "Stock would go negative — concurrent dispatch detected",
-                           field="qty") from exc
-            if "chk_batch_qty" in msg:
-                raise _bad("RELEASED_EXCEEDS_PRODUCED",
-                           "Released quantity would exceed produced quantity") from exc
-            raise
+        await _commit_translating_integrity(self._db.commit())
 
         return await self._fetch_txn_response(txn_id)
 
@@ -825,6 +1050,16 @@ class InventoryService:
         ip = _client_ip(request)
 
         if new_status == TxnStatusEnum.CONFIRMED:
+            # Re-check the receiver's drug authorization at accept time — it may
+            # have expired/suspended since the dispatch was created. (Returns
+            # are never gated, so only guard SALEs.)
+            if txn.txn_type == TxnTypeEnum.SALE:
+                from services.firm_drug_authorization_service import assert_drug_authorized
+                try:
+                    await assert_drug_authorized(self._db, actor, txn.drug_code)
+                except ValueError as exc:
+                    raise _bad("DRUG_NOT_AUTHORIZED", str(exc),
+                               http=status.HTTP_409_CONFLICT) from exc
             await self._credit(
                 node_id=txn.to_node_id, batch_id=txn.batch_id,
                 drug_code=txn.drug_code, qty=txn.qty,

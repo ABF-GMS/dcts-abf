@@ -13,6 +13,7 @@ import {
   Inbox,
   Undo2,
   Layers,
+  Store,
   CheckCircle2,
   XCircle,
   Clock,
@@ -24,7 +25,7 @@ import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
@@ -49,6 +50,7 @@ import { uploadDestructionCert, uploadTxnDoc } from "@/lib/manufacturer"
 import type {
   AckReasonCode,
   BatchSummary,
+  CustomerSale,
   DestructionRequest,
   DestructionStatus,
   FirmProfile,
@@ -192,6 +194,8 @@ export default function InventoryPage() {
             ? [
                 { key: "stock", label: "Stock", icon: <Layers className="h-3.5 w-3.5" /> },
                 { key: "inbound", label: "Inbound", icon: <Inbox className="h-3.5 w-3.5" /> },
+                { key: "outbound", label: "Dispatch", icon: <Truck className="h-3.5 w-3.5" /> },
+                { key: "customer_sales", label: "Customer sales", icon: <Store className="h-3.5 w-3.5" /> },
                 { key: "returns", label: "Returns", icon: <Undo2 className="h-3.5 w-3.5" /> },
               ]
             : []
@@ -251,6 +255,8 @@ export default function InventoryPage() {
         {isWholesaler && tab === "returns" && <ReturnsSection />}
 
         {isRetailer && tab === "inbound" && <InboundSection />}
+        {isRetailer && tab === "outbound" && <RetailerDispatchSection />}
+        {isRetailer && tab === "customer_sales" && <CustomerSalesSection />}
         {isRetailer && tab === "returns" && <ReturnsSection />}
       </main>
     </div>
@@ -674,6 +680,240 @@ function ReturnsSection() {
       formMode="return"
       onlyType="RETURN"
     />
+  )
+}
+
+// ─── Retailer dispatch (retailer → hospital / de-addiction centre) ─────────
+
+function RetailerDispatchSection() {
+  return (
+    <DispatchSection
+      direction="outbound"
+      title="Outward dispatches"
+      description="Goods you have shipped to hospitals and de-addiction centres"
+      formMode="dispatch"
+      onlyType="SALE"
+    />
+  )
+}
+
+// ─── Customer sales (retailer → walk-in consumer, terminal) ────────────────
+
+function CustomerSalesSection() {
+  const sales = useQuery<CustomerSale[]>({
+    queryKey: ["inventory", "customer-sales"],
+    queryFn: () => inventoryApi.listCustomerSales({ limit: 100 }),
+  })
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between">
+        <div>
+          <h2 className="text-base font-semibold">Customer sales</h2>
+          <p className="text-sm text-muted-foreground">
+            Sales to walk-in customers. These are final — stock leaves the chain
+            and there is no acknowledgement.
+          </p>
+        </div>
+        <NewCustomerSaleForm refetch={() => sales.refetch()} />
+      </div>
+
+      {sales.isLoading ? (
+        <p className="text-sm text-muted-foreground">Loading…</p>
+      ) : (sales.data?.length ?? 0) === 0 ? (
+        <Card>
+          <CardContent className="py-10 text-center text-sm text-muted-foreground">
+            No customer sales logged yet.
+          </CardContent>
+        </Card>
+      ) : (
+        <Card>
+          <CardContent className="p-0 overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="border-b bg-slate-50/60">
+                <tr className="text-left text-xs text-muted-foreground">
+                  <th className="px-4 py-2 font-medium">Date</th>
+                  <th className="px-4 py-2 font-medium">Customer</th>
+                  <th className="px-4 py-2 font-medium">Drug</th>
+                  <th className="px-4 py-2 font-medium">Batch</th>
+                  <th className="px-4 py-2 font-medium">Qty</th>
+                  <th className="px-4 py-2 font-medium">Invoice</th>
+                </tr>
+              </thead>
+              <tbody>
+                {sales.data!.map((s) => (
+                  <tr key={s.sale_id} className="border-b last:border-0">
+                    <td className="px-4 py-2">{s.invoice_date}</td>
+                    <td className="px-4 py-2 font-medium">{s.customer_name}</td>
+                    <td className="px-4 py-2">{s.drug_generic_name ?? s.drug_code}</td>
+                    <td className="px-4 py-2">{s.batch_no ?? "—"}</td>
+                    <td className="px-4 py-2">{s.qty} units</td>
+                    <td className="px-4 py-2">{s.invoice_no}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </CardContent>
+        </Card>
+      )}
+    </div>
+  )
+}
+
+function NewCustomerSaleForm({ refetch }: { refetch: () => void }) {
+  const qc = useQueryClient()
+  const [open, setOpen] = useState(false)
+  const [form, setForm] = useState({
+    batch_id: "",
+    num_packs: "",
+    customer_name: "",
+    invoice_no: "",
+    invoice_date: new Date().toISOString().slice(0, 10),
+  })
+
+  const stock = useQuery<StockLedgerRow[]>({
+    queryKey: ["inventory", "stock"],
+    queryFn: () => inventoryApi.getStock(),
+    enabled: open,
+  })
+
+  const resetForm = () =>
+    setForm({
+      batch_id: "",
+      num_packs: "",
+      customer_name: "",
+      invoice_no: "",
+      invoice_date: new Date().toISOString().slice(0, 10),
+    })
+
+  const submit = useMutation({
+    mutationFn: () =>
+      inventoryApi.sellToCustomer({
+        batch_id: form.batch_id,
+        num_packs: Number(form.num_packs),
+        customer_name: form.customer_name.trim(),
+        invoice_no: form.invoice_no.trim(),
+        invoice_date: form.invoice_date,
+      }),
+    onSuccess: () => {
+      toast.success("Sale recorded")
+      setOpen(false)
+      resetForm()
+      qc.invalidateQueries({ queryKey: ["inventory"] })
+      refetch()
+    },
+    onError: (e: Error) => toast.error(e.message),
+  })
+
+  const selectedBatch = (stock.data ?? []).find((b) => b.batch_id === form.batch_id)
+  const availablePacks = selectedBatch
+    ? packsOf(selectedBatch.qty_in_hand, selectedBatch.pack_size)
+    : 0
+  const formValid =
+    form.batch_id &&
+    Number(form.num_packs) > 0 &&
+    form.customer_name.trim().length >= 2 &&
+    form.invoice_no.trim() &&
+    form.invoice_date &&
+    (selectedBatch ? availablePacks >= Number(form.num_packs) : true)
+
+  if (!open) {
+    return (
+      <Button size="sm" onClick={() => setOpen(true)} className="gap-1">
+        <PlusCircle className="h-3.5 w-3.5" />
+        New sale
+      </Button>
+    )
+  }
+
+  return (
+    <Card className="w-full">
+      <CardHeader>
+        <CardTitle className="text-base">New customer sale</CardTitle>
+        <CardDescription>
+          Record a sale to a walk-in customer. This is final and cannot be reversed.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="md:col-span-2">
+          <Label>Batch</Label>
+          <Select
+            value={form.batch_id}
+            onValueChange={(v) => setForm({ ...form, batch_id: v })}
+          >
+            <SelectTrigger>
+              <SelectValue placeholder="Pick a batch you hold" />
+            </SelectTrigger>
+            <SelectContent>
+              {(stock.data ?? [])
+                .filter((b) => b.qty_in_hand > 0)
+                .map((b) => (
+                  <SelectItem key={b.batch_id} value={b.batch_id}>
+                    {b.batch_no} — {b.drug_generic_name} ·{" "}
+                    {packsOf(b.qty_in_hand, b.pack_size)} packs avail.
+                  </SelectItem>
+                ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div>
+          <Label>Number of packs</Label>
+          <Input
+            type="number"
+            min={1}
+            value={form.num_packs}
+            onChange={(e) => setForm({ ...form, num_packs: e.target.value })}
+            placeholder="0"
+          />
+          {selectedBatch && (
+            <p className="text-xs text-muted-foreground mt-1">
+              {availablePacks} packs available
+            </p>
+          )}
+        </div>
+        <div>
+          <Label>Customer name</Label>
+          <Input
+            value={form.customer_name}
+            onChange={(e) => setForm({ ...form, customer_name: e.target.value })}
+            placeholder="Walk-in customer"
+          />
+        </div>
+        <div>
+          <Label>Invoice / bill no.</Label>
+          <Input
+            value={form.invoice_no}
+            onChange={(e) => setForm({ ...form, invoice_no: e.target.value })}
+            placeholder="e.g. CS-0001"
+          />
+        </div>
+        <div>
+          <Label>Invoice date</Label>
+          <Input
+            type="date"
+            value={form.invoice_date}
+            onChange={(e) => setForm({ ...form, invoice_date: e.target.value })}
+          />
+        </div>
+        <div className="md:col-span-2 flex justify-end gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => { setOpen(false); resetForm() }}
+            disabled={submit.isPending}
+          >
+            Cancel
+          </Button>
+          <Button
+            size="sm"
+            onClick={() => submit.mutate()}
+            disabled={!formValid || submit.isPending}
+          >
+            {submit.isPending ? "Recording…" : "Record sale"}
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
   )
 }
 
@@ -1412,7 +1652,9 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
         ? "Wholesaler / Retailer"
         : profile?.node_type === "WHOLESALER"
           ? "Retailer"
-          : "downstream firm"
+          : profile?.node_type === "RETAILER"
+            ? "Hospital / De-addiction centre"
+            : "downstream firm"
 
   // Manufacturers dispatch their own production batches; resellers (C&F,
   // wholesaler) dispatch whatever they hold in their ledger.

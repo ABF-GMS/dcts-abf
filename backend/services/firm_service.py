@@ -42,6 +42,8 @@ _UFID_PREFIX: dict[NodeTypeEnum, str] = {
     NodeTypeEnum.CF_AGENT: "CNF",
     NodeTypeEnum.WHOLESALER: "WHL",
     NodeTypeEnum.RETAILER: "RET",
+    NodeTypeEnum.HOSPITAL: "HOSP",
+    NodeTypeEnum.DE_ADDICTION_CENTER: "DAC",
     NodeTypeEnum.INSPECTOR: "INS",
 }
 
@@ -186,6 +188,45 @@ async def _validate_and_build_formulation_rows(
     return rows
 
 
+async def _validate_and_build_authorization_rows(
+    db: AsyncSession,
+    node_id: str,
+    drafts: list,
+) -> list:
+    """Build PENDING FirmDrugAuthorization rows for wholesaler/retailer
+    registration drafts. Raises ValueError on duplicate or unknown drug_code.
+    """
+    if not drafts:
+        return []
+    from models.firm_drug_authorization import FirmDrugAuthorization
+
+    seen: set[str] = set()
+    for d in drafts:
+        if d.drug_code in seen:
+            raise ValueError(
+                f"Duplicate drug '{d.drug_code}' in submission — declare each drug once."
+            )
+        seen.add(d.drug_code)
+
+    existing = (await db.execute(
+        select(ProductMaster.drug_code).where(ProductMaster.drug_code.in_(seen))
+    )).scalars().all()
+    missing = seen - set(existing)
+    if missing:
+        raise ValueError(f"Unknown drug code(s): {', '.join(sorted(missing))}")
+
+    return [
+        FirmDrugAuthorization(
+            authorization_id=str(ulid.new()),
+            node_id=node_id,
+            drug_code=d.drug_code,
+            doc_s3_key=d.doc_s3_key,
+            doc_expires_at=d.doc_expires_at,
+        )
+        for d in drafts
+    ]
+
+
 def _new_license_rows(
     node_id: str, items: list[FirmLicenseInput]
 ) -> list[FirmLicense]:
@@ -265,6 +306,17 @@ class FirmService:
         for row in formulation_rows:
             self._db.add(row)
         if formulation_rows:
+            await self._db.flush()
+
+        # Per-drug authorizations (wholesalers / retailers only — validated at
+        # the schema layer). Each becomes a PENDING FirmDrugAuthorization;
+        # inspectors review them after firm approval.
+        authorization_rows = await _validate_and_build_authorization_rows(
+            self._db, node_id, payload.drug_authorizations
+        )
+        for row in authorization_rows:
+            self._db.add(row)
+        if authorization_rows:
             await self._db.flush()
 
         # admin_create_user needs a throwaway credential; the permanent

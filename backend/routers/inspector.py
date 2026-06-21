@@ -239,6 +239,14 @@ async def reverify_gstin(
                         "message": "Firm is not in one of your assigned districts"},
             )
 
+    if not node.gstin:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "NO_GSTIN",
+                    "message": "This firm registered without a GSTIN "
+                               "(GST-exempt establishment); nothing to re-verify."},
+        )
+
     gstin_svc = get_gstin_service()
     verification = await gstin_svc.verify(
         gstin=node.gstin,
@@ -764,5 +772,101 @@ async def inspector_reinstate_molecule_approval(
     db: AsyncSession = Depends(get_db),
 ):
     result = await _do_ma_action(db, inspector, approval_id, "reinstate", body.notes)
+    await db.commit()
+    return ApiResponse.ok(result)
+
+
+# ── Drug authorizations (wholesaler/retailer review, district-scoped) ────────
+
+from schemas.firm_drug_authorizations import (
+    DrugAuthorizationListResponse as _DAList,
+    DrugAuthorizationResponse as _DAResp,
+    DrugAuthorizationReviewRequest as _DAReview,
+)
+from services import firm_drug_authorization_service as _drug_auth
+
+
+@router.get(
+    "/drug-authorizations",
+    response_model=ApiResponse[_DAList],
+    summary="List wholesaler/retailer drug authorizations in district (admins see all)",
+)
+async def inspector_list_drug_authorizations(
+    status_filter: _MFStat | None = Query(default=None, alias="status"),
+    inspector: NodeRegistry = _inspector_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    return ApiResponse.ok(
+        await _drug_auth.reviewer_list(db, inspector, status=status_filter)
+    )
+
+
+async def _do_da_action(db, inspector, authorization_id, action, notes):
+    fn = getattr(_drug_auth, f"reviewer_{action}")
+    try:
+        return await fn(db, inspector, authorization_id, notes)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail={"code": "OUT_OF_DISTRICT", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail={"code": "INVALID_STATE", "message": str(exc)}) from exc
+
+
+@router.patch(
+    "/drug-authorizations/{authorization_id}/approve",
+    response_model=ApiResponse[_DAResp],
+    summary="Approve a PENDING drug authorization",
+)
+async def inspector_approve_drug_authorization(
+    authorization_id: str, body: _DAReview,
+    inspector: NodeRegistry = _inspector_dep, db: AsyncSession = Depends(get_db),
+):
+    result = await _do_da_action(db, inspector, authorization_id, "approve", body.notes)
+    await db.commit()
+    return ApiResponse.ok(result)
+
+
+@router.patch(
+    "/drug-authorizations/{authorization_id}/reject",
+    response_model=ApiResponse[_DAResp],
+    summary="Reject a PENDING drug authorization",
+)
+async def inspector_reject_drug_authorization(
+    authorization_id: str, body: _DAReview,
+    inspector: NodeRegistry = _inspector_dep, db: AsyncSession = Depends(get_db),
+):
+    result = await _do_da_action(db, inspector, authorization_id, "reject", body.notes)
+    await db.commit()
+    return ApiResponse.ok(result)
+
+
+@router.patch(
+    "/drug-authorizations/{authorization_id}/suspend",
+    response_model=ApiResponse[_DAResp],
+    summary="Suspend an ACTIVE drug authorization",
+)
+async def inspector_suspend_drug_authorization(
+    authorization_id: str, body: _DAReview,
+    inspector: NodeRegistry = _inspector_dep, db: AsyncSession = Depends(get_db),
+):
+    result = await _do_da_action(db, inspector, authorization_id, "suspend", body.notes)
+    await db.commit()
+    return ApiResponse.ok(result)
+
+
+@router.patch(
+    "/drug-authorizations/{authorization_id}/reinstate",
+    response_model=ApiResponse[_DAResp],
+    summary="Reinstate a SUSPENDED drug authorization",
+)
+async def inspector_reinstate_drug_authorization(
+    authorization_id: str, body: _DAReview,
+    inspector: NodeRegistry = _inspector_dep, db: AsyncSession = Depends(get_db),
+):
+    result = await _do_da_action(db, inspector, authorization_id, "reinstate", body.notes)
     await db.commit()
     return ApiResponse.ok(result)
