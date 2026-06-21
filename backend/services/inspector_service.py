@@ -52,6 +52,17 @@ from services.firm_service import (
 
 logger = logging.getLogger(__name__)
 
+# Node types the inspector verification queue manages. Manufacturers and C&F
+# agents have always been here; hospitals and de-addiction centres join them as
+# retailer-outbound destinations that also need a regulator's sign-off.
+# (Wholesalers/retailers are onboarded through the admin flow instead.)
+INSPECTOR_MANAGED_TYPES = [
+    NodeTypeEnum.MANUFACTURER,
+    NodeTypeEnum.CF_AGENT,
+    NodeTypeEnum.HOSPITAL,
+    NodeTypeEnum.DE_ADDICTION_CENTER,
+]
+
 FIRM_LIST_SORT_COLUMNS = {
     "trade_name": NodeRegistry.trade_name,
     "node_type": NodeRegistry.node_type,
@@ -100,7 +111,7 @@ class InspectorService:
         actor: NodeRegistry | None = None,
     ) -> FirmListResponse:
         q = select(NodeRegistry).where(
-            NodeRegistry.node_type.in_([NodeTypeEnum.MANUFACTURER, NodeTypeEnum.CF_AGENT])
+            NodeRegistry.node_type.in_(INSPECTOR_MANAGED_TYPES)
         )
         if actor and not _is_admin(actor):
             q = q.where(NodeRegistry.district_id == actor.district_id)
@@ -538,7 +549,7 @@ class InspectorService:
     async def _get_firm(self, node_id: str, with_children: bool = False) -> NodeRegistry:
         q = select(NodeRegistry).where(
             NodeRegistry.node_id == node_id,
-            NodeRegistry.node_type.in_([NodeTypeEnum.MANUFACTURER, NodeTypeEnum.CF_AGENT]),
+            NodeRegistry.node_type.in_(INSPECTOR_MANAGED_TYPES),
         )
         if with_children:
             q = q.options(

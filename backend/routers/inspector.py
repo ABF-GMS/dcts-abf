@@ -239,6 +239,14 @@ async def reverify_gstin(
                         "message": "Firm is not in one of your assigned districts"},
             )
 
+    if not node.gstin:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "NO_GSTIN",
+                    "message": "This firm registered without a GSTIN "
+                               "(GST-exempt establishment); nothing to re-verify."},
+        )
+
     gstin_svc = get_gstin_service()
     verification = await gstin_svc.verify(
         gstin=node.gstin,

@@ -12,17 +12,23 @@ Exercises the two-phase escrow design:
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
+import ulid
 from fastapi import HTTPException
 from sqlalchemy import select
 
 from models.batch_registry import BatchRegistry
 from models.enums import (
     AckReasonCodeEnum,
+    DosageFormEnum,
+    MfrFormulationStatusEnum,
     NodeTypeEnum,
     ReturnReasonCodeEnum,
+    StrengthUnitEnum,
     TxnStatusEnum,
     TxnTypeEnum,
 )
+from models.manufacturer_molecule_approval import ManufacturerMoleculeApproval
+from models.manufacturer_sku import ManufacturerSku
 from models.stock_ledger import StockLedger
 from models.transaction_acknowledgement import TransactionAcknowledgement
 from models.transaction_log import TransactionLog
@@ -52,13 +58,59 @@ async def _stock(db, node_id: str, batch_id: str) -> int:
     return row.qty_in_hand if row else 0
 
 
+async def _active_sku_id(db, mfr, drug) -> str:
+    """Idempotently build the approval → SKU graph a batch must reference.
+
+    register_batch is SKU-driven post-refactor: it derives drug_code/XLN from
+    an ACTIVE ManufacturerMoleculeApproval via ManufacturerSku, so the request
+    carries `mfr_sku_id` rather than `drug_code`. Mirrors the graph built in
+    test_customer_sale.py's `_stocked_batch`. Returns an existing SKU if one
+    already exists for this (mfr, drug) — the approval table has a unique
+    (mfr_node_id, drug_code) constraint.
+    """
+    approval = (await db.execute(
+        select(ManufacturerMoleculeApproval).where(
+            ManufacturerMoleculeApproval.mfr_node_id == mfr.node_id,
+            ManufacturerMoleculeApproval.drug_code == drug.drug_code,
+        )
+    )).scalar_one_or_none()
+    if approval is None:
+        approval = ManufacturerMoleculeApproval(
+            approval_id=str(ulid.new()),
+            mfr_node_id=mfr.node_id,
+            drug_code=drug.drug_code,
+            xln_id=f"XLN-{ulid.new().str[-8:]}",
+            doc_s3_key="s3://demo-dcts/approval.pdf",
+            doc_expires_at=date.today() + timedelta(days=365),
+            status=MfrFormulationStatusEnum.ACTIVE,
+        )
+        db.add(approval)
+        await db.flush()
+
+    sku = (await db.execute(
+        select(ManufacturerSku).where(ManufacturerSku.approval_id == approval.approval_id)
+    )).scalars().first()
+    if sku is None:
+        sku = ManufacturerSku(
+            sku_id=str(ulid.new()),
+            approval_id=approval.approval_id,
+            dosage_form=DosageFormEnum.TABLET,
+            strength_value=500,
+            strength_unit=StrengthUnitEnum.MG,
+        )
+        db.add(sku)
+        await db.commit()
+    return sku.sku_id
+
+
 async def _register_batch(svc, mfr, drug, fake_request, qty: int = 1000):
     # Tests assert on atomic quantities — pack_size=1 keeps num_packs == qty.
     today = date.today()
+    sku_id = await _active_sku_id(svc._db, mfr, drug)
     return await svc.register_batch(
         mfr,
         BatchRegisterRequest(
-            drug_code=drug.drug_code,
+            mfr_sku_id=sku_id,
             batch_no=f"BATCH-{today.isoformat()}-{qty}",
             brand_name="TestBrand",
             mfg_date=today - timedelta(days=10),
@@ -91,8 +143,9 @@ async def test_duplicate_batch_no_blocked(
 ):
     svc = InventoryService(db)
     today = date.today()
+    sku_id = await _active_sku_id(db, manufacturer, seed_drug)
     payload = BatchRegisterRequest(
-        drug_code=seed_drug.drug_code,
+        mfr_sku_id=sku_id,
         batch_no="DUP-001",
         mfg_date=today - timedelta(days=10),
         expiry_date=today + timedelta(days=365),
@@ -122,6 +175,7 @@ async def test_outward_dispatch_decrements_sender_only(
             num_packs=120,
             invoice_no="INV-001",
             invoice_date=date.today(),
+            invoice_doc_s3_key="s3://demo-dcts/invoice.pdf",
         ),
         fake_request,
     )
@@ -154,6 +208,7 @@ async def test_outward_oversell_rejected(
                 num_packs=101,
                 invoice_no="INV-OS",
                 invoice_date=date.today(),
+                invoice_doc_s3_key="s3://demo-dcts/invoice.pdf",
             ),
             fake_request,
         )
@@ -182,6 +237,7 @@ async def test_outward_to_unapproved_firm_blocked(
                 num_packs=10,
                 invoice_no="INV-NA",
                 invoice_date=date.today(),
+                invoice_doc_s3_key="s3://demo-dcts/invoice.pdf",
             ),
             fake_request,
         )
@@ -200,6 +256,7 @@ async def test_invoice_uniqueness_enforced(
         num_packs=10,
         invoice_no="INV-DUP",
         invoice_date=date.today(),
+        invoice_doc_s3_key="s3://demo-dcts/invoice.pdf",
     )
     await svc.dispatch_outward(manufacturer, payload, fake_request)
 
@@ -220,6 +277,7 @@ async def test_accept_credits_receiver(
         OutwardDispatchRequest(
             to_ufid=cf_agent.ufid, batch_id=batch.batch_id, num_packs=200,
             invoice_no="INV-AC", invoice_date=date.today(),
+            invoice_doc_s3_key="s3://demo-dcts/invoice.pdf",
         ),
         fake_request,
     )
@@ -241,6 +299,7 @@ async def test_reject_reverts_to_sender(
         OutwardDispatchRequest(
             to_ufid=cf_agent.ufid, batch_id=batch.batch_id, num_packs=120,
             invoice_no="INV-RJ", invoice_date=date.today(),
+            invoice_doc_s3_key="s3://demo-dcts/invoice.pdf",
         ),
         fake_request,
     )
@@ -271,6 +330,7 @@ async def test_cancel_by_sender_reverts(
         OutwardDispatchRequest(
             to_ufid=cf_agent.ufid, batch_id=batch.batch_id, num_packs=80,
             invoice_no="INV-CX", invoice_date=date.today(),
+            invoice_doc_s3_key="s3://demo-dcts/invoice.pdf",
         ),
         fake_request,
     )
@@ -295,6 +355,7 @@ async def test_cancel_by_receiver_forbidden(
         OutwardDispatchRequest(
             to_ufid=cf_agent.ufid, batch_id=batch.batch_id, num_packs=10,
             invoice_no="INV-CF", invoice_date=date.today(),
+            invoice_doc_s3_key="s3://demo-dcts/invoice.pdf",
         ),
         fake_request,
     )
@@ -318,6 +379,7 @@ async def test_double_acknowledge_blocked(
         OutwardDispatchRequest(
             to_ufid=cf_agent.ufid, batch_id=batch.batch_id, num_packs=10,
             invoice_no="INV-DA", invoice_date=date.today(),
+            invoice_doc_s3_key="s3://demo-dcts/invoice.pdf",
         ),
         fake_request,
     )
@@ -341,6 +403,7 @@ async def _confirm_dispatch(svc, mfr, cf, batch, qty, invoice, fake_request):
         OutwardDispatchRequest(
             to_ufid=cf.ufid, batch_id=batch.batch_id, num_packs=qty,
             invoice_no=invoice, invoice_date=date.today(),
+            invoice_doc_s3_key="s3://demo-dcts/invoice.pdf",
         ),
         fake_request,
     )

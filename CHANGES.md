@@ -1,5 +1,39 @@
 # DCTS — Development Session Changes
 
+## 2026-06-16 — Retailer outbound (hospital / de-addiction / customer)
+
+Extended the chain past the retailer. A retailer can now dispatch onward to two
+new registered node types, or sell directly to a walk-in customer.
+
+- **New node types.** `HOSPITAL` and `DE_ADDICTION_CENTER` self-register and are
+  verified by an **inspector** (same PENDING → approve/reject → UFID lifecycle as
+  Manufacturer / C&F), but with a healthcare document set: no CIN, GST optional
+  (these establishments are frequently GST-exempt), plus required establishment
+  licences (hospital registration; de-addiction registration + NDPS authorization).
+  UFID prefixes `HOSP-` / `DAC-`. `inspector_service` now lists/acts on these
+  types via a shared `INSPECTOR_MANAGED_TYPES`.
+- **Supply edges.** `SUPPLY_EDGES` gains `RETAILER → {HOSPITAL, DE_ADDICTION_CENTER}`.
+  These dispatches use the normal two-phase escrow + acknowledgement.
+- **Customer sale.** New `customer_sale` table + `InventoryService.sell_to_customer`:
+  a terminal, single-phase sale to a consumer with no UFID. Stock is decremented
+  immediately, there is no acknowledgement, and it is kept out of the escrow
+  `transaction_log` (whose invariants — non-null `to_node`, `from≠to`, ack
+  lifecycle — don't apply). Batch genealogy is still recorded.
+- **GST nullability.** `node_registry.gstin` relaxed to nullable; required-per-type
+  enforced in the registration schema and the GSTIN verification step skips when
+  absent.
+- **Frontend.** Sign-up gains Hospital / De-addiction roles (optional GST,
+  no CIN, establishment-licence guidance). Retailer inventory gains a **Dispatch**
+  tab (→ hospital / de-addiction by UFID) and a **Customer sales** tab (list +
+  terminal sale form).
+- **Migration.** `m1n2o3p4q5r6` — adds `DE_ADDICTION_CENTER` enum value, makes
+  `gstin` nullable, creates `customer_sale`.
+- **Verification.** New `tests/test_customer_sale.py` (4 checks: ledger decrement,
+  oversell block, drug-authorization gate, role guard) passing against dockerized
+  Postgres. Also fixed the pre-existing `district_id` gap in the test fixtures.
+  (Note: the older `test_inventory_flow.py` suite remains broken on unrelated
+  `BatchRegisterRequest`/SKU drift — flagged separately.)
+
 ## 2026-06-05 — Wholesaler & Retailer supply chain
 
 Extended the stock flow beyond Manufacturer ↔ C&F to the full chain

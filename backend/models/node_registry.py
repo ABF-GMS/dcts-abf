@@ -47,7 +47,11 @@ class NodeRegistry(Base, TimestampMixin):
     # Required for MANUFACTURER / WHOLESALER / CF_AGENT (always companies).
     # Optional for RETAILER / HOSPITAL (can be LLPs / proprietorships).
     cin: Mapped[Optional[str]] = mapped_column(String(21), nullable=True)
-    gstin: Mapped[str] = mapped_column(String(15), nullable=False)
+    # GSTIN is mandatory for trade firms (MFR/C&F/Wholesaler/Retailer) but
+    # optional for HOSPITAL / DE_ADDICTION_CENTER, which are frequently
+    # GST-exempt healthcare establishments. Enforcement of the per-type rule
+    # lives in the registration schema; the column itself is nullable-tolerant.
+    gstin: Mapped[Optional[str]] = mapped_column(String(15), nullable=True)
 
     # ── Verification status (filled async after registration) ────────────────
     gstin_verification_status: Mapped[GstinVerificationStatusEnum] = mapped_column(

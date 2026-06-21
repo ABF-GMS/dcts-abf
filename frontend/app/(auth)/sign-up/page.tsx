@@ -15,6 +15,8 @@ import {
   Truck,
   Warehouse,
   Store,
+  Hospital,
+  HeartPulse,
   Upload,
   Check,
   CheckCircle2,
@@ -34,7 +36,7 @@ import { Separator } from "@/components/ui/separator"
 import { api, apiGet, apiPost } from "@/lib/api"
 import { INDIAN_STATES, DEFAULT_STATE } from "@/lib/states"
 import type { DistrictListResponse, GeographyDistrict, GstinVerificationStatus, NodeType } from "@/types"
-import { DOSAGE_FORMS, STRENGTH_UNITS } from "@/types"
+import { DOSAGE_FORMS, NODE_TYPE_LABELS, STRENGTH_UNITS } from "@/types"
 
 // CIN format: U17110MH2020PTC123456 (21 chars)
 const CIN_REGEX = /^[LU][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}$/
@@ -80,9 +82,15 @@ const baseSchema = z.object({
       (v) => v === "" || CIN_REGEX.test(v),
       "Invalid CIN. Expected 21 chars, e.g. U17110MH2020PTC123456",
     ),
+  // Optional at the schema level — healthcare establishments (hospital /
+  // de-addiction centre) are GST-exempt. Required-for-trade-firm enforcement
+  // happens in onSubmit based on the selected role. Backend re-validates.
   gstin: z
     .string()
-    .regex(/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/, "Invalid GSTIN format"),
+    .refine(
+      (v) => v === "" || /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/.test(v),
+      "Invalid GSTIN format",
+    ),
   address: z.string().min(5, "Address is required"),
   district_id: z.string().min(1, "Select a district"),
   state: z.string().min(2, "State is required"),
@@ -472,21 +480,24 @@ export default function SignUpPage() {
       .catch(() => setProducts([]))
   }, [])
 
-  const isCF = nodeType === "CF_AGENT"
   const isMfr = nodeType === "MANUFACTURER"
   const isWholesaler = nodeType === "WHOLESALER"
   const isRetailer = nodeType === "RETAILER"
+  const isHospital = nodeType === "HOSPITAL"
+  const isDeAddiction = nodeType === "DE_ADDICTION_CENTER"
+  // Healthcare establishments (retailer-outbound destinations) register through
+  // the same flow but with a different document set.
+  const isHealthcare = isHospital || isDeAddiction
   const isReseller = isWholesaler || isRetailer
   // CIN (Certificate of Incorporation) only applies to company-type firms.
-  // Retailers register as individuals/proprietorships — no CIN.
-  const requiresCin = !isRetailer
-  const roleLabel = isCF
-    ? "C&F Agent"
-    : isMfr
-      ? "Manufacturer"
-      : isWholesaler
-        ? "Wholesaler"
-        : "Retailer"
+  // Retailers and healthcare establishments register as individuals /
+  // proprietorships / trusts — no CIN.
+  const requiresCin = !isRetailer && !isHealthcare
+  // GST is mandatory for trade firms; healthcare establishments are GST-exempt.
+  const requiresGst = !isHealthcare
+  // Establishment licences the healthcare types must attach (min count + hint).
+  const minAdditionalLicenses = isHospital ? 1 : isDeAddiction ? 2 : 0
+  const roleLabel = nodeType ? (NODE_TYPE_LABELS[nodeType] ?? "Firm") : "Firm"
 
   const {
     register,
@@ -557,15 +568,24 @@ export default function SignUpPage() {
     if (!nodeType) return
 
     const missingDrug = !drugLicenseFile
-    const missingGst = !gstCertFile
+    // GST cert + number required only for trade firms. Healthcare
+    // establishments are GST-exempt. Backend re-validates.
+    const missingGst = requiresGst && !gstCertFile
     // CIN cert + number required only for company-type firms (MFR / C&F /
-    // Wholesaler). Retailers register without a CIN. Backend re-validates.
+    // Wholesaler). Retailers and healthcare firms register without a CIN.
     const missingCin = requiresCin && !cinDocFile
     setDocErrors({ drugLicense: missingDrug, gstCert: missingGst, cinDoc: missingCin })
 
     if (requiresCin && !values.cin) {
       setError("cin", { message: "CIN is required for company-type firms" })
     }
+    if (requiresGst && !values.gstin) {
+      setError("gstin", { message: "GSTIN is required for this firm type" })
+    }
+
+    // Healthcare establishments must attach their establishment licences.
+    const missingHealthcareLicenses =
+      (values.additional_licenses ?? []).length < minAdditionalLicenses
 
     const fileErrors = (values.additional_licenses ?? []).map(
       (_, i) => !licenseFiles[i],
@@ -586,12 +606,22 @@ export default function SignUpPage() {
       missingDrug ||
       missingGst ||
       missingCin ||
+      missingHealthcareLicenses ||
       (requiresCin && !values.cin) ||
+      (requiresGst && !values.gstin) ||
       fileErrors.some(Boolean) ||
       formulationFileErrs.some(Boolean) ||
       authFileErrs.some(Boolean)
-    )
+    ) {
+      if (missingHealthcareLicenses) {
+        toast.error(
+          isHospital
+            ? "Attach your hospital registration certificate under Additional licences."
+            : "Attach your establishment registration and NDPS/narcotics authorization under Additional licences.",
+        )
+      }
       return
+    }
 
     setLoading(true)
     try {
@@ -604,7 +634,7 @@ export default function SignUpPage() {
         ...rest
       ] = await Promise.all([
         uploadDoc(drugLicenseFile, "drug_license"),
-        uploadDoc(gstCertFile, "gst_cert"),
+        gstCertFile ? uploadDoc(gstCertFile, "gst_cert") : Promise.resolve(null),
         cinDocFile ? uploadDoc(cinDocFile, "cin_cert") : Promise.resolve(null),
         ...licenseFiles.map((f) => uploadDoc(f as File, "additional_license")),
         ...formulationFiles
@@ -692,7 +722,7 @@ export default function SignUpPage() {
             </p>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
             <button
               type="button"
               onClick={() => { setNodeType("MANUFACTURER"); setStep(2) }}
@@ -746,6 +776,34 @@ export default function SignUpPage() {
               <div className="text-center">
                 <p className="font-medium text-sm">Retailer</p>
                 <p className="text-xs text-muted-foreground mt-0.5">Pharmacy / chemist / retail outlet</p>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => { setNodeType("HOSPITAL"); setStep(2) }}
+              className="flex flex-col items-center gap-3 border rounded-xl p-6 hover:border-slate-900 hover:bg-white transition-all group"
+            >
+              <div className="w-10 h-10 rounded-lg bg-slate-100 group-hover:bg-slate-900 flex items-center justify-center transition-colors">
+                <Hospital className="w-5 h-5 text-slate-600 group-hover:text-white transition-colors" />
+              </div>
+              <div className="text-center">
+                <p className="font-medium text-sm">Hospital</p>
+                <p className="text-xs text-muted-foreground mt-0.5">Hospital pharmacy / dispensary</p>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => { setNodeType("DE_ADDICTION_CENTER"); setStep(2) }}
+              className="flex flex-col items-center gap-3 border rounded-xl p-6 hover:border-slate-900 hover:bg-white transition-all group"
+            >
+              <div className="w-10 h-10 rounded-lg bg-slate-100 group-hover:bg-slate-900 flex items-center justify-center transition-colors">
+                <HeartPulse className="w-5 h-5 text-slate-600 group-hover:text-white transition-colors" />
+              </div>
+              <div className="text-center">
+                <p className="font-medium text-sm">De-addiction Centre</p>
+                <p className="text-xs text-muted-foreground mt-0.5">De-addiction / rehab facility</p>
               </div>
             </button>
           </div>
@@ -849,7 +907,7 @@ export default function SignUpPage() {
                 )}
 
                 <div className="space-y-1.5">
-                  <Label htmlFor="gstin">GSTIN *</Label>
+                  <Label htmlFor="gstin">GSTIN {requiresGst ? "*" : "(optional)"}</Label>
                   <Input
                     id="gstin"
                     placeholder="03AABCU9603R1ZV"
@@ -868,7 +926,9 @@ export default function SignUpPage() {
                   />
                   {formErrors.gstin
                     ? <p className="text-xs text-destructive">{formErrors.gstin.message}</p>
-                    : <GstinStatusHint check={gstinCheck} />
+                    : !requiresGst
+                      ? <p className="text-xs text-muted-foreground">Leave blank if your establishment is GST-exempt.</p>
+                      : <GstinStatusHint check={gstinCheck} />
                   }
                 </div>
               </CardContent>
@@ -991,7 +1051,7 @@ export default function SignUpPage() {
                 </div>
                 <div className="space-y-1">
                   <FilePicker
-                    label="GST Certificate *"
+                    label={requiresGst ? "GST Certificate *" : "GST Certificate (optional)"}
                     hint="Upload GST certificate (PDF / image)"
                     file={gstCertFile}
                     hasError={docErrors.gstCert}
@@ -1171,15 +1231,23 @@ export default function SignUpPage() {
             {/* Additional licenses */}
             <Card>
               <CardHeader>
-                <CardTitle className="text-base">Additional licenses</CardTitle>
+                <CardTitle className="text-base">
+                  Additional licenses {minAdditionalLicenses > 0 ? "*" : ""}
+                </CardTitle>
                 <CardDescription>
-                  FSSAI, narcotics, pollution, etc. — each license needs a title and a proof document.
+                  {isHospital
+                    ? "Attach your hospital registration certificate (Clinical Establishments Act / state registration). Each licence needs a title and a proof document."
+                    : isDeAddiction
+                      ? "Attach your establishment registration (state mental-health authority) and your NDPS / narcotics handling authorization. Each licence needs a title and a proof document."
+                      : "FSSAI, narcotics, pollution, etc. — each license needs a title and a proof document."}
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
                 {fields.length === 0 && (
                   <p className="text-sm text-muted-foreground">
-                    No additional licenses added.
+                    {minAdditionalLicenses > 0
+                      ? `At least ${minAdditionalLicenses} licence document${minAdditionalLicenses > 1 ? "s are" : " is"} required for this firm type.`
+                      : "No additional licenses added."}
                   </p>
                 )}
 

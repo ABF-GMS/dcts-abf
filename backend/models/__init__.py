@@ -27,6 +27,7 @@ from .transaction_log import TransactionLog
 from .transaction_acknowledgement import TransactionAcknowledgement
 from .stock_ledger import StockLedger
 from .stock_destruction import StockDestruction
+from .customer_sale import CustomerSale
 from .license_renewal import LicenseRenewalRequest
 from .geography_district import GeographyDistrict
 from .inspector_district import InspectorDistrict
@@ -65,6 +66,7 @@ __all__ = [
     "TransactionAcknowledgement",
     "StockLedger",
     "StockDestruction",
+    "CustomerSale",
     "LicenseRenewalRequest",
     "GeographyDistrict",
     "InspectorDistrict",

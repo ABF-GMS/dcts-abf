@@ -13,7 +13,7 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 import pytest_asyncio
 import ulid
-from sqlalchemy import delete, text
+from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker,
@@ -84,6 +84,7 @@ async def db(engine) -> AsyncIterator[AsyncSession]:
         try:
             await conn.execute(text("DELETE FROM transaction_acknowledgement"))
             await conn.execute(text("DELETE FROM audit_log"))
+            await conn.execute(text("DELETE FROM customer_sale"))
             await conn.execute(text("DELETE FROM stock_ledger"))
             await conn.execute(text("DELETE FROM transaction_log"))
             await conn.execute(text("DELETE FROM batch_registry"))
@@ -113,9 +114,22 @@ async def seed_drug(db: AsyncSession) -> ProductMaster:
     return await db.get(ProductMaster, code)
 
 
-def _firm(node_type: NodeTypeEnum, suffix: str) -> NodeRegistry:
+async def _district_id(db: AsyncSession) -> str:
+    """Return a seeded geography_district id. The migrations seed Punjab
+    districts, so one always exists — node_registry.district_id is NOT NULL."""
+    from models.geography_district import GeographyDistrict
+    row = (await db.execute(select(GeographyDistrict).limit(1))).scalars().first()
+    assert row is not None, "No geography_district seeded — run alembic upgrade head"
+    return row.district_id
+
+
+def _firm(node_type: NodeTypeEnum, suffix: str, district_id: str) -> NodeRegistry:
     nid = f"test-{suffix}-{ulid.new().str[-8:].lower()}"
     ufid = f"TST-{suffix.upper()}-{nid[-5:]}"
+    # Healthcare establishments register GST-exempt; everyone else carries GST.
+    is_healthcare = node_type in (
+        NodeTypeEnum.HOSPITAL, NodeTypeEnum.DE_ADDICTION_CENTER,
+    )
     return NodeRegistry(
         node_id=nid,
         ufid=ufid,
@@ -126,11 +140,12 @@ def _firm(node_type: NodeTypeEnum, suffix: str) -> NodeRegistry:
         license_authority="Punjab DCA",
         license_validity=date.today() + timedelta(days=365),
         cin=None,
-        gstin="03ABCDE1234F1Z5",
+        gstin=None if is_healthcare else "03ABCDE1234F1Z5",
         trade_name=f"Test {suffix.title()}",
         legal_name=f"Test {suffix.title()} Pvt Ltd",
         address="221B Baker Street, Punjab",
         district="Ludhiana",
+        district_id=district_id,
         state="Punjab",
         pincode="141001",
         contact_name="Tester",
@@ -142,31 +157,39 @@ def _firm(node_type: NodeTypeEnum, suffix: str) -> NodeRegistry:
     )
 
 
+async def _persist_firm(
+    db: AsyncSession, node_type: NodeTypeEnum, suffix: str
+) -> NodeRegistry:
+    node = _firm(node_type, suffix, await _district_id(db))
+    db.add(node)
+    await db.commit()
+    await db.refresh(node)
+    return node
+
+
 @pytest_asyncio.fixture
 async def manufacturer(db: AsyncSession) -> NodeRegistry:
-    m = _firm(NodeTypeEnum.MANUFACTURER, "mfr")
-    db.add(m)
-    await db.commit()
-    await db.refresh(m)
-    return m
+    return await _persist_firm(db, NodeTypeEnum.MANUFACTURER, "mfr")
 
 
 @pytest_asyncio.fixture
 async def cf_agent(db: AsyncSession) -> NodeRegistry:
-    c = _firm(NodeTypeEnum.CF_AGENT, "cnf")
-    db.add(c)
-    await db.commit()
-    await db.refresh(c)
-    return c
+    return await _persist_firm(db, NodeTypeEnum.CF_AGENT, "cnf")
 
 
 @pytest_asyncio.fixture
 async def second_cf_agent(db: AsyncSession) -> NodeRegistry:
-    c = _firm(NodeTypeEnum.CF_AGENT, "cnf2")
-    db.add(c)
-    await db.commit()
-    await db.refresh(c)
-    return c
+    return await _persist_firm(db, NodeTypeEnum.CF_AGENT, "cnf2")
+
+
+@pytest_asyncio.fixture
+async def retailer(db: AsyncSession) -> NodeRegistry:
+    return await _persist_firm(db, NodeTypeEnum.RETAILER, "ret")
+
+
+@pytest_asyncio.fixture
+async def hospital(db: AsyncSession) -> NodeRegistry:
+    return await _persist_firm(db, NodeTypeEnum.HOSPITAL, "hosp")
 
 
 class FakeRequest:

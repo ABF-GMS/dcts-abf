@@ -56,6 +56,13 @@ async def run_verifications(node_id: str) -> None:
 async def _verify_gstin(
     db, node: NodeRegistry, svc: GstinService
 ) -> None:
+    # GST-exempt healthcare establishments register without a GSTIN — nothing
+    # to verify, so mark it SKIPPED rather than leaving it PENDING forever.
+    if not node.gstin:
+        node.gstin_verification_status = GstinVerificationStatusEnum.UNAVAILABLE
+        node.gstin_verification_notes = "No GSTIN supplied (GST-exempt establishment)"
+        db.add(node)
+        return
     result = await svc.verify(gstin=node.gstin, declared_legal_name=node.legal_name)
     node.gstin_verification_status = result.status
     node.gstin_verification_notes = result.notes

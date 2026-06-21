@@ -41,6 +41,8 @@ from schemas.inventory import (
     BatchRegisterRequest,
     BatchResponse,
     CancelRequest,
+    CustomerSaleRequest,
+    CustomerSaleResponse,
     DestructionDocSubmitRequest,
     DestructionRequestCreate,
     DestructionRequestResponse,
@@ -109,6 +111,41 @@ async def create_outward(
 ):
     svc = InventoryService(db)
     result = await svc.dispatch_outward(node, body, request)
+    return ApiResponse.ok(result)
+
+
+# ── Customer sale (retailer → walk-in consumer, terminal) ────────────────────
+
+@router.post(
+    "/customer-sales",
+    response_model=ApiResponse[CustomerSaleResponse],
+    status_code=status.HTTP_201_CREATED,
+    summary="Retailer sells stock to a walk-in customer (terminal, no acknowledgement)",
+)
+async def create_customer_sale(
+    body: CustomerSaleRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    node: NodeRegistry = Depends(require_approved),
+):
+    svc = InventoryService(db)
+    result = await svc.sell_to_customer(node, body, request)
+    return ApiResponse.ok(result)
+
+
+@router.get(
+    "/customer-sales",
+    response_model=ApiResponse[list[CustomerSaleResponse]],
+    summary="List the retailer's customer sales (most recent first)",
+)
+async def list_customer_sales(
+    db: AsyncSession = Depends(get_db),
+    node: NodeRegistry = Depends(require_approved),
+    limit: int = 50,
+    offset: int = 0,
+):
+    svc = InventoryService(db)
+    result = await svc.list_customer_sales(node, limit=limit, offset=offset)
     return ApiResponse.ok(result)
 
 

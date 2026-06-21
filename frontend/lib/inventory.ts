@@ -3,6 +3,7 @@ import type {
   AckReasonCode,
   ActiveSkusResponse,
   BatchSummary,
+  CustomerSale,
   FirmLookupSummary,
   InventoryTransaction,
   ReturnReasonCode,
@@ -42,6 +43,22 @@ export const inventoryApi = {
     invoice_doc_s3_key: string
     eway_bill_s3_key?: string | null
   }) => apiPost<InventoryTransaction>("/v1/inventory/transactions/outward", body),
+
+  // customer sale (retailer → walk-in consumer, terminal)
+  sellToCustomer: (body: {
+    batch_id: string
+    num_packs: number
+    customer_name: string
+    invoice_no: string
+    invoice_date: string
+  }) => apiPost<CustomerSale>("/v1/inventory/customer-sales", body),
+  listCustomerSales: (params?: { limit?: number; offset?: number }) => {
+    const qs = new URLSearchParams()
+    if (params?.limit) qs.set("limit", String(params.limit))
+    if (params?.offset) qs.set("offset", String(params.offset))
+    const tail = qs.toString() ? `?${qs}` : ""
+    return apiGet<CustomerSale[]>(`/v1/inventory/customer-sales${tail}`)
+  },
 
   // returns
   initiateReturn: (body: {
@@ -113,7 +130,7 @@ export const inventoryApi = {
       `/v1/inventory/firms/lookup?ufid=${encodeURIComponent(ufid)}`,
     ),
 
-  searchFirms: (q: string, nodeType?: "MANUFACTURER" | "CF_AGENT" | "WHOLESALER" | "RETAILER") => {
+  searchFirms: (q: string, nodeType?: "MANUFACTURER" | "CF_AGENT" | "WHOLESALER" | "RETAILER" | "HOSPITAL" | "DE_ADDICTION_CENTER") => {
     const params = new URLSearchParams({ q })
     if (nodeType) params.set("node_type", nodeType)
     return apiGet<FirmLookupSummary[]>(

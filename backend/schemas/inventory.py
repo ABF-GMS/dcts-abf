@@ -102,6 +102,38 @@ class OutwardDispatchRequest(BaseModel):
     )
 
 
+# ── Customer sale (retailer → walk-in consumer, terminal) ────────────────────
+
+class CustomerSaleRequest(BaseModel):
+    """A retailer sells stock to an end consumer who has no UFID.
+
+    Terminal and single-phase: the retailer's ledger is decremented immediately
+    and there is no acknowledgement. Quantity is in whole packs — the atomic qty
+    is num_packs * batch.pack_size.
+    """
+    batch_id: str = Field(min_length=1, max_length=36)
+    num_packs: int = Field(gt=0, description="Number of packs sold")
+    customer_name: str = Field(min_length=2, max_length=255)
+    invoice_no: str = Field(min_length=1, max_length=100)
+    invoice_date: date
+
+
+class CustomerSaleResponse(BaseModel):
+    sale_id: str
+    retailer_node_id: str
+    batch_id: str
+    batch_no: Optional[str] = None
+    drug_code: str
+    drug_generic_name: Optional[str] = None
+    qty: int = Field(description="Atomic units sold (num_packs * pack_size)")
+    customer_name: str
+    invoice_no: str
+    invoice_date: date
+    sold_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
 # ── Returns ──────────────────────────────────────────────────────────────────
 
 class ReturnInitiateRequest(BaseModel):
