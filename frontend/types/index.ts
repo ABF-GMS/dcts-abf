@@ -874,7 +874,9 @@ export interface ManufacturerStockResponse {
   filters: { drug_code: string | null; schedule_class: string | null }
 }
 
-export type StockAlertBucket = "STOCKOUT" | "LOW" | "HIGH"
+// Excess-stock is the only alert kind: controlled molecules (Tramadol /
+// Tapentadol, oral solid) held above the per-licensee-category cap.
+export type StockAlertBucket = "HIGH"
 
 export interface StockAlertRow {
   node_id: string
@@ -886,8 +888,7 @@ export interface StockAlertRow {
   generic_name: string
   schedule_class: ScheduleClass
   qty_in_hand: number
-  low_threshold: number | null
-  high_threshold: number | null
+  high_threshold: number   // the licensee-category excess cap
   bucket: StockAlertBucket
 }
 
