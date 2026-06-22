@@ -20,9 +20,9 @@ import {
   FlaskConical,
   FileCheck2,
   ShieldCheck,
-  AlertOctagon,
   LineChart,
   ArrowLeftRight,
+  ArrowUpFromLine,
 } from "lucide-react"
 import { useAuthStore } from "@/store/auth"
 import { Button } from "@/components/ui/button"
@@ -96,7 +96,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     { href: "/admin/transactions", label: "Transactions", icon: ArrowLeftRight },
     { href: "/admin/stocks/districts", label: "District Stocks", icon: Boxes },
     { href: "/admin/stocks/manufacturers", label: "Manufacturer Stocks", icon: Factory },
-    { href: "/admin/stocks/alerts", label: "Stock Alerts", icon: AlertOctagon },
+    { href: "/admin/stocks/alerts", label: "Excess Stock", icon: ArrowUpFromLine },
     { href: "/admin/nodes", label: "All Firms", icon: Users },
     { href: "/admin/inspectors", label: "Inspectors", icon: ShieldCheck },
     { href: "/admin/formulations", label: "Formulation Master", icon: Pill },

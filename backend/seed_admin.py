@@ -54,8 +54,22 @@ async def main() -> None:
         )).scalar_one_or_none()
 
         if existing:
-            print(f"Admin already exists: {existing.contact_email} (node_id={existing.node_id})")
-            print("Seeder aborted — re-run only needed if you want a second admin (not recommended).")
+            # Idempotent re-seed: don't create a second admin, but DO reset the
+            # Cognito password to the supplied one so the seeder stays the
+            # source of truth (matches seed_inspector / seed_test_firms).
+            cognito = get_cognito_service()
+            target_email = existing.contact_email
+            cognito.admin_set_permanent_password(email=target_email, password=password)
+            print("=" * 50)
+            print("  Admin already exists — password reset")
+            print("=" * 50)
+            print(f"  Email   : {target_email}")
+            print(f"  Password: {password}")
+            print(f"  node_id : {existing.node_id}")
+            if target_email != email:
+                print(f"  NOTE: existing admin email is {target_email}, not the "
+                      f"requested {email}. Reset applied to the existing admin.")
+            print("=" * 50)
             return
 
         # district_id is NOT NULL since the Phase-1 FK migration. Admin sits in

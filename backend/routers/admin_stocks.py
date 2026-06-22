@@ -29,6 +29,7 @@ from models.enums import (
     ScheduleClassEnum,
     TxnStatusEnum,
 )
+from models.manufacturer_sku import ManufacturerSku
 from models.node_registry import NodeRegistry
 from models.product_master import ProductMaster
 from models.stock_destruction import StockDestruction
@@ -36,6 +37,11 @@ from models.stock_ledger import StockLedger
 from models.transaction_acknowledgement import TransactionAcknowledgement
 from models.transaction_log import TransactionLog
 from schemas.common import ApiResponse
+from services.stock_alert_service import (
+    EXCESS_DRUG_CODES,
+    EXCESS_LIMIT_BY_TYPE,
+    OSD_FORMS,
+)
 
 router = APIRouter(prefix="/admin", tags=["Admin · Stocks"])
 _admin_dep = Depends(require_roles(NodeTypeEnum.ADMIN))
@@ -90,14 +96,13 @@ class StockAlertRow(BaseModel):
     generic_name: str
     schedule_class: ScheduleClassEnum
     qty_in_hand: int
-    low_threshold: int | None
-    high_threshold: int | None
-    bucket: Literal["STOCKOUT", "LOW", "HIGH"]
+    high_threshold: int          # the licensee-category excess cap
+    bucket: Literal["HIGH"]      # excess-stock is the only alert kind
 
 
 class StockAlertsResponse(BaseModel):
     items: list[StockAlertRow]
-    counts: dict[str, int]   # {"STOCKOUT": 3, "LOW": 12, "HIGH": 5}
+    counts: dict[str, int]   # {"HIGH": 5}
 
 
 class TrendPoint(BaseModel):
@@ -364,26 +369,47 @@ async def stock_by_manufacturer(
 @router.get(
     "/stock/alerts",
     response_model=ApiResponse[StockAlertsResponse],
-    summary="Firm × drug rows that trip LOW / HIGH / STOCKOUT thresholds",
+    summary="Firm × drug rows exceeding the licensee-category excess cap",
 )
 async def stock_alerts(
-    bucket: Literal["all", "LOW", "HIGH", "STOCKOUT"] = Query("all"),
     district: str | None = Query(None),
-    schedule_class: ScheduleClassEnum | None = Query(None),
+    node_type: NodeTypeEnum | None = Query(None),
     admin: NodeRegistry = _admin_dep,
     db: AsyncSession = Depends(get_db),
 ):
-    # Aggregate qty_in_hand per (node, drug). One firm can hold multiple batches
-    # of the same molecule across different production runs — we judge alerts
-    # against their total holding of the drug, not per-batch.
+    """Excess-stock alerts across all firms.
+
+    Per the Punjab regulator, the only stock alert is *excess* of the two
+    controlled molecules — Tramadol (MOL-014) and Tapentadol (MOL-004) — held
+    in oral solid form (tablet/capsule) beyond the licensee-category cap:
+    Retailer 500, Wholesaler 5,000, C&F 50,000 units. Manufacturers and all
+    other drugs/dosage forms are not alerted on. (See stock_alert_service.)
+    """
+    # Aggregate on-hand OSD qty per (node, drug) for the capped molecules only.
     holdings_subq = (
         select(
             StockLedger.node_id.label("node_id"),
-            StockLedger.drug_code.label("drug_code"),
+            BatchRegistry.drug_code.label("drug_code"),
             func.sum(StockLedger.qty_in_hand).label("qty_in_hand"),
         )
-        .group_by(StockLedger.node_id, StockLedger.drug_code)
+        .join(BatchRegistry, BatchRegistry.batch_id == StockLedger.batch_id)
+        .join(ManufacturerSku, ManufacturerSku.sku_id == BatchRegistry.mfr_sku_id)
+        .where(
+            BatchRegistry.drug_code.in_(EXCESS_DRUG_CODES),
+            ManufacturerSku.dosage_form.in_(OSD_FORMS),
+            StockLedger.qty_in_hand > 0,
+        )
+        .group_by(StockLedger.node_id, BatchRegistry.drug_code)
         .subquery()
+    )
+
+    # CASE mapping each licensee category to its govt-fixed cap.
+    limit_case = case(
+        *[
+            (NodeRegistry.node_type == nt, literal(lim))
+            for nt, lim in EXCESS_LIMIT_BY_TYPE.items()
+        ],
+        else_=literal(None),
     )
 
     q = (
@@ -396,47 +422,28 @@ async def stock_alerts(
             ProductMaster.drug_code,
             ProductMaster.generic_name,
             ProductMaster.schedule_class,
-            ProductMaster.low_stock_threshold,
-            ProductMaster.high_stock_threshold,
             holdings_subq.c.qty_in_hand,
+            limit_case.label("cap"),
         )
         .select_from(holdings_subq)
         .join(NodeRegistry, NodeRegistry.node_id == holdings_subq.c.node_id)
         .join(ProductMaster, ProductMaster.drug_code == holdings_subq.c.drug_code)
         .where(NodeRegistry.state == "Punjab")
         .where(NodeRegistry.status == NodeStatusEnum.APPROVED)
-        # A drug with no thresholds set generates no alerts.
-        .where(
-            ProductMaster.low_stock_threshold.is_not(None)
-            | ProductMaster.high_stock_threshold.is_not(None)
-        )
+        .where(NodeRegistry.node_type.in_(list(EXCESS_LIMIT_BY_TYPE.keys())))
     )
     if district:
         q = q.where(NodeRegistry.district == district)
-    if schedule_class:
-        q = q.where(ProductMaster.schedule_class == schedule_class)
+    if node_type:
+        q = q.where(NodeRegistry.node_type == node_type)
 
     rows = (await db.execute(q)).all()
 
     items: list[StockAlertRow] = []
-    counts = {"STOCKOUT": 0, "LOW": 0, "HIGH": 0}
     for r in rows:
         qty = int(r.qty_in_hand or 0)
-        lo = r.low_stock_threshold
-        hi = r.high_stock_threshold
-        # A zero holding is only flagged as STOCKOUT when a LOW threshold
-        # is configured — otherwise an empty holding for a drug with only
-        # a HIGH threshold (diversion ceiling) isn't an anomaly.
-        if lo is not None and qty == 0:
-            b = "STOCKOUT"
-        elif lo is not None and 0 < qty < lo:
-            b = "LOW"
-        elif hi is not None and qty > hi:
-            b = "HIGH"
-        else:
-            continue
-        counts[b] += 1
-        if bucket != "all" and bucket != b:
+        cap = int(r.cap)
+        if qty <= cap:
             continue
         items.append(StockAlertRow(
             node_id=r.node_id,
@@ -448,14 +455,12 @@ async def stock_alerts(
             generic_name=r.generic_name,
             schedule_class=r.schedule_class,
             qty_in_hand=qty,
-            low_threshold=lo,
-            high_threshold=hi,
-            bucket=b,
+            high_threshold=cap,
+            bucket="HIGH",
         ))
-    # Severity sort: STOCKOUT first, then HIGH (diversion risk), then LOW.
-    severity = {"STOCKOUT": 0, "HIGH": 1, "LOW": 2}
-    items.sort(key=lambda r: (severity[r.bucket], -r.qty_in_hand))
-    return ApiResponse.ok(StockAlertsResponse(items=items, counts=counts))
+    # Largest overage first (most urgent diversion risk).
+    items.sort(key=lambda r: -(r.qty_in_hand - r.high_threshold))
+    return ApiResponse.ok(StockAlertsResponse(items=items, counts={"HIGH": len(items)}))
 
 
 # ─── 3. Trends ───────────────────────────────────────────────────────────────

@@ -86,6 +86,7 @@ DBONLY_SUFFIX = "@retailerdemo.dcts"   # marks DB-only firms for clean reset
 DISTRICT = "Ludhiana"
 PACK_SIZE = 10
 IMMUTABLE_TRIGGER = "trg_transaction_log_immutable"
+ACK_IMMUTABLE_TRIGGER = "trg_transaction_ack_immutable"
 
 PINCODES = {"Ludhiana": "141001", "Gurdaspur": "143521", "Bathinda": "151001"}
 POLICE = {"Ludhiana": "Division 5", "Gurdaspur": "City Police Station", "Bathinda": "Kotwali"}
@@ -215,7 +216,10 @@ async def reset(db: AsyncSession) -> None:
         print("  reset: nothing to remove")
         return
 
+    # Both transaction_log and transaction_acknowledgement carry an
+    # immutability trigger — disable both so the wipe can delete their rows.
     await db.execute(text(f"ALTER TABLE transaction_log DISABLE TRIGGER {IMMUTABLE_TRIGGER}"))
+    await db.execute(text(f"ALTER TABLE transaction_acknowledgement DISABLE TRIGGER {ACK_IMMUTABLE_TRIGGER}"))
     try:
         txn_ids = [
             t for (t,) in (await db.execute(
@@ -254,6 +258,7 @@ async def reset(db: AsyncSession) -> None:
         await db.execute(delete(NodeRegistry).where(NodeRegistry.node_id.in_(node_ids)))
         await db.commit()
     finally:
+        await db.execute(text(f"ALTER TABLE transaction_acknowledgement ENABLE TRIGGER {ACK_IMMUTABLE_TRIGGER}"))
         await db.execute(text(f"ALTER TABLE transaction_log ENABLE TRIGGER {IMMUTABLE_TRIGGER}"))
         await db.commit()
     print(f"  reset: removed {len(node_ids)} firms and their data")

@@ -413,48 +413,13 @@ async def my_dashboard(
         )
     )).scalar_one()
 
-    # ── Stock threshold alerts (per drug, own stock only) ──
-    threshold_rows = (await db.execute(
-        select(
-            ProductMaster.drug_code,
-            ProductMaster.generic_name,
-            ProductMaster.low_stock_threshold,
-            ProductMaster.high_stock_threshold,
-            func.coalesce(func.sum(StockLedger.qty_in_hand), 0).label("qty"),
-        )
-        .join(BatchRegistry, BatchRegistry.drug_code == ProductMaster.drug_code)
-        .join(StockLedger, StockLedger.batch_id == BatchRegistry.batch_id)
-        .where(StockLedger.node_id == node.node_id)
-        .group_by(
-            ProductMaster.drug_code,
-            ProductMaster.generic_name,
-            ProductMaster.low_stock_threshold,
-            ProductMaster.high_stock_threshold,
-        )
-    )).all()
-
-    low_stock_drugs = []
-    high_stock_drugs = []
-    for r in threshold_rows:
-        qty = int(r.qty or 0)
-        if r.low_stock_threshold is not None and qty < int(r.low_stock_threshold):
-            low_stock_drugs.append({
-                "drug_code": r.drug_code,
-                "generic_name": r.generic_name,
-                "qty": qty,
-                "low_stock_threshold": int(r.low_stock_threshold),
-            })
-        if r.high_stock_threshold is not None and qty > int(r.high_stock_threshold):
-            high_stock_drugs.append({
-                "drug_code": r.drug_code,
-                "generic_name": r.generic_name,
-                "qty": qty,
-                "high_stock_threshold": int(r.high_stock_threshold),
-            })
-    low_stock_drugs.sort(key=lambda d: d["qty"])
-    high_stock_drugs.sort(key=lambda d: -d["qty"])
-    low_stock_drugs = low_stock_drugs[:5]
-    high_stock_drugs = high_stock_drugs[:5]
+    # ── Excess-stock alerts ──
+    # Per the regulator, stock alerts exist only for Tramadol / Tapentadol in
+    # oral solid dosage form, with a per-licensee-category cap (retailer 500,
+    # wholesaler 5,000, C&F 50,000). Low-stock alerting is not implemented.
+    from services.stock_alert_service import compute_excess_stock
+    low_stock_drugs: list[dict] = []
+    high_stock_drugs = (await compute_excess_stock(db, node))[:5]
 
     return ApiResponse.ok({
         "stock": {

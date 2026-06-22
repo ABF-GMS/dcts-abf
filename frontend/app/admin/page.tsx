@@ -12,7 +12,7 @@ import {
   AlertTriangle, Clock, AlertCircle, Pill, Building2, ChevronRight,
   Search, Shield, FileWarning, FileBadge, Trash2,
   ShieldAlert, Receipt, X, Users, RefreshCw,
-  ArrowDownToLine, ArrowUpFromLine, UserPlus,
+  UserPlus,
 } from "lucide-react"
 import { apiGet } from "@/lib/api"
 import type {
@@ -20,7 +20,6 @@ import type {
   FirmListItem, FirmListResponse,
   RecentTransaction, TxnStatus, TxnType,
   AdminSearchResponse,
-  StockAlertBucket, StockAlertsResponse,
   NodeType,
 } from "@/types"
 
@@ -300,29 +299,6 @@ function ActionCenterCard({
     </div>
   )
   return href && !empty ? <Link href={href}>{body}</Link> : body
-}
-
-// ─── Stock alert ActionCenter card (LOW / HIGH counts) ──────────────────────
-
-function StockAlertCard({ bucket }: { bucket: Exclude<StockAlertBucket, "STOCKOUT"> }) {
-  const { data, isLoading } = useQuery<StockAlertsResponse>({
-    queryKey: ["admin", "stock-alerts-summary"],
-    queryFn: () => apiGet("/v1/admin/stock/alerts"),
-    refetchInterval: 60_000,
-  })
-  if (isLoading) return <Skeleton className="h-32" />
-  const count = data?.counts[bucket] ?? 0
-  const isHigh = bucket === "HIGH"
-  return (
-    <ActionCenterCard
-      icon={isHigh ? ArrowUpFromLine : ArrowDownToLine}
-      label={isHigh ? "HIGH stock alerts" : "LOW stock alerts"}
-      count={count}
-      href={`/admin/stocks/alerts?bucket=${bucket}`}
-      tone={isHigh ? "urgent" : "warn"}
-      sub={isHigh ? "above per-drug threshold" : "below per-drug threshold"}
-    />
-  )
 }
 
 // ─── Compliance Watch card ────────────────────────────────────────────────────
@@ -919,11 +895,11 @@ export default function AdminDashboardPage() {
         )}
       </div>
 
-      {/* ── Compliance watch + stock alerts ──────────────────────────────── */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      {/* ── Compliance watch ─────────────────────────────────────────────── */}
+      {/* Generic LOW/HIGH stock-alert cards removed — superseded by the
+          per-firm excess-stock rule for controlled drugs. */}
+      <div className="grid grid-cols-1 gap-4">
         <ComplianceWatchCard alerts={data?.alerts} />
-        <StockAlertCard bucket="LOW" />
-        <StockAlertCard bucket="HIGH" />
       </div>
 
       {/* ── Firm Mix + Onboarding ────────────────────────────────────────── */}

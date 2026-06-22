@@ -1,5 +1,6 @@
 """
-Seed named test firms (MFR + C&F) linked to real Cognito users.
+Seed named test firms (2 per type — MFR, C&F, Wholesaler, Retailer, Hospital,
+De-addiction Centre) linked to real Cognito users.
 
 Use this alongside seed_demo.py when you need a handful of *real* accounts
 to log in with — distinct from the 39 stage-prop demo firms (which have
@@ -112,6 +113,72 @@ TEST_FIRMS: list[TestFirm] = [
         contact_name="Owner WHL1",
         contact_phone="9990000005",
     ),
+    TestFirm(
+        email="test_whl2@gmail.com",
+        node_type=NodeTypeEnum.WHOLESALER,
+        district="Ludhiana",
+        trade_name="Test Wholesaler 2",
+        legal_name="Test Wholesale Pharma 2 Pvt Ltd",
+        contact_name="Owner WHL2",
+        contact_phone="9990000006",
+    ),
+    # ── Retailers ─────────────────────────────────────────────────────────────
+    TestFirm(
+        email="test_ret1@gmail.com",
+        node_type=NodeTypeEnum.RETAILER,
+        district="Ludhiana",
+        trade_name="Test Retail Pharmacy 1",
+        legal_name="Test Retail Pharmacy 1",
+        contact_name="Owner RET1",
+        contact_phone="9990000007",
+    ),
+    TestFirm(
+        email="test_ret2@gmail.com",
+        node_type=NodeTypeEnum.RETAILER,
+        district="Ludhiana",
+        trade_name="Test Retail Pharmacy 2",
+        legal_name="Test Retail Pharmacy 2",
+        contact_name="Owner RET2",
+        contact_phone="9990000008",
+    ),
+    # ── Hospitals (retailer-outbound destination; GST-exempt) ─────────────────
+    TestFirm(
+        email="test_hosp1@gmail.com",
+        node_type=NodeTypeEnum.HOSPITAL,
+        district="Ludhiana",
+        trade_name="Test Hospital 1",
+        legal_name="Test Hospital 1 Trust",
+        contact_name="Owner HOSP1",
+        contact_phone="9990000009",
+    ),
+    TestFirm(
+        email="test_hosp2@gmail.com",
+        node_type=NodeTypeEnum.HOSPITAL,
+        district="Ludhiana",
+        trade_name="Test Hospital 2",
+        legal_name="Test Hospital 2 Trust",
+        contact_name="Owner HOSP2",
+        contact_phone="9990000010",
+    ),
+    # ── De-addiction centres (retailer-outbound destination; GST-exempt) ──────
+    TestFirm(
+        email="test_dac1@gmail.com",
+        node_type=NodeTypeEnum.DE_ADDICTION_CENTER,
+        district="Ludhiana",
+        trade_name="Test De-addiction Centre 1",
+        legal_name="Test De-addiction Centre 1 Society",
+        contact_name="Owner DAC1",
+        contact_phone="9990000011",
+    ),
+    TestFirm(
+        email="test_dac2@gmail.com",
+        node_type=NodeTypeEnum.DE_ADDICTION_CENTER,
+        district="Ludhiana",
+        trade_name="Test De-addiction Centre 2",
+        legal_name="Test De-addiction Centre 2 Society",
+        contact_name="Owner DAC2",
+        contact_phone="9990000012",
+    ),
 ]
 
 
@@ -171,6 +238,9 @@ def build_ufid(node_type: NodeTypeEnum, seq_seed: str) -> str:
         NodeTypeEnum.MANUFACTURER: "MFR",
         NodeTypeEnum.CF_AGENT: "CFA",
         NodeTypeEnum.WHOLESALER: "WHL",
+        NodeTypeEnum.RETAILER: "RET",
+        NodeTypeEnum.HOSPITAL: "HOSP",
+        NodeTypeEnum.DE_ADDICTION_CENTER: "DAC",
     }.get(node_type, "FRM")
     today = date.today()
     # Stable-ish suffix from the seq_seed string, mod 100k so it fits the demo format.
@@ -216,7 +286,16 @@ async def upsert_node(
         NodeTypeEnum.MANUFACTURER: "PB-MFG",
         NodeTypeEnum.CF_AGENT: "PB-CFA",
         NodeTypeEnum.WHOLESALER: "PB-WHL",
+        NodeTypeEnum.RETAILER: "PB-RET",
+        NodeTypeEnum.HOSPITAL: "PB-HOSP",
+        NodeTypeEnum.DE_ADDICTION_CENTER: "PB-DAC",
     }.get(firm.node_type, "PB-FRM")
+
+    # Healthcare establishments (hospital / de-addiction centre) register
+    # GST-exempt and without a CIN — mirrors the registration schema rules.
+    is_healthcare = firm.node_type in (
+        NodeTypeEnum.HOSPITAL, NodeTypeEnum.DE_ADDICTION_CENTER,
+    )
 
     node = NodeRegistry(
         node_id=node_id,
@@ -228,7 +307,7 @@ async def upsert_node(
         license_authority="State Drugs Controller, Punjab",
         license_validity=date(2028, 12, 31),
         cin=None,
-        gstin="03ABCDE1234F1Z5",
+        gstin=None if is_healthcare else "03ABCDE1234F1Z5",
         trade_name=firm.trade_name,
         legal_name=firm.legal_name,
         address=f"Industrial Area, {firm.district}",
@@ -240,9 +319,9 @@ async def upsert_node(
         contact_name=firm.contact_name,
         contact_phone=firm.contact_phone,
         contact_email=firm.email,
-        gstin_verification_status="VERIFIED",
+        gstin_verification_status="UNAVAILABLE" if is_healthcare else "VERIFIED",
         drug_license_verification_status="VERIFIED",
-        gst_cert_verification_status="VERIFIED",
+        gst_cert_verification_status="SKIPPED" if is_healthcare else "VERIFIED",
         created_by_node_id=admin.node_id,
         approved_by=admin.node_id,
         approved_at=datetime.now(UTC),

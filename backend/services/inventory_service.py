@@ -130,6 +130,37 @@ def _can_return(from_type: NodeTypeEnum, to_type: NodeTypeEnum) -> bool:
     return from_type in SUPPLY_EDGES.get(to_type, set())
 
 
+# ── License grace period ───────────────────────────────────────────────────
+# A firm may keep transacting for 6 months after its drug license expires
+# (regulatory grace window). Only past that cutoff are transactions blocked.
+LICENSE_GRACE_MONTHS = 6
+
+
+def _add_months(d: date, months: int) -> date:
+    """Add `months` calendar months to `d`, clamping the day to month length."""
+    import calendar
+    total = d.month - 1 + months
+    year = d.year + total // 12
+    month = total % 12 + 1
+    day = min(d.day, calendar.monthrange(year, month)[1])
+    return date(year, month, day)
+
+
+def _assert_license_valid(node: NodeRegistry) -> None:
+    """Block transactions once the 6-month post-expiry grace period has lapsed."""
+    if node.license_validity is None:
+        return
+    cutoff = _add_months(node.license_validity, LICENSE_GRACE_MONTHS)
+    if date.today() > cutoff:
+        raise _bad(
+            "LICENSE_EXPIRED",
+            f"Your drug license expired on {node.license_validity:%d %b %Y} and the "
+            f"{LICENSE_GRACE_MONTHS}-month grace period ended on {cutoff:%d %b %Y}. "
+            "Renew your license to resume transactions.",
+            http=status.HTTP_403_FORBIDDEN,
+        )
+
+
 # ── Service ──────────────────────────────────────────────────────────────────
 
 class InventoryService:
@@ -312,6 +343,7 @@ class InventoryService:
         goods onward leaves qty_released untouched — the units were already
         counted as released when they first left the manufacturer.
         """
+        _assert_license_valid(sender)
         receiver = await self._lookup_node_by_ufid(payload.to_ufid)
         if not _can_dispatch(sender.node_type, receiver.node_type):
             raise _bad(
@@ -450,6 +482,7 @@ class InventoryService:
             raise _bad("ROLE_FORBIDDEN",
                        "Only retailers can sell to customers",
                        http=status.HTTP_403_FORBIDDEN)
+        _assert_license_valid(seller)
         if seller.status != NodeStatusEnum.APPROVED:
             raise _bad("FIRM_NOT_APPROVED",
                        "Your firm is not approved to trade",
@@ -640,6 +673,7 @@ class InventoryService:
         A return that lands at a reseller (e.g. Wholesaler → C&F) leaves
         qty_released untouched — the goods are still in the market.
         """
+        _assert_license_valid(sender)
         receiver = await self._lookup_node_by_ufid(payload.to_ufid)
         if not _can_return(sender.node_type, receiver.node_type):
             raise _bad(
