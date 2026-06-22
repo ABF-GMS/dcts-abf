@@ -5,7 +5,11 @@ Generates a realistic year of activity for the admin dashboard:
 
   * 3 districts in geography_district  (Ludhiana, Gurdaspur, Bathinda)
   * Per-drug low/high thresholds on product_master
-  * ~12 manufacturers + ~28 C&F agents across the 3 districts
+  * ~12 manufacturers + ~28 C&F agents + ~6 wholesalers + ~24 retailers
+    + ~6 hospitals + ~3 de-addiction centres across the 3 districts
+  * Drug authorizations for every wholesaler + retailer
+  * Downstream flow: C&F→wholesaler→retailer, retailer→hospital/de-addiction,
+    and retailer→customer terminal sales
   * Edge-case firms: PENDING approval, expiring license, rejected docs
   * Initial batches per manufacturer (mix of fresh, near-expiry, expired)
   * ~30k transactions spread across the last 365 days
@@ -46,6 +50,8 @@ from core.config import get_settings  # noqa: E402
 import models  # noqa: F401,E402 — register relationships
 from models.batch_registry import BatchRegistry  # noqa: E402
 from models.cf_wholesaler_link import CfWholesalerLink  # noqa: E402
+from models.customer_sale import CustomerSale  # noqa: E402
+from models.firm_drug_authorization import FirmDrugAuthorization  # noqa: E402
 from models.enums import (  # noqa: E402
     AckReasonCodeEnum,
     CfWholesalerLinkStatusEnum,
@@ -83,6 +89,9 @@ DEMO_BANNER_DISTRICTS = ["Ludhiana", "Gurdaspur", "Bathinda"]
 MFR_PER_DISTRICT = 4               # 12 total
 CFA_PER_DISTRICT = 9               # 27 total (>2x manufacturers)
 WHL_PER_DISTRICT = 2               # 6 total — exercises the partner UI
+RET_PER_DISTRICT = 8               # 24 total — lots of pharmacies
+HOSP_PER_DISTRICT = 2              # 6 total — retailer-outbound destination
+DAC_PER_DISTRICT = 1               # 3 total — de-addiction centres
 
 TARGET_TXNS = 30_000               # spread across 365 days
 SEED_DAYS = 365
@@ -154,6 +163,25 @@ WHL_NAME_POOL = [
     "Trinity Wholesale Drugs", "Punjab Drug Wholesalers", "Anand Wholesale Agency",
     "Sehgal Drug Wholesale", "Hari Pharma Wholesale", "Aastha Wholesalers",
 ]
+RET_NAME_POOL = [
+    "MedPlus Pharmacy", "City Chemist", "Apollo Pharmacy", "Wellness Forever",
+    "Guru Nanak Medicos", "Sharma Medical Store", "New Life Pharmacy",
+    "Janta Medical Hall", "Sahni Chemists", "Care & Cure Pharmacy",
+    "Bansal Medicos", "Shri Ram Medical Store", "Health First Pharmacy",
+    "Singla Medical Hall", "Verma Chemists", "Goyal Medicos",
+    "Lifeline Pharmacy", "Punjab Medical Store", "Dhillon Chemists",
+    "Arora Medical Hall", "Kalyan Pharmacy", "Sukhdev Medicos",
+    "Trust Pharmacy", "Galaxy Chemists",
+]
+HOSP_NAME_POOL = [
+    "Civil Hospital", "Sacred Heart Hospital", "Dayanand Medical Centre",
+    "Christian Medical Hospital", "Guru Teg Bahadur Hospital",
+    "Fortis Care Hospital", "Mohan Dai Oswal Hospital",
+]
+DAC_NAME_POOL = [
+    "Nava Jeevan De-addiction Centre", "Hope Rehabilitation Centre",
+    "New Dawn De-addiction Centre", "Sanjeevani Rehab Centre",
+]
 
 # Anomaly mix for transactions
 TXN_OUTCOME_WEIGHTS = [
@@ -183,6 +211,9 @@ def _ufid(node_type: NodeTypeEnum, approved_at: datetime, n: int) -> str:
         NodeTypeEnum.MANUFACTURER: "MFR",
         NodeTypeEnum.CF_AGENT: "CFA",       # legacy seed prefix (vs prod "CNF")
         NodeTypeEnum.WHOLESALER: "WHL",
+        NodeTypeEnum.RETAILER: "RET",
+        NodeTypeEnum.HOSPITAL: "HOSP",
+        NodeTypeEnum.DE_ADDICTION_CENTER: "DAC",
     }.get(node_type, "FRM")
     return f"{prefix}-{approved_at.strftime('%Y%m%d')}-{n:05d}"
 
@@ -246,7 +277,11 @@ async def wipe_demo(db: AsyncSession) -> None:
     demo_ids = list(rows)
     print(f"  wiping {len(demo_ids)} demo firms and their dependent rows…")
 
+    # Both transaction_log AND transaction_acknowledgement carry an
+    # immutability trigger (BEFORE UPDATE/DELETE) — disable both so the wipe
+    # can delete the backdated rows it wrote.
     await db.execute(text("ALTER TABLE transaction_log DISABLE TRIGGER trg_transaction_log_immutable"))
+    await db.execute(text("ALTER TABLE transaction_acknowledgement DISABLE TRIGGER trg_transaction_ack_immutable"))
     try:
         # Order matters — children before parents
         await db.execute(delete(Notification).where(Notification.node_id.in_(demo_ids)))
@@ -263,6 +298,9 @@ async def wipe_demo(db: AsyncSession) -> None:
         await db.execute(delete(TransactionLog).where(
             TransactionLog.from_node_id.in_(demo_ids) | TransactionLog.to_node_id.in_(demo_ids)
         ))
+        # customer_sale references node + batch (RESTRICT) — clear before batches.
+        await db.execute(delete(CustomerSale).where(CustomerSale.retailer_node_id.in_(demo_ids)))
+        await db.execute(delete(FirmDrugAuthorization).where(FirmDrugAuthorization.node_id.in_(demo_ids)))
         await db.execute(delete(StockLedger).where(StockLedger.node_id.in_(demo_ids)))
         await db.execute(delete(StockDestruction).where(StockDestruction.node_id.in_(demo_ids)))
         await db.execute(delete(LicenseRenewalRequest).where(LicenseRenewalRequest.node_id.in_(demo_ids)))
@@ -273,9 +311,16 @@ async def wipe_demo(db: AsyncSession) -> None:
         )
         await db.execute(delete(FirmPremisePhoto).where(FirmPremisePhoto.node_id.in_(demo_ids)))
         await db.execute(delete(NodeRegistry).where(NodeRegistry.node_id.in_(demo_ids)))
-    finally:
+        # Re-enable inside the same transaction, then commit atomically.
+        await db.execute(text("ALTER TABLE transaction_acknowledgement ENABLE TRIGGER trg_transaction_ack_immutable"))
         await db.execute(text("ALTER TABLE transaction_log ENABLE TRIGGER trg_transaction_log_immutable"))
-    await db.commit()
+        await db.commit()
+    except Exception:
+        # Roll back so the real error propagates instead of being masked by a
+        # follow-up "transaction is aborted" on the trigger re-enable. DDL is
+        # transactional in Postgres, so the rollback also reverts the DISABLEs.
+        await db.rollback()
+        raise
     print("  wipe complete.")
 
 
@@ -350,6 +395,11 @@ def _build_firm(
 ) -> NodeRegistry:
     node_id = str(ulid.new())
     ufid = _ufid(node_type, approved_at, seq) if approved_at else None
+    # Healthcare establishments (hospital / de-addiction centre) register
+    # GST-exempt and without a CIN — mirrors the registration schema rules.
+    is_healthcare = node_type in (
+        NodeTypeEnum.HOSPITAL, NodeTypeEnum.DE_ADDICTION_CENTER,
+    )
     return NodeRegistry(
         node_id=node_id,
         ufid=ufid,
@@ -360,10 +410,13 @@ def _build_firm(
         license_authority="State Drugs Controller, Punjab",
         license_validity=license_validity,
         cin=cin,
-        gstin=f"03ABCDE{SEED_RNG.randint(1000, 9999)}{SEED_RNG.choice('ABCDEFGHJK')}1Z{SEED_RNG.randint(1, 9)}",
-        gstin_verification_status=GstinVerificationStatusEnum.VERIFIED,
+        gstin=None if is_healthcare
+              else f"03ABCDE{SEED_RNG.randint(1000, 9999)}{SEED_RNG.choice('ABCDEFGHJK')}1Z{SEED_RNG.randint(1, 9)}",
+        gstin_verification_status=GstinVerificationStatusEnum.UNAVAILABLE if is_healthcare
+                                  else GstinVerificationStatusEnum.VERIFIED,
         drug_license_verification_status=DocVerificationStatusEnum.VERIFIED,
-        gst_cert_verification_status=DocVerificationStatusEnum.VERIFIED,
+        gst_cert_verification_status=DocVerificationStatusEnum.SKIPPED if is_healthcare
+                                     else DocVerificationStatusEnum.VERIFIED,
         trade_name=trade_name,
         legal_name=f"{trade_name} Pvt Ltd",
         address=f"{SEED_RNG.randint(1, 250)} Industrial Area Phase {SEED_RNG.randint(1, 8)}, {district}",
@@ -376,7 +429,7 @@ def _build_firm(
         contact_phone=f"98{SEED_RNG.randint(10_000_000, 99_999_999)}",
         contact_email=contact_email,
         drug_license_doc=_stub_s3("drug-license", node_id),
-        gst_cert_doc=_stub_s3("gst-cert", node_id),
+        gst_cert_doc=None if is_healthcare else _stub_s3("gst-cert", node_id),
         cin_doc_s3_key=_stub_s3("cin-cert", node_id) if cin else None,
         approved_at=approved_at,
         rejection_reason=None,
@@ -509,6 +562,138 @@ async def create_wholesalers(
     await db.commit()
     print(f"  firms: {len(whls)} wholesalers")
     return whls
+
+
+async def create_retailers(
+    db: AsyncSession, admin: NodeRegistry
+) -> list[NodeRegistry]:
+    """APPROVED retailers across the demo districts (pharmacies / chemists)."""
+    rets: list[NodeRegistry] = []
+    today = date.today()
+    seq = 0
+    name_idx = 0
+    district_ids = await _district_id_map(db)
+    SEED_RNG.shuffle(RET_NAME_POOL)
+
+    for district in DEMO_BANNER_DISTRICTS:
+        for _ in range(RET_PER_DISTRICT):
+            seq += 1
+            trade = RET_NAME_POOL[name_idx % len(RET_NAME_POOL)] + f" {district[:3].upper()}-{seq:02d}"
+            name_idx += 1
+            firm = _build_firm(
+                seq=seq,
+                node_type=NodeTypeEnum.RETAILER,
+                trade_name=trade,
+                district=district,
+                district_id=district_ids[district],
+                status=NodeStatusEnum.APPROVED,
+                license_validity=today + timedelta(days=SEED_RNG.randint(180, 900)),
+                license_no=f"PB-RET-{SEED_RNG.randint(10000, 99999)}",
+                cin=None,  # retailers are proprietorships — no CIN
+                contact_email=f"ret-{district.lower()}-{seq:02d}{DEMO_EMAIL_SUFFIX}",
+                approved_at=_backdated_dt(SEED_RNG.randint(60, 280)),
+            )
+            firm.approved_by = admin.node_id
+            db.add(firm)
+            rets.append(firm)
+
+    await db.commit()
+    print(f"  firms: {len(rets)} retailers")
+    return rets
+
+
+async def create_healthcare(
+    db: AsyncSession, admin: NodeRegistry
+) -> tuple[list[NodeRegistry], list[NodeRegistry]]:
+    """APPROVED hospitals + de-addiction centres (retailer-outbound sinks).
+
+    Both register GST-exempt and without a CIN — see _build_firm.
+    """
+    hosps: list[NodeRegistry] = []
+    dacs: list[NodeRegistry] = []
+    today = date.today()
+    seq = 0
+    h_idx = 0
+    d_idx = 0
+    district_ids = await _district_id_map(db)
+    SEED_RNG.shuffle(HOSP_NAME_POOL)
+    SEED_RNG.shuffle(DAC_NAME_POOL)
+
+    for district in DEMO_BANNER_DISTRICTS:
+        for _ in range(HOSP_PER_DISTRICT):
+            seq += 1
+            trade = HOSP_NAME_POOL[h_idx % len(HOSP_NAME_POOL)] + f" {district[:3].upper()}"
+            h_idx += 1
+            firm = _build_firm(
+                seq=seq,
+                node_type=NodeTypeEnum.HOSPITAL,
+                trade_name=trade,
+                district=district,
+                district_id=district_ids[district],
+                status=NodeStatusEnum.APPROVED,
+                license_validity=today + timedelta(days=SEED_RNG.randint(180, 900)),
+                license_no=f"PB-HOSP-{SEED_RNG.randint(10000, 99999)}",
+                cin=None,
+                contact_email=f"hosp-{district.lower()}-{seq:02d}{DEMO_EMAIL_SUFFIX}",
+                approved_at=_backdated_dt(SEED_RNG.randint(60, 280)),
+            )
+            firm.approved_by = admin.node_id
+            db.add(firm)
+            hosps.append(firm)
+
+        for _ in range(DAC_PER_DISTRICT):
+            seq += 1
+            trade = DAC_NAME_POOL[d_idx % len(DAC_NAME_POOL)] + f" {district[:3].upper()}"
+            d_idx += 1
+            firm = _build_firm(
+                seq=seq,
+                node_type=NodeTypeEnum.DE_ADDICTION_CENTER,
+                trade_name=trade,
+                district=district,
+                district_id=district_ids[district],
+                status=NodeStatusEnum.APPROVED,
+                license_validity=today + timedelta(days=SEED_RNG.randint(180, 900)),
+                license_no=f"PB-DAC-{SEED_RNG.randint(10000, 99999)}",
+                cin=None,
+                contact_email=f"dac-{district.lower()}-{seq:02d}{DEMO_EMAIL_SUFFIX}",
+                approved_at=_backdated_dt(SEED_RNG.randint(60, 280)),
+            )
+            firm.approved_by = admin.node_id
+            db.add(firm)
+            dacs.append(firm)
+
+    await db.commit()
+    print(f"  firms: {len(hosps)} hospitals, {len(dacs)} de-addiction centres")
+    return hosps, dacs
+
+
+async def grant_drug_authorizations(
+    db: AsyncSession,
+    resellers: list[NodeRegistry],
+) -> int:
+    """Give wholesalers + retailers an ACTIVE authorization for every product,
+    so the drug-authorization UI shows data and downstream trade is consistent.
+    (Hospitals / de-addiction centres carry no authorizations — they're sinks.)
+    """
+    products = (await db.execute(select(ProductMaster))).scalars().all()
+    today = date.today()
+    n = 0
+    for firm in resellers:
+        for p in products:
+            db.add(FirmDrugAuthorization(
+                authorization_id=str(ulid.new()),
+                node_id=firm.node_id,
+                drug_code=p.drug_code,
+                doc_s3_key=_stub_s3("drug-auth", f"{firm.node_id}-{p.drug_code}"),
+                doc_expires_at=today + timedelta(days=SEED_RNG.randint(200, 500)),
+                status=MfrFormulationStatusEnum.ACTIVE,
+                reviewed_at=datetime.now(UTC) - timedelta(days=SEED_RNG.randint(10, 90)),
+                review_notes="Seed: auto-approved",
+            ))
+            n += 1
+    await db.commit()
+    print(f"  authorizations: {n} (wholesalers + retailers × {len(products)} drugs)")
+    return n
 
 
 async def seed_partnerships(
@@ -960,6 +1145,195 @@ async def generate_transactions(
     return txn_count
 
 
+# ─── Downstream flow (retailer outbound) ──────────────────────────────────────
+
+_CUSTOMER_NAMES = [
+    "Walk-in Customer", "Ramesh Kumar", "Simran Kaur", "Harpreet Singh",
+    "Anjali Sharma", "Mohit Verma", "Gurpreet Kaur", "Vijay Gupta",
+    "Neha Bansal", "Sandeep Singh",
+]
+
+
+async def generate_downstream(
+    db: AsyncSession,
+    cfas: list[NodeRegistry],
+    whls: list[NodeRegistry],
+    rets: list[NodeRegistry],
+    hosps: list[NodeRegistry],
+    dacs: list[NodeRegistry],
+) -> None:
+    """Push stock past the C&F level: C&F→WHL, C&F/WHL→retailer,
+    retailer→hospital/de-addiction, and retailer→customer terminal sales.
+
+    Runs after generate_transactions has settled stock at the C&F level. Uses an
+    in-memory ledger mirror so we never oversell, then writes the snapshot back.
+    """
+    ledger: dict[tuple[str, str], int] = {
+        (r.node_id, r.batch_id): r.qty_in_hand
+        for r in (await db.execute(select(StockLedger))).scalars().all()
+    }
+    batch_meta = {
+        b.batch_id: b for b in (await db.execute(select(BatchRegistry))).scalars().all()
+    }
+    counter = {"inv": 1, "cs": 1}
+    stats = {"txns": 0, "sales": 0}
+
+    def holdings(node_id: str) -> list[tuple[str, int]]:
+        return [(bid, q) for (nid, bid), q in ledger.items() if nid == node_id and q > 0]
+
+    def dispatch(sender, receiver, batch_id, packs, *, days_ago, status):
+        b = batch_meta[batch_id]
+        qty = packs * b.pack_size
+        held = ledger.get((sender.node_id, batch_id), 0)
+        if qty <= 0 or qty > held:
+            return
+        logged_at = _backdated_dt(days_ago)
+        txn_id = str(ulid.new())
+        invoice_no = f"INVD-{logged_at:%Y%m%d}-{counter['inv']:06d}"
+        counter["inv"] += 1
+        db.add(TransactionLog(
+            txn_id=txn_id,
+            from_node_id=sender.node_id,
+            to_node_id=receiver.node_id,
+            batch_id=batch_id,
+            drug_code=b.drug_code,
+            qty=qty,
+            invoice_no=invoice_no,
+            invoice_date=logged_at.date(),
+            challan_ref=None,
+            invoice_doc_s3_key=_stub_s3("invoice", txn_id),
+            eway_bill_s3_key=_stub_s3("eway", txn_id),
+            txn_type=TxnTypeEnum.SALE,
+            status=status,
+            original_txn_id=None,
+            reason_note=None,
+            logged_by=sender.node_id,
+            logged_at=logged_at,
+            ip_address="10.0.0.1",
+        ))
+        ledger[(sender.node_id, batch_id)] = held - qty
+        if status == TxnStatusEnum.CONFIRMED:
+            ledger[(receiver.node_id, batch_id)] = ledger.get((receiver.node_id, batch_id), 0) + qty
+            db.add(TransactionAcknowledgement(
+                ack_id=str(ulid.new()),
+                txn_id=txn_id,
+                new_status=TxnStatusEnum.CONFIRMED,
+                acted_by_node_id=receiver.node_id,
+                acted_at=logged_at + timedelta(hours=SEED_RNG.randint(2, 36)),
+                reason_code=None,
+                reason_note=None,
+                ip_address="10.0.0.2",
+            ))
+        stats["txns"] += 1
+
+    def customer_sale(retailer, batch_id, packs, *, days_ago):
+        b = batch_meta[batch_id]
+        qty = packs * b.pack_size
+        held = ledger.get((retailer.node_id, batch_id), 0)
+        if qty <= 0 or qty > held:
+            return
+        sold_at = _backdated_dt(days_ago)
+        db.add(CustomerSale(
+            sale_id=str(ulid.new()),
+            retailer_node_id=retailer.node_id,
+            batch_id=batch_id,
+            drug_code=b.drug_code,
+            qty=qty,
+            customer_name=SEED_RNG.choice(_CUSTOMER_NAMES),
+            invoice_no=f"CS-{sold_at:%Y%m%d}-{counter['cs']:06d}",
+            invoice_date=sold_at.date(),
+            logged_by=retailer.node_id,
+            sold_at=sold_at,
+            ip_address="10.0.0.1",
+        ))
+        counter["cs"] += 1
+        ledger[(retailer.node_id, batch_id)] = held - qty
+        stats["sales"] += 1
+
+    def _sample(items, k):
+        return SEED_RNG.sample(items, min(k, len(items)))
+
+    await db.execute(text("ALTER TABLE transaction_log DISABLE TRIGGER trg_transaction_log_immutable"))
+    try:
+        # 1. C&F → Wholesaler (give wholesalers real stock to pass on)
+        for whl in whls:
+            suppliers = [c for c in cfas if holdings(c.node_id)]
+            for cfa in _sample(suppliers, 3):
+                for bid, q in _sample(holdings(cfa.node_id), 3):
+                    avail = q // batch_meta[bid].pack_size
+                    if avail >= 1:
+                        dispatch(cfa, whl, bid, SEED_RNG.randint(1, min(20, avail)),
+                                 days_ago=SEED_RNG.randint(40, 200), status=TxnStatusEnum.CONFIRMED)
+
+        # 2. C&F / Wholesaler → Retailer
+        for ret in rets:
+            suppliers = [n for n in (cfas + whls) if holdings(n.node_id)]
+            for sup in _sample(suppliers, 2):
+                for bid, q in _sample(holdings(sup.node_id), 4):
+                    avail = q // batch_meta[bid].pack_size
+                    if avail >= 1:
+                        dispatch(sup, ret, bid, SEED_RNG.randint(1, min(12, avail)),
+                                 days_ago=SEED_RNG.randint(10, 120), status=TxnStatusEnum.CONFIRMED)
+
+        # 3. Retailer → Hospital / De-addiction + customer sales
+        sinks = hosps + dacs
+        for ret in rets:
+            hs = holdings(ret.node_id)
+            if not hs or not sinks:
+                continue
+            # Outbound dispatches to registered sinks (mostly confirmed, one pending)
+            for i in range(SEED_RNG.randint(1, 3)):
+                hs = holdings(ret.node_id)
+                if not hs:
+                    break
+                bid, q = SEED_RNG.choice(hs)
+                avail = q // batch_meta[bid].pack_size
+                if avail < 1:
+                    continue
+                status = TxnStatusEnum.INITIATED if i == 0 and SEED_RNG.random() < 0.3 \
+                    else TxnStatusEnum.CONFIRMED
+                dispatch(ret, SEED_RNG.choice(sinks), bid, SEED_RNG.randint(1, min(5, avail)),
+                         days_ago=SEED_RNG.randint(1, 60), status=status)
+            # Terminal customer sales
+            for _ in range(SEED_RNG.randint(2, 5)):
+                hs = holdings(ret.node_id)
+                if not hs:
+                    break
+                bid, q = SEED_RNG.choice(hs)
+                avail = q // batch_meta[bid].pack_size
+                if avail >= 1:
+                    customer_sale(ret, bid, SEED_RNG.randint(1, min(3, avail)),
+                                  days_ago=SEED_RNG.randint(1, 90))
+
+        # Persist the mutated ledger (update existing rows, insert new holdings)
+        now = datetime.now(UTC)
+        existing = {
+            (r.node_id, r.batch_id): r
+            for r in (await db.execute(select(StockLedger))).scalars().all()
+        }
+        for (node_id, batch_id), qty in ledger.items():
+            row = existing.get((node_id, batch_id))
+            if row is None:
+                db.add(StockLedger(
+                    ledger_id=str(ulid.new()),
+                    node_id=node_id,
+                    batch_id=batch_id,
+                    drug_code=batch_meta[batch_id].drug_code,
+                    qty_in_hand=max(0, qty),
+                    last_txn_id=None,
+                    last_updated=now,
+                ))
+            else:
+                row.qty_in_hand = max(0, qty)
+                row.last_updated = now
+        await db.commit()
+    finally:
+        await db.execute(text("ALTER TABLE transaction_log ENABLE TRIGGER trg_transaction_log_immutable"))
+        await db.commit()
+
+    print(f"  downstream: {stats['txns']:,} txns, {stats['sales']:,} customer sales")
+
+
 # ─── Destructions ────────────────────────────────────────────────────────────
 
 
@@ -1121,6 +1495,107 @@ async def dump_credentials(db: AsyncSession) -> Path:
     return out
 
 
+# ─── Excess-stock demo ───────────────────────────────────────────────────────
+
+# Controlled molecules the excess-stock rule applies to (see stock_alert_service):
+# Tapentadol (MOL-004) + Tramadol (MOL-014), oral solid only. The random batch
+# generator rarely produces these in tablet form *and* above the per-category
+# cap, so we plant a handful of deliberate over-cap holdings here to make the
+# admin "Excess Stock" page demonstrable. Caps: RET 500 / WHL 5k / C&F 50k.
+_EXCESS_MOLECULES = ("MOL-004", "MOL-014")
+_EXCESS_TARGETS = [
+    (NodeTypeEnum.RETAILER, 4, (650, 1_200)),
+    (NodeTypeEnum.WHOLESALER, 2, (6_500, 9_000)),
+    (NodeTypeEnum.CF_AGENT, 3, (55_000, 80_000)),
+]
+
+
+async def plant_excess_stock(
+    db: AsyncSession,
+    mfrs: list[NodeRegistry],
+    rets: list[NodeRegistry],
+    whls: list[NodeRegistry],
+    cfas: list[NodeRegistry],
+) -> None:
+    """Give a few firms over-cap TABLET holdings of the controlled molecules so
+    the admin excess-stock view has rows to show."""
+    if not mfrs:
+        return
+    from decimal import Decimal as _Decimal
+
+    mfr = mfrs[0]
+    today = date.today()
+    by_type = {
+        NodeTypeEnum.RETAILER: rets,
+        NodeTypeEnum.WHOLESALER: whls,
+        NodeTypeEnum.CF_AGENT: cfas,
+    }
+
+    # One ACTIVE approval + TABLET SKU + batch per molecule, held by the mfr.
+    mol_batch: dict[str, BatchRegistry] = {}
+    for drug_code in _EXCESS_MOLECULES:
+        approval = ManufacturerMoleculeApproval(
+            approval_id=str(ulid.new()),
+            mfr_node_id=mfr.node_id,
+            drug_code=drug_code,
+            xln_id=f"PB-XLN-EXC-{drug_code[-3:]}",
+            doc_s3_key=f"demo/excess/{mfr.node_id}-{drug_code}.pdf",
+            doc_expires_at=today + timedelta(days=540),
+            status=MfrFormulationStatusEnum.ACTIVE,
+            reviewed_at=datetime.now(UTC) - timedelta(days=30),
+            review_notes="Seed: excess-stock demo",
+        )
+        db.add(approval)
+        await db.flush()
+        sku = ManufacturerSku(
+            sku_id=str(ulid.new()),
+            approval_id=approval.approval_id,
+            dosage_form=DosageFormEnum.TABLET,
+            strength_value=_Decimal("100"),
+            strength_unit=StrengthUnitEnum.MG,
+        )
+        db.add(sku)
+        await db.flush()
+        batch = BatchRegistry(
+            batch_id=str(ulid.new()),
+            manufacturer_id=mfr.node_id,
+            mfr_sku_id=sku.sku_id,
+            drug_code=drug_code,
+            batch_no=f"EXC-{drug_code[-3:]}-{SEED_RNG.randint(1000, 9999)}",
+            brand_name=None,
+            mfg_date=today - timedelta(days=60),
+            expiry_date=today + timedelta(days=600),
+            pack_size=10,
+            qty_produced=1_000_000,
+            qty_released=1_000_000,
+            qty_destroyed=0,
+        )
+        db.add(batch)
+        mol_batch[drug_code] = batch
+    await db.flush()
+
+    planted = 0
+    for node_type, count, (lo, hi) in _EXCESS_TARGETS:
+        pool = by_type.get(node_type) or []
+        if not pool:
+            continue
+        chosen = SEED_RNG.sample(pool, k=min(count, len(pool)))
+        for firm in chosen:
+            for drug_code in _EXCESS_MOLECULES:
+                db.add(StockLedger(
+                    ledger_id=str(ulid.new()),
+                    node_id=firm.node_id,
+                    batch_id=mol_batch[drug_code].batch_id,
+                    drug_code=drug_code,
+                    qty_in_hand=SEED_RNG.randint(lo, hi),
+                    last_txn_id=None,
+                    last_updated=datetime.now(UTC),
+                ))
+                planted += 1
+    await db.commit()
+    print(f"  excess holdings planted: {planted} (firm × molecule, over cap)")
+
+
 # ─── Entry point ─────────────────────────────────────────────────────────────
 
 
@@ -1167,8 +1642,17 @@ async def main() -> None:
         print("\n[3b] Wholesalers")
         whls = await create_wholesalers(db, admin)
 
-        print("\n[3c] C&F ↔ Wholesaler partnerships")
+        print("\n[3c] Retailers")
+        rets = await create_retailers(db, admin)
+
+        print("\n[3d] Hospitals & de-addiction centres")
+        hosps, dacs = await create_healthcare(db, admin)
+
+        print("\n[3e] C&F ↔ Wholesaler partnerships")
         await seed_partnerships(db, cfas, whls)
+
+        print("\n[3f] Drug authorizations (wholesalers + retailers)")
+        await grant_drug_authorizations(db, whls + rets)
 
         print("\n[4] Edge-case firms")
         await sprinkle_edge_case_firms(db, admin)
@@ -1179,6 +1663,12 @@ async def main() -> None:
 
         print("\n[6] Transactions  (this is the long step)")
         await generate_transactions(db, mfrs, cfas, batches_by_mfr)
+
+        print("\n[6b] Downstream flow (retailer outbound + customer sales)")
+        await generate_downstream(db, cfas, whls, rets, hosps, dacs)
+
+        print("\n[6c] Excess-stock holdings (admin alerts demo)")
+        await plant_excess_stock(db, mfrs, rets, whls, cfas)
 
         print("\n[7] Destructions")
         await create_destructions(db, mfrs, inspector, batches_by_mfr)

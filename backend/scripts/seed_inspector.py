@@ -7,7 +7,8 @@ Usage (from backend/ dir):
         --password "Inspector@2025" \
         --name "Ranjit Singh"
 
-Run once per environment. Safe to re-run — skips if email already exists.
+Run once per environment. Safe to re-run — resets the Cognito password to the
+supplied one each time; reuses the existing DB row instead of duplicating it.
 """
 import argparse
 import asyncio
