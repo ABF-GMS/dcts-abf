@@ -99,7 +99,7 @@ export default function MoleculeApprovalsPage() {
           <div>
             <h1 className="text-xl font-semibold text-gray-900">My Molecule Approvals</h1>
             <p className="text-sm text-gray-500 max-w-2xl">
-              One regulatory approval per molecule (XLN ID + document + expiry).
+              One regulatory approval per molecule (approval document + optional expiry).
               While ACTIVE, you can add SKU variants (dosage form + strength) freely
               and use them to register batches. EXPIRED or SUSPENDED approvals block
               both batch creation and outward dispatch under that molecule.
@@ -117,7 +117,6 @@ export default function MoleculeApprovalsPage() {
             <tr>
               <th className="px-4 py-3 w-6"></th>
               <th className="px-4 py-3">Molecule</th>
-              <th className="px-4 py-3">XLN ID</th>
               <th className="px-4 py-3">Doc expiry</th>
               <th className="px-4 py-3">SKUs</th>
               <th className="px-4 py-3">Status</th>
@@ -127,10 +126,10 @@ export default function MoleculeApprovalsPage() {
           </thead>
           <tbody className="divide-y divide-gray-100">
             {isLoading && (
-              <tr><td className="px-4 py-6 text-gray-400" colSpan={8}>Loading…</td></tr>
+              <tr><td className="px-4 py-6 text-gray-400" colSpan={7}>Loading…</td></tr>
             )}
             {data?.items.length === 0 && (
-              <tr><td className="px-4 py-6 text-gray-400" colSpan={8}>
+              <tr><td className="px-4 py-6 text-gray-400" colSpan={7}>
                 No molecule approvals yet — submit one to get started.
               </td></tr>
             )}
@@ -155,9 +154,10 @@ export default function MoleculeApprovalsPage() {
                         {row.drug_code} {row.schedule_class && `· Sched ${row.schedule_class}`}
                       </div>
                     </td>
-                    <td className="px-4 py-3 font-mono text-xs text-gray-700">{row.xln_id}</td>
                     <td className="px-4 py-3 text-gray-600">
-                      {new Date(row.doc_expires_at).toLocaleDateString("en-IN")}
+                      {row.doc_expires_at
+                        ? new Date(row.doc_expires_at).toLocaleDateString("en-IN")
+                        : "—"}
                     </td>
                     <td className="px-4 py-3 text-gray-600">{row.skus.length}</td>
                     <td className="px-4 py-3">
@@ -202,7 +202,7 @@ export default function MoleculeApprovalsPage() {
                   {open && (
                     <tr key={`${row.approval_id}-skus`} className="bg-gray-50/50">
                       <td></td>
-                      <td colSpan={7} className="px-4 py-3">
+                      <td colSpan={6} className="px-4 py-3">
                         <SkuList
                           skus={row.skus}
                           onRemove={(sku_id) => removeSku.mutate({
@@ -289,7 +289,6 @@ function CreateModal({
   molecules, onClose, onCreated,
 }: { molecules: Molecule[]; onClose: () => void; onCreated: () => void }) {
   const [drugCode, setDrugCode] = useState(molecules[0]?.drug_code ?? "")
-  const [xlnId, setXlnId] = useState("")
   const [docExpires, setDocExpires] = useState("")
   const [file, setFile] = useState<File | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -297,16 +296,15 @@ function CreateModal({
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!file) return toast.error("Pick the XLN approval document to upload.")
+    if (!file) return toast.error("Pick the approval document to upload.")
     if (busy) return
     setBusy(true)
     try {
       const s3Key = await uploadApprovalDoc(file)
       const body: MoleculeApprovalCreateRequest = {
         drug_code: drugCode,
-        xln_id: xlnId.trim().toUpperCase(),
         doc_s3_key: s3Key,
-        doc_expires_at: docExpires,
+        ...(docExpires ? { doc_expires_at: docExpires } : {}),
       }
       await apiPost("/v1/firms/me/molecule-approvals", body)
       toast.success("Submitted for inspector review")
@@ -347,28 +345,14 @@ function CreateModal({
             </select>
           </div>
           <div>
-            <Label>XLN ID</Label>
-            <Input
-              value={xlnId}
-              onChange={(e) => setXlnId(e.target.value)}
-              placeholder="e.g. PB-XLN-001234 or FZR287-NB/"
-              required
-            />
-            <p className="text-xs text-gray-500 mt-1">
-              Reference number printed on your XLN approval certificate.
-              Allowed: A–Z, 0–9, -, /, _ (3–100 chars).
-            </p>
-          </div>
-          <div>
-            <Label>Document expiry</Label>
+            <Label>Document expiry (optional)</Label>
             <Input
               type="date" value={docExpires}
               onChange={(e) => setDocExpires(e.target.value)}
-              required
             />
           </div>
           <div>
-            <Label>Drug document for this formulation (PDF or image)</Label>
+            <Label>Approval certificate / drug document (PDF or image)</Label>
             <div className="flex items-center gap-2">
               <input
                 ref={fileRef}
@@ -401,7 +385,6 @@ function CreateModal({
 function ReuploadModal({
   row, onClose, onDone,
 }: { row: MoleculeApproval; onClose: () => void; onDone: () => void }) {
-  const [xlnId, setXlnId] = useState(row.xln_id)
   const [docExpires, setDocExpires] = useState("")
   const [file, setFile] = useState<File | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -415,9 +398,8 @@ function ReuploadModal({
     try {
       const s3Key = await uploadApprovalDoc(file)
       const body: MoleculeApprovalReuploadRequest = {
-        xln_id: xlnId.trim().toUpperCase(),
         doc_s3_key: s3Key,
-        doc_expires_at: docExpires,
+        ...(docExpires ? { doc_expires_at: docExpires } : {}),
       }
       await apiPatch(`/v1/firms/me/molecule-approvals/${row.approval_id}/reupload`, body)
       toast.success("Re-submitted for review")
@@ -440,20 +422,12 @@ function ReuploadModal({
         </div>
         <div className="px-6 py-4 space-y-3">
           <div>
-            <Label>XLN ID</Label>
-            <Input value={xlnId} onChange={(e) => setXlnId(e.target.value)} required />
-            <p className="text-xs text-gray-500 mt-1">
-              Edit if the renewal was issued under a new XLN; leave as-is if the
-              same approval was extended.
-            </p>
-          </div>
-          <div>
-            <Label>New document expiry</Label>
-            <Input type="date" value={docExpires} required
+            <Label>New document expiry (optional)</Label>
+            <Input type="date" value={docExpires}
               onChange={(e) => setDocExpires(e.target.value)} />
           </div>
           <div>
-            <Label>Fresh drug document for this formulation</Label>
+            <Label>Fresh approval certificate / drug document</Label>
             <div className="flex items-center gap-2">
               <input
                 ref={fileRef} type="file" accept="application/pdf,image/*" className="hidden"
@@ -512,7 +486,7 @@ function AddSkuModal({
         <div className="px-6 py-4 border-b border-gray-200">
           <h2 className="text-lg font-semibold">Add SKU</h2>
           <p className="text-xs text-gray-500 mt-1">
-            Under {approval.generic_name} (XLN {approval.xln_id})
+            Under {approval.generic_name} ({approval.drug_code})
           </p>
         </div>
         <div className="px-6 py-4 space-y-3">

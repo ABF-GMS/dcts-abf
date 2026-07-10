@@ -113,7 +113,6 @@ export default function InspectorMoleculeApprovalsPage() {
               <th className="px-4 py-3 w-6"></th>
               <th className="px-4 py-3">Manufacturer</th>
               <th className="px-4 py-3">Molecule</th>
-              <th className="px-4 py-3">XLN ID</th>
               <th className="px-4 py-3">Doc expiry</th>
               <th className="px-4 py-3">SKUs</th>
               <th className="px-4 py-3">Submitted</th>
@@ -122,10 +121,10 @@ export default function InspectorMoleculeApprovalsPage() {
           </thead>
           <tbody className="divide-y divide-gray-100">
             {isLoading && (
-              <tr><td className="px-4 py-6 text-gray-400" colSpan={8}>Loading…</td></tr>
+              <tr><td className="px-4 py-6 text-gray-400" colSpan={7}>Loading…</td></tr>
             )}
             {data?.items.length === 0 && (
-              <tr><td className="px-4 py-6 text-gray-400" colSpan={8}>
+              <tr><td className="px-4 py-6 text-gray-400" colSpan={7}>
                 No approvals in this status.
               </td></tr>
             )}
@@ -148,9 +147,10 @@ export default function InspectorMoleculeApprovalsPage() {
                         {row.drug_code}{row.schedule_class && ` · Sched ${row.schedule_class}`}
                       </div>
                     </td>
-                    <td className="px-4 py-3 font-mono text-xs text-gray-700">{row.xln_id}</td>
                     <td className="px-4 py-3 text-gray-600">
-                      {new Date(row.doc_expires_at).toLocaleDateString("en-IN")}
+                      {row.doc_expires_at
+                        ? new Date(row.doc_expires_at).toLocaleDateString("en-IN")
+                        : "—"}
                     </td>
                     <td className="px-4 py-3 text-gray-600">{row.skus.length}</td>
                     <td className="px-4 py-3 text-xs text-gray-500">
@@ -176,7 +176,7 @@ export default function InspectorMoleculeApprovalsPage() {
                   {open && (
                     <tr key={`${row.approval_id}-skus`} className="bg-gray-50/50">
                       <td></td>
-                      <td colSpan={7} className="px-4 py-4">
+                      <td colSpan={6} className="px-4 py-4">
                         <div className="rounded-md border border-gray-200 bg-white p-3 space-y-2">
                           <div className="flex items-start justify-between gap-3">
                             <div className="min-w-0">
@@ -192,8 +192,9 @@ export default function InspectorMoleculeApprovalsPage() {
                                 )}
                               </div>
                               <div className="text-[11px] text-gray-500">
-                                XLN {row.xln_id} · expires{" "}
-                                {new Date(row.doc_expires_at).toLocaleDateString("en-IN")}
+                                {row.doc_expires_at
+                                  ? `Expires ${new Date(row.doc_expires_at).toLocaleDateString("en-IN")}`
+                                  : "No expiry set"}
                               </div>
                             </div>
                             <Button
@@ -275,7 +276,7 @@ function ReviewModal({
         <div className="px-6 py-4 border-b border-gray-200">
           <h2 className="text-lg font-semibold">Review molecule approval</h2>
           <p className="text-xs text-gray-500 mt-1">
-            {row.trade_name} · {row.generic_name} · XLN {row.xln_id}
+            {row.trade_name} · {row.generic_name} · {row.drug_code}
           </p>
         </div>
         <div className="px-6 py-4">

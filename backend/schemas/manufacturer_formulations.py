@@ -7,9 +7,8 @@ Child:  ManufacturerSku — (dosage, strength) variants under one approval.
 """
 from datetime import date, datetime
 from decimal import Decimal
-import re
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field
 
 from models.enums import (
     DosageFormEnum,
@@ -19,48 +18,22 @@ from models.enums import (
 )
 
 
-# Regulatory XLN IDs vary in format (numeric like "102115" or alphanumeric
-# like "FZR287-NB/"). Allow A–Z, 0–9, dash, slash, underscore; normalise to
-# upper case server-side.
-XLN_ID_RE = re.compile(r"^[A-Z0-9\-/_]{3,100}$")
-
-
-def _normalise_xln(v: str) -> str:
-    v = v.strip().upper()
-    if not XLN_ID_RE.match(v):
-        raise ValueError(
-            "Invalid XLN ID. Allowed: A–Z, 0–9, '-', '/', '_'; 3–100 chars."
-        )
-    return v
-
-
 # ── Parent: molecule approval ───────────────────────────────────────────────
 
 class MoleculeApprovalCreateRequest(BaseModel):
-    """Manufacturer registers a new molecule approval."""
-    drug_code: str = Field(min_length=1, max_length=20)
-    xln_id: str = Field(min_length=3, max_length=100,
-                        description="XLN-issued reference number on the approval certificate")
-    doc_s3_key: str = Field(min_length=1, max_length=500)
-    doc_expires_at: date
+    """Manufacturer registers a new molecule approval.
 
-    @field_validator("xln_id")
-    @classmethod
-    def _xln(cls, v: str) -> str:
-        return _normalise_xln(v)
+    XLN ID is no longer collected. Document expiry is optional.
+    """
+    drug_code: str = Field(min_length=1, max_length=20)
+    doc_s3_key: str = Field(min_length=1, max_length=500)
+    doc_expires_at: date | None = None
 
 
 class MoleculeApprovalReuploadRequest(BaseModel):
-    """Re-upload doc after rejection / expiry. XLN may change (new approval
-    cycle) or stay the same (validity extension). Always returns to PENDING."""
-    xln_id: str = Field(min_length=3, max_length=100)
+    """Re-upload doc after rejection / expiry. Always returns to PENDING."""
     doc_s3_key: str = Field(min_length=1, max_length=500)
-    doc_expires_at: date
-
-    @field_validator("xln_id")
-    @classmethod
-    def _xln(cls, v: str) -> str:
-        return _normalise_xln(v)
+    doc_expires_at: date | None = None
 
 
 class MoleculeApprovalReviewRequest(BaseModel):
@@ -86,9 +59,9 @@ class MoleculeApprovalResponse(BaseModel):
     generic_name: str | None = None
     schedule_class: ScheduleClassEnum | None = None
 
-    xln_id: str
+    xln_id: str | None = None
     doc_s3_key: str
-    doc_expires_at: date
+    doc_expires_at: date | None = None
 
     status: MfrFormulationStatusEnum
 

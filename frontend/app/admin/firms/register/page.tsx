@@ -163,7 +163,7 @@ export default function InspectorRegisterPage() {
       .catch(() => setDistricts([]))
   }, [])
 
-  const { register, handleSubmit, control, watch, setError, formState: { errors } } = useForm<FormInput, unknown, FormValues>({
+  const { register, handleSubmit, control, watch, formState: { errors } } = useForm<FormInput, unknown, FormValues>({
     resolver: zodResolver(schema),
     defaultValues: { node_type: "MANUFACTURER", additional_licenses: [] },
   })
@@ -177,16 +177,12 @@ export default function InspectorRegisterPage() {
   const onSubmit = async (values: FormValues) => {
     const missingDrug = !drugFile
     const missingGst = !gstFile
-    // CIN required only for company-type firms (MFR / C&F / Wholesaler).
-    // Retailers register without a CIN. Backend re-validates.
-    const missingCin = requiresCin && !cinFile
-    setDocErrors({ drug: missingDrug, gst: missingGst, cin: missingCin })
-    if (requiresCin && !values.cin) {
-      setError("cin", { message: "CIN is required for company-type firms" })
-    }
+    // CIN and its certificate are optional for every firm type. If a CIN is
+    // typed it is still format-validated (schema); the document is never required.
+    setDocErrors({ drug: missingDrug, gst: missingGst, cin: false })
     const fileErrors = (values.additional_licenses ?? []).map((_, i) => !licenseFiles[i])
     setLicenseFileErrors(fileErrors)
-    if (missingDrug || missingGst || missingCin || (requiresCin && !values.cin) || fileErrors.some(Boolean)) return
+    if (missingDrug || missingGst || fileErrors.some(Boolean)) return
 
     setLoading(true)
     try {
@@ -305,7 +301,7 @@ export default function InspectorRegisterPage() {
               </div>
               {requiresCin && (
                 <div className="space-y-1.5">
-                  <Label htmlFor="cin">CIN *</Label>
+                  <Label htmlFor="cin">CIN</Label>
                   <Input
                     id="cin"
                     placeholder="U17110MH2020PTC123456"
@@ -314,7 +310,7 @@ export default function InspectorRegisterPage() {
                     {...register("cin")}
                   />
                   <p className="text-xs text-muted-foreground">
-                    21-char Company Identification Number
+                    21-char Company Identification Number (optional)
                   </p>
                   {fe.cin && <p className="text-xs text-destructive">{fe.cin.message}</p>}
                 </div>
@@ -390,7 +386,7 @@ export default function InspectorRegisterPage() {
           <Card>
             <CardHeader>
               <CardTitle className="text-base">Documents</CardTitle>
-              <CardDescription>{requiresCin ? "All three required" : "Drug license and GST certificate required"}</CardDescription>
+              <CardDescription>Drug license and GST certificate required{requiresCin ? " · CIN certificate optional" : ""}</CardDescription>
             </CardHeader>
             <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-1">
@@ -405,11 +401,8 @@ export default function InspectorRegisterPage() {
               </div>
               {requiresCin && (
                 <div className="space-y-1 sm:col-span-2">
-                  <FilePicker label="CIN Certificate *" file={cinFile} hasError={docErrors.cin}
+                  <FilePicker label="CIN Certificate (optional)" file={cinFile} hasError={docErrors.cin}
                     onChange={(f) => { setCinFile(f); if (f) setDocErrors((e) => ({ ...e, cin: false })) }} />
-                  {docErrors.cin && (
-                    <p className="text-xs text-destructive">CIN certificate (Certificate of Incorporation) is required</p>
-                  )}
                 </div>
               )}
             </CardContent>

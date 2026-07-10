@@ -965,7 +965,7 @@ async def list_my_active_skus(
     "/me/molecule-approvals",
     response_model=ApiResponse[MoleculeApprovalResponse],
     status_code=status.HTTP_201_CREATED,
-    summary="Submit a new molecule approval (XLN + document + expiry)",
+    summary="Submit a new molecule approval (document + optional expiry)",
 )
 async def create_my_molecule_approval(
     body: MoleculeApprovalCreateRequest,
@@ -991,7 +991,7 @@ async def create_my_molecule_approval(
 @router.patch(
     "/me/molecule-approvals/{approval_id}/reupload",
     response_model=ApiResponse[MoleculeApprovalResponse],
-    summary="Re-upload doc + XLN for an EXPIRED or REJECTED approval (returns to PENDING)",
+    summary="Re-upload doc for an EXPIRED or REJECTED approval (returns to PENDING)",
 )
 async def reupload_my_molecule_approval(
     approval_id: str,

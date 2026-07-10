@@ -45,7 +45,10 @@ const baseSchema = z.object({
   cin: z
     .string()
     .toUpperCase()
-    .regex(CIN_REGEX, "Invalid CIN. Expected 21 chars, e.g. U17110MH2020PTC123456"),
+    .refine(
+      (v) => v === "" || CIN_REGEX.test(v),
+      "Invalid CIN. Expected 21 chars, e.g. U17110MH2020PTC123456",
+    ),
   gstin: z
     .string()
     .regex(/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/, "Invalid GSTIN format"),
@@ -306,17 +309,15 @@ export default function ReapplyPage() {
 
     const missingDrug = !drugLicenseFile && !profile.drug_license_doc
     const missingGst = !gstCertFile && !profile.gst_cert_doc
-    // CIN cert is required for company-type firms (MFR / CFA — currently the
-    // only reapply-eligible roles). Reuse existing if firm already had one.
-    const missingCin = !cinDocFile && !profile.cin_doc_s3_key
-    setDocErrors({ drugLicense: missingDrug, gstCert: missingGst, cinDoc: missingCin })
+    // CIN cert is optional. Reuse existing if firm already had one.
+    setDocErrors({ drugLicense: missingDrug, gstCert: missingGst, cinDoc: false })
 
     const fileErrors = (values.additional_licenses ?? []).map(
       (_, i) => !licenseFiles[i] && !existingLicenseKeys[i],
     )
     setLicenseFileErrors(fileErrors)
 
-    if (missingDrug || missingGst || missingCin || fileErrors.some(Boolean)) return
+    if (missingDrug || missingGst || fileErrors.some(Boolean)) return
 
     setLoading(true)
     try {
@@ -453,7 +454,7 @@ export default function ReapplyPage() {
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label htmlFor="cin">CIN *</Label>
+                  <Label htmlFor="cin">CIN</Label>
                   <Input
                     id="cin"
                     placeholder="U17110MH2020PTC123456"
@@ -608,7 +609,7 @@ export default function ReapplyPage() {
                 </div>
                 <div className="space-y-1 sm:col-span-2">
                   <FilePicker
-                    label="CIN Certificate *"
+                    label="CIN Certificate (optional)"
                     currentKey={profile?.cin_doc_s3_key}
                     file={cinDocFile}
                     hasError={docErrors.cinDoc}
@@ -617,9 +618,6 @@ export default function ReapplyPage() {
                       if (f) setDocErrors((e) => ({ ...e, cinDoc: false }))
                     }}
                   />
-                  {docErrors.cinDoc && (
-                    <p className="text-xs text-destructive">CIN certificate is required</p>
-                  )}
                 </div>
               </CardContent>
             </Card>

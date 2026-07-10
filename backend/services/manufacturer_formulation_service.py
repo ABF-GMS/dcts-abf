@@ -137,14 +137,13 @@ async def approval_create(
     if drug is None:
         raise LookupError(f"Unknown drug_code: {payload.drug_code}")
 
-    if payload.doc_expires_at <= date.today():
+    if payload.doc_expires_at and payload.doc_expires_at <= date.today():
         raise ValueError("Document expiry must be in the future.")
 
     row = ManufacturerMoleculeApproval(
         approval_id=str(ulid.new()),
         mfr_node_id=mfr.node_id,
         drug_code=payload.drug_code,
-        xln_id=payload.xln_id,
         doc_s3_key=payload.doc_s3_key,
         doc_expires_at=payload.doc_expires_at,
         status=MfrFormulationStatusEnum.PENDING,
@@ -154,12 +153,6 @@ async def approval_create(
         await db.flush()
     except IntegrityError as exc:
         await db.rollback()
-        msg = str(exc.orig).lower() if exc.orig else str(exc).lower()
-        if "uq_mfr_molecule_approval_xln_id" in msg or "xln_id" in msg:
-            raise ValueError(
-                f"XLN ID {payload.xln_id} is already registered. "
-                "Two firms cannot share the same XLN ID."
-            ) from exc
         raise ValueError(
             "You already have an approval for this molecule. "
             "Use re-upload to refresh the document or add SKUs under it."
@@ -173,7 +166,7 @@ async def approval_create(
             db, node_id=reviewer_id,
             kind=NotificationKindEnum.FIRM_REGISTERED,  # reuse existing kind
             title=f"New molecule approval submitted · {mfr.trade_name}",
-            body=f"{drug.generic_name} · XLN {payload.xln_id} — awaiting review.",
+            body=f"{drug.generic_name} — awaiting review.",
             link="/admin/molecule-approvals?status=PENDING",
         )
 
@@ -206,10 +199,9 @@ async def approval_reupload(
             f"Only REJECTED or EXPIRED approvals can be re-uploaded "
             f"(current status: {row.status.value})."
         )
-    if payload.doc_expires_at <= date.today():
+    if payload.doc_expires_at and payload.doc_expires_at <= date.today():
         raise ValueError("Document expiry must be in the future.")
 
-    row.xln_id = payload.xln_id
     row.doc_s3_key = payload.doc_s3_key
     row.doc_expires_at = payload.doc_expires_at
     row.status = MfrFormulationStatusEnum.PENDING
@@ -222,7 +214,7 @@ async def approval_reupload(
     except IntegrityError as exc:
         await db.rollback()
         raise ValueError(
-            f"XLN ID {payload.xln_id} is already used by another firm."
+            "Could not re-upload this approval. Please try again."
         ) from exc
 
     reviewers = await reviewer_node_ids(
@@ -233,7 +225,7 @@ async def approval_reupload(
             db, node_id=reviewer_id,
             kind=NotificationKindEnum.FIRM_REGISTERED,
             title=f"Molecule approval re-submitted · {mfr.trade_name}",
-            body=f"{drug.generic_name} · XLN {payload.xln_id} — please re-review.",
+            body=f"{drug.generic_name} — please re-review.",
             link="/admin/molecule-approvals?status=PENDING",
         )
 
@@ -421,7 +413,7 @@ async def reviewer_approve(
         raise ValueError(
             f"Only PENDING approvals can be approved (current: {row.status.value})."
         )
-    if row.doc_expires_at <= date.today():
+    if row.doc_expires_at and row.doc_expires_at <= date.today():
         raise ValueError("Document is already expired; ask the MFR to re-upload first.")
 
     row.status = MfrFormulationStatusEnum.ACTIVE
@@ -436,7 +428,7 @@ async def reviewer_approve(
         kind=NotificationKindEnum.FIRM_APPROVED,
         title="Molecule approval approved",
         body=(
-            f"{drug.generic_name} (XLN {row.xln_id}) is now ACTIVE. "
+            f"{drug.generic_name} is now ACTIVE. "
             "You can add SKUs and register batches under it."
         ),
         link="/dashboard/molecule-approvals",
@@ -476,7 +468,7 @@ async def reviewer_reject(
         kind=NotificationKindEnum.FIRM_REJECTED,
         title="Molecule approval rejected",
         body=(
-            f"{drug.generic_name} (XLN {row.xln_id}) was rejected."
+            f"{drug.generic_name} was rejected."
             + (f" Notes: {notes}" if notes else "")
             + " You may re-upload to resubmit."
         ),
@@ -529,7 +521,7 @@ async def reviewer_reinstate(
         raise PermissionError("Out of district scope.")
     if row.status != MfrFormulationStatusEnum.SUSPENDED:
         raise ValueError("Only SUSPENDED approvals can be reinstated.")
-    if row.doc_expires_at <= date.today():
+    if row.doc_expires_at and row.doc_expires_at <= date.today():
         raise ValueError("Document has expired; require a re-upload first.")
 
     row.status = MfrFormulationStatusEnum.ACTIVE

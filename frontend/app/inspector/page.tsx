@@ -145,7 +145,7 @@ export default function InspectorDashboardPage() {
         <ul className="text-sm text-gray-600 space-y-2 list-disc pl-5">
           <li>Verify new firm registrations (drug license, GST, premise photos) in your district.</li>
           <li>Approve or reject license-renewal requests submitted before expiry.</li>
-          <li>Review per-MFR molecule approvals — check the regulatory document &amp; XLN ID; approving permits dispatch of all SKU variants.</li>
+          <li>Review per-MFR molecule approvals — check the regulatory document; approving permits dispatch of all SKU variants.</li>
           <li>Sign off on two-phase destruction requests (intent and post-destruction confirmation).</li>
         </ul>
       </div>

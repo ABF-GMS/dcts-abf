@@ -21,13 +21,6 @@ PINCODE_RE = re.compile(r"^[1-9][0-9]{5}$")
 # e.g. U17110MH2020PTC123456
 CIN_RE = re.compile(r"^[LU][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}$")
 
-# Node types that are always companies → CIN required
-CIN_REQUIRED_TYPES = {
-    NodeTypeEnum.MANUFACTURER,
-    NodeTypeEnum.WHOLESALER,
-    NodeTypeEnum.CF_AGENT,
-}
-
 # Trade firms must carry a GSTIN. Healthcare establishments
 # (HOSPITAL / DE_ADDICTION_CENTER) are frequently GST-exempt, so GST is
 # optional for them.
@@ -227,23 +220,8 @@ class FirmBaseRequest(BaseModel):
             )
         return v
 
-    @model_validator(mode="after")
-    def cin_required_for_companies(self) -> "FirmBaseRequest":
-        if self.node_type in CIN_REQUIRED_TYPES and not self.cin:
-            raise ValueError(
-                f"CIN is required for {self.node_type.value}. "
-                "Retailers and Hospitals may leave it empty."
-            )
-        return self
-
-    @model_validator(mode="after")
-    def cin_doc_required_for_companies(self) -> "FirmBaseRequest":
-        if self.node_type in CIN_REQUIRED_TYPES and not self.cin_doc_s3_key:
-            raise ValueError(
-                f"CIN certificate (PDF) is required for {self.node_type.value}. "
-                "Upload the Certificate of Incorporation issued by MCA."
-            )
-        return self
+    # CIN and the CIN certificate are optional for every node type. The format
+    # of `cin`, if supplied, is still validated by `validate_cin_format`.
 
     @model_validator(mode="after")
     def formulations_only_for_manufacturer(self) -> "FirmBaseRequest":
@@ -294,11 +272,6 @@ class FirmBaseRequest(BaseModel):
 
 # ── Formulation draft (per-molecule doc at registration) ─────────────────────
 
-# XLN format mirrors the one in schemas/manufacturer_formulations.py — duplicated
-# here to avoid an import cycle. Allowed: A–Z, 0–9, '-', '/', '_'; 3–100 chars.
-_XLN_RE = re.compile(r"^[A-Z0-9\-/_]{3,100}$")
-
-
 class FormulationSkuDraft(BaseModel):
     """A (dosage, strength) variant declared under a formulation at sign-up."""
     dosage_form: DosageFormEnum
@@ -316,27 +289,15 @@ class DrugAuthorizationDraft(BaseModel):
 
 
 class FormulationDraftInput(BaseModel):
-    """One per-molecule entry: drug + XLN + doc + expiry + SKUs."""
+    """One per-molecule entry: drug + doc + optional expiry + SKUs."""
     drug_code: str = Field(min_length=1, max_length=20)
-    xln_id: str = Field(min_length=3, max_length=100,
-                        description="XLN-issued reference number on the approval certificate")
     doc_s3_key: str = Field(min_length=1, max_length=500,
                             description="S3 key of the drug document for this molecule")
-    doc_expires_at: date
+    doc_expires_at: date | None = None
     skus: list[FormulationSkuDraft] = Field(
         default_factory=list,
         description="Optional list of (dosage, strength) variants under this molecule",
     )
-
-    @field_validator("xln_id")
-    @classmethod
-    def _xln(cls, v: str) -> str:
-        v = v.strip().upper()
-        if not _XLN_RE.match(v):
-            raise ValueError(
-                "Invalid XLN ID. Allowed: A–Z, 0–9, '-', '/', '_'; 3–100 chars."
-            )
-        return v
 
 
 # ── Self-registration (firm-initiated) ───────────────────────────────────────

@@ -123,27 +123,20 @@ async def _validate_and_build_formulation_rows(
     Build PENDING ManufacturerMoleculeApproval (+ ManufacturerSku) rows for the
     formulation drafts attached to a registration payload.
 
-    Raises ValueError on duplicate drug_code in the request, unknown drug_code
-    (not in product_master), or duplicate XLN id (already claimed by another firm).
-    The caller adds the returned rows to the session.
+    Raises ValueError on duplicate drug_code in the request or unknown drug_code
+    (not in product_master). The caller adds the returned rows to the session.
     """
     if not drafts:
         return []
 
     # 1) No duplicate molecules within the same submission.
     seen_drugs: set[str] = set()
-    seen_xln: set[str] = set()
     for d in drafts:
         if d.drug_code in seen_drugs:
             raise ValueError(
                 f"Duplicate molecule '{d.drug_code}' in submission — declare each molecule once."
             )
         seen_drugs.add(d.drug_code)
-        if d.xln_id in seen_xln:
-            raise ValueError(
-                f"Duplicate XLN ID '{d.xln_id}' in submission — each molecule needs its own XLN."
-            )
-        seen_xln.add(d.xln_id)
 
     # 2) Every drug_code must exist in product_master.
     existing_drugs = (await db.execute(
@@ -155,17 +148,6 @@ async def _validate_and_build_formulation_rows(
             f"Unknown drug code(s): {', '.join(sorted(missing))}"
         )
 
-    # 3) Reject XLNs that another firm already owns.
-    taken = (await db.execute(
-        select(ManufacturerMoleculeApproval.xln_id).where(
-            ManufacturerMoleculeApproval.xln_id.in_(seen_xln)
-        )
-    )).scalars().all()
-    if taken:
-        raise ValueError(
-            f"XLN ID already in use: {', '.join(sorted(taken))}"
-        )
-
     rows: list[ManufacturerMoleculeApproval] = []
     for d in drafts:
         approval_id = str(ulid.new())
@@ -173,7 +155,6 @@ async def _validate_and_build_formulation_rows(
             approval_id=approval_id,
             mfr_node_id=mfr_node_id,
             drug_code=d.drug_code,
-            xln_id=d.xln_id,
             doc_s3_key=d.doc_s3_key,
             doc_expires_at=d.doc_expires_at,
         ))

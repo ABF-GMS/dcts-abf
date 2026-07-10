@@ -58,12 +58,7 @@ const formulationSkuSchema = z.object({
 
 const formulationSchema = z.object({
   drug_code: z.string().min(1, "Pick a molecule"),
-  xln_id: z
-    .string()
-    .min(3, "XLN ID is required")
-    .regex(/^[A-Z0-9\-/_]{3,100}$/i,
-      "Allowed: A–Z, 0–9, '-', '/', '_'; 3–100 chars."),
-  doc_expires_at: z.string().min(1, "Document expiry is required"),
+  doc_expires_at: z.string().optional(),
   skus: z.array(formulationSkuSchema).optional(),
 })
 
@@ -321,19 +316,7 @@ function FormulationRow({
         </div>
 
         <div className="space-y-1.5">
-          <Label>XLN ID *</Label>
-          <Input
-            placeholder="e.g. FZR287-NB"
-            style={{ textTransform: "uppercase" }}
-            {...register(`formulations.${idx}.xln_id` as const)}
-          />
-          {rowErrors.xln_id && (
-            <p className="text-xs text-destructive">{rowErrors.xln_id.message}</p>
-          )}
-        </div>
-
-        <div className="space-y-1.5">
-          <Label>Document expiry *</Label>
+          <Label>Document expiry</Label>
           <Input
             type="date"
             {...register(`formulations.${idx}.doc_expires_at` as const)}
@@ -346,7 +329,7 @@ function FormulationRow({
         <div className="space-y-1.5 sm:col-span-1">
           <Label>Drug document *</Label>
           <FilePicker
-            hint="Upload the XLN approval certificate (PDF / image)"
+            hint="Upload the approval certificate (PDF / image)"
             file={file}
             hasError={fileError}
             onChange={onFileChange}
@@ -523,7 +506,7 @@ export default function SignUpPage() {
   } = useFieldArray({ control, name: "formulations" })
 
   const addFormulation = () => {
-    appendFormulation({ drug_code: "", xln_id: "", doc_expires_at: "", skus: [] })
+    appendFormulation({ drug_code: "", doc_expires_at: "", skus: [] })
     setFormulationFiles((s) => [...s, null])
     setFormulationFileErrors((s) => [...s, false])
   }
@@ -571,14 +554,10 @@ export default function SignUpPage() {
     // GST cert + number required only for trade firms. Healthcare
     // establishments are GST-exempt. Backend re-validates.
     const missingGst = requiresGst && !gstCertFile
-    // CIN cert + number required only for company-type firms (MFR / C&F /
-    // Wholesaler). Retailers and healthcare firms register without a CIN.
-    const missingCin = requiresCin && !cinDocFile
-    setDocErrors({ drugLicense: missingDrug, gstCert: missingGst, cinDoc: missingCin })
+    // CIN number + certificate are optional for every firm type. When a CIN is
+    // typed it is still format-validated by the schema. Backend re-validates.
+    setDocErrors({ drugLicense: missingDrug, gstCert: missingGst, cinDoc: false })
 
-    if (requiresCin && !values.cin) {
-      setError("cin", { message: "CIN is required for company-type firms" })
-    }
     if (requiresGst && !values.gstin) {
       setError("gstin", { message: "GSTIN is required for this firm type" })
     }
@@ -605,9 +584,7 @@ export default function SignUpPage() {
     if (
       missingDrug ||
       missingGst ||
-      missingCin ||
       missingHealthcareLicenses ||
-      (requiresCin && !values.cin) ||
       (requiresGst && !values.gstin) ||
       fileErrors.some(Boolean) ||
       formulationFileErrs.some(Boolean) ||
@@ -664,9 +641,8 @@ export default function SignUpPage() {
 
       const formulations = formulationsForUpload.map((f, i) => ({
         drug_code: f.drug_code,
-        xln_id: f.xln_id.toUpperCase(),
         doc_s3_key: formulationKeys[i],
-        doc_expires_at: f.doc_expires_at,
+        ...(f.doc_expires_at ? { doc_expires_at: f.doc_expires_at } : {}),
         skus: (f.skus ?? [])
           .filter((s) => s.dosage_form && s.strength_value && s.strength_unit)
           .map((s) => ({
@@ -891,7 +867,7 @@ export default function SignUpPage() {
 
                 {requiresCin && (
                   <div className="space-y-1.5">
-                    <Label htmlFor="cin">CIN *</Label>
+                    <Label htmlFor="cin">CIN</Label>
                     <Input
                       id="cin"
                       placeholder="U17110MH2020PTC123456"
@@ -900,7 +876,7 @@ export default function SignUpPage() {
                       {...register("cin")}
                     />
                     <p className="text-xs text-muted-foreground">
-                      21-char Company Identification Number issued by MCA
+                      21-char Company Identification Number issued by MCA (optional)
                     </p>
                     {formErrors.cin && <p className="text-xs text-destructive">{formErrors.cin.message}</p>}
                   </div>
@@ -1067,7 +1043,7 @@ export default function SignUpPage() {
                 {requiresCin && (
                   <div className="space-y-1 sm:col-span-2">
                     <FilePicker
-                      label="CIN Certificate *"
+                      label="CIN Certificate (optional)"
                       hint="Upload Certificate of Incorporation from MCA (PDF / image)"
                       file={cinDocFile}
                       hasError={docErrors.cinDoc}
@@ -1076,9 +1052,6 @@ export default function SignUpPage() {
                         if (f) setDocErrors((e) => ({ ...e, cinDoc: false }))
                       }}
                     />
-                    {docErrors.cinDoc && (
-                      <p className="text-xs text-destructive">CIN certificate is required for company-type firms</p>
-                    )}
                   </div>
                 )}
               </CardContent>
@@ -1091,7 +1064,7 @@ export default function SignUpPage() {
                   <CardTitle className="text-base">Molecules you manufacture</CardTitle>
                   <CardDescription>
                     Optional. For each controlled molecule, upload the drug document
-                    (XLN approval certificate) and list its SKUs. You can also add these later
+                    (approval certificate) and list its SKUs. You can also add these later
                     from the dashboard.
                   </CardDescription>
                 </CardHeader>

@@ -61,12 +61,13 @@ class ManufacturerMoleculeApproval(Base, TimestampMixin):
         index=True,
     )
 
-    # XLN-issued regulatory identifier for the approval certificate.
-    # Globally unique — two firms cannot claim the same XLN ID.
-    xln_id: Mapped[str] = mapped_column(String(100), nullable=False, unique=True)
+    # Legacy XLN-issued regulatory identifier. No longer collected — retained
+    # nullable so historical rows keep their value. New approvals leave it NULL.
+    xln_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
 
     doc_s3_key: Mapped[str] = mapped_column(Text, nullable=False)
-    doc_expires_at: Mapped[date] = mapped_column(Date, nullable=False)
+    # Optional — approvals may be registered without a stated document expiry.
+    doc_expires_at: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
 
     status: Mapped[MfrFormulationStatusEnum] = mapped_column(
         SAEnum(MfrFormulationStatusEnum, name="mfr_formulation_status_enum"),

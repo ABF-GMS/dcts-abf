@@ -458,9 +458,9 @@ export interface MoleculeApproval {
   drug_code: string
   generic_name: string | null
   schedule_class: ScheduleClass | null
-  xln_id: string
+  xln_id: string | null
   doc_s3_key: string
-  doc_expires_at: string
+  doc_expires_at: string | null
   status: MfrFormulationStatus
   reviewed_by: string | null
   reviewed_at: string | null
@@ -476,15 +476,13 @@ export interface MoleculeApprovalListResponse {
 
 export interface MoleculeApprovalCreateRequest {
   drug_code: string
-  xln_id: string
   doc_s3_key: string
-  doc_expires_at: string
+  doc_expires_at?: string
 }
 
 export interface MoleculeApprovalReuploadRequest {
-  xln_id: string
   doc_s3_key: string
-  doc_expires_at: string
+  doc_expires_at?: string
 }
 
 export interface SkuCreateRequest {
