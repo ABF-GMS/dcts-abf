@@ -7,15 +7,21 @@ PATCH /v1/inspector/firms/{id}/reject    Reject a firm with a reason
 POST /v1/inspector/firms                 Create & auto-approve a firm (Option B)
 """
 import logging
+from datetime import UTC, date, datetime
 from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
+from sqlalchemy import desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from core.database import get_db
 from core.deps import require_roles
-from models.enums import NodeStatusEnum, NodeTypeEnum
+from models.enums import NodeStatusEnum, NodeTypeEnum, TxnStatusEnum, TxnTypeEnum
 from models.node_registry import NodeRegistry
+from models.batch_registry import BatchRegistry
+from models.product_master import ProductMaster
+from models.transaction_log import TransactionLog
 from schemas.common import ApiResponse
 from schemas.firms import (
     InspectorCreateFirmRequest,
@@ -266,6 +272,110 @@ async def reverify_gstin(
             gstin_verification_notes=node.gstin_verification_notes,
         )
     )
+
+
+@router.get(
+    "/transactions",
+    summary="District-scoped transaction tracking for inspectors",
+)
+async def inspector_transactions(
+    drug_code: str | None = Query(default=None, description="Filter by molecule (product_master.drug_code)."),
+    district: str | None = Query(default=None, description="Match txns where sender OR receiver is in this district."),
+    firm_node_id: str | None = Query(default=None, description="Match txns where this firm is sender OR receiver."),
+    txn_type: TxnTypeEnum | None = Query(default=None),
+    status_filter: TxnStatusEnum | None = Query(default=None, alias="status"),
+    date_from: date | None = Query(default=None, alias="from"),
+    date_to: date | None = Query(default=None, alias="to"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=25, ge=1, le=100),
+    inspector: NodeRegistry = _inspector_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    FromNode = aliased(NodeRegistry)
+    ToNode = aliased(NodeRegistry)
+
+    base = (
+        select(TransactionLog, FromNode, ToNode, ProductMaster.generic_name, BatchRegistry.batch_no)
+        .join(FromNode, FromNode.node_id == TransactionLog.from_node_id)
+        .join(ToNode, ToNode.node_id == TransactionLog.to_node_id)
+        .join(ProductMaster, ProductMaster.drug_code == TransactionLog.drug_code)
+        .join(BatchRegistry, BatchRegistry.batch_id == TransactionLog.batch_id)
+    )
+
+    filters = []
+    if inspector.node_type == NodeTypeEnum.INSPECTOR:
+        from services.inspector_districts import get_inspector_district_ids
+
+        covered = await get_inspector_district_ids(db, inspector.node_id)
+        if not covered:
+            return ApiResponse.ok({
+                "items": [],
+                "total": 0,
+                "page": page,
+                "page_size": page_size,
+            })
+        filters.append(or_(FromNode.district_id.in_(covered), ToNode.district_id.in_(covered)))
+
+    if drug_code:
+        filters.append(TransactionLog.drug_code == drug_code)
+    if district:
+        filters.append(or_(FromNode.district == district, ToNode.district == district))
+    if firm_node_id:
+        filters.append(or_(
+            TransactionLog.from_node_id == firm_node_id,
+            TransactionLog.to_node_id == firm_node_id,
+        ))
+    if txn_type is not None:
+        filters.append(TransactionLog.txn_type == txn_type)
+    if status_filter is not None:
+        filters.append(TransactionLog.status == status_filter)
+    if date_from:
+        filters.append(TransactionLog.logged_at >= datetime.combine(date_from, datetime.min.time(), tzinfo=UTC))
+    if date_to:
+        filters.append(TransactionLog.logged_at <= datetime.combine(date_to, datetime.max.time(), tzinfo=UTC))
+
+    if filters:
+        base = base.where(*filters)
+
+    total = (await db.execute(
+        select(func.count()).select_from(base.subquery())
+    )).scalar_one()
+
+    rows = (await db.execute(
+        base.order_by(desc(TransactionLog.logged_at))
+        .limit(page_size)
+        .offset((page - 1) * page_size)
+    )).all()
+
+    items = [
+        {
+            "txn_id": t.txn_id,
+            "txn_type": t.txn_type.value,
+            "status": t.status.value,
+            "qty": int(t.qty),
+            "logged_at": t.logged_at.isoformat(),
+            "drug_code": t.drug_code,
+            "drug_generic_name": generic_name,
+            "batch_no": batch_no,
+            "vehicle_no": t.vehicle_no,
+            "logistics_partner": t.logistics_partner,
+            "from_trade_name": fn.trade_name,
+            "from_ufid": fn.ufid,
+            "from_district": fn.district,
+            "from_node_type": fn.node_type.value,
+            "to_trade_name": tn.trade_name,
+            "to_ufid": tn.ufid,
+            "to_district": tn.district,
+            "to_node_type": tn.node_type.value,
+        }
+        for (t, fn, tn, generic_name, batch_no) in rows
+    ]
+    return ApiResponse.ok({
+        "items": items,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+    })
 
 
 @router.get(

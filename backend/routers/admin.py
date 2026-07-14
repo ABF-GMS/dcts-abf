@@ -418,6 +418,8 @@ async def admin_recent_transactions(
 )
 async def admin_transactions(
     drug_code: str | None = Query(default=None, description="Filter by molecule (product_master.drug_code)."),
+    batch_no: str | None = Query(default=None, description="Filter by manufacturer batch number (partial match)."),
+    batch_id: str | None = Query(default=None, description="Filter by batch_registry.batch_id."),
     district: str | None = Query(default=None, description="Match txns where sender OR receiver is in this district."),
     firm_node_id: str | None = Query(default=None, description="Match txns where this firm is sender OR receiver."),
     txn_type: TxnTypeEnum | None = Query(default=None),
@@ -433,15 +435,20 @@ async def admin_transactions(
     ToNode = aliased(NodeRegistry)
 
     base = (
-        select(TransactionLog, FromNode, ToNode, ProductMaster.generic_name)
+        select(TransactionLog, FromNode, ToNode, ProductMaster.generic_name, BatchRegistry.batch_no)
         .join(FromNode, FromNode.node_id == TransactionLog.from_node_id)
         .join(ToNode, ToNode.node_id == TransactionLog.to_node_id)
         .join(ProductMaster, ProductMaster.drug_code == TransactionLog.drug_code)
+        .join(BatchRegistry, BatchRegistry.batch_id == TransactionLog.batch_id)
     )
 
     filters = []
     if drug_code:
         filters.append(TransactionLog.drug_code == drug_code)
+    if batch_no:
+        filters.append(BatchRegistry.batch_no.ilike(f"%{batch_no}%"))
+    if batch_id:
+        filters.append(TransactionLog.batch_id == batch_id)
     if district:
         filters.append(or_(FromNode.district == district, ToNode.district == district))
     if firm_node_id:
@@ -480,6 +487,9 @@ async def admin_transactions(
             "logged_at": t.logged_at.isoformat(),
             "drug_code": t.drug_code,
             "drug_generic_name": generic_name,
+            "batch_no": batch_no,
+            "vehicle_no": t.vehicle_no,
+            "logistics_partner": t.logistics_partner,
             "from_trade_name": fn.trade_name,
             "from_ufid": fn.ufid,
             "from_district": fn.district,
@@ -489,7 +499,7 @@ async def admin_transactions(
             "to_district": tn.district,
             "to_node_type": tn.node_type.value,
         }
-        for (t, fn, tn, generic_name) in rows
+        for (t, fn, tn, generic_name, batch_no) in rows
     ]
     return ApiResponse.ok({
         "items": items,
@@ -500,6 +510,57 @@ async def admin_transactions(
 
 
 # ── Global search ─────────────────────────────────────────────────────────────
+
+@router.get(
+    "/batches/{batch_no}/trace",
+    summary="Trace all transactions for one batch number",
+)
+async def admin_batch_trace(
+    batch_no: str,
+    admin: NodeRegistry = _admin_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    FromNode = aliased(NodeRegistry)
+    ToNode = aliased(NodeRegistry)
+    rows = (await db.execute(
+        select(TransactionLog, FromNode, ToNode, ProductMaster.generic_name, BatchRegistry.batch_no)
+        .join(FromNode, FromNode.node_id == TransactionLog.from_node_id)
+        .join(ToNode, ToNode.node_id == TransactionLog.to_node_id)
+        .join(ProductMaster, ProductMaster.drug_code == TransactionLog.drug_code)
+        .join(BatchRegistry, BatchRegistry.batch_id == TransactionLog.batch_id)
+        .where(BatchRegistry.batch_no.ilike(batch_no))
+        .order_by(TransactionLog.logged_at.asc())
+    )).all()
+
+    items = [
+        {
+            "txn_id": t.txn_id,
+            "txn_type": t.txn_type.value,
+            "status": t.status.value,
+            "qty": int(t.qty),
+            "logged_at": t.logged_at.isoformat(),
+            "drug_code": t.drug_code,
+            "drug_generic_name": generic_name,
+            "batch_no": row_batch_no,
+            "vehicle_no": t.vehicle_no,
+            "logistics_partner": t.logistics_partner,
+            "from_trade_name": fn.trade_name,
+            "from_ufid": fn.ufid,
+            "from_district": fn.district,
+            "from_node_type": fn.node_type.value,
+            "to_trade_name": tn.trade_name,
+            "to_ufid": tn.ufid,
+            "to_district": tn.district,
+            "to_node_type": tn.node_type.value,
+        }
+        for (t, fn, tn, generic_name, row_batch_no) in rows
+    ]
+    return ApiResponse.ok({
+        "items": items,
+        "total": len(items),
+        "batch_no": batch_no,
+    })
+
 
 @router.get(
     "/search",

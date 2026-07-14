@@ -262,6 +262,8 @@ export interface InventoryTransaction {
   invoice_no: string
   invoice_date: string
   challan_ref: string | null
+  vehicle_no: string | null
+  logistics_partner: string | null
   invoice_doc_s3_key: string | null
   eway_bill_s3_key: string | null
   original_txn_id: string | null
@@ -676,6 +678,9 @@ export interface AdminTransaction {
   logged_at: string
   drug_code: string
   drug_generic_name: string
+  batch_no: string | null
+  vehicle_no: string | null
+  logistics_partner: string | null
   from_trade_name: string
   from_ufid: string | null
   from_district: string

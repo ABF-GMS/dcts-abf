@@ -4,7 +4,7 @@ import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { useSearchParams } from "next/navigation"
 import {
-  ChevronLeft, ChevronRight, ChevronsUpDown, Receipt, Search, X, MapPin, Pill, Building2, AlertOctagon, CheckCircle2, Clock
+  ChevronLeft, ChevronRight, Receipt, Search, X, MapPin, Pill, Building2, AlertOctagon, CheckCircle2, Clock, CalendarDays
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -41,10 +41,14 @@ export default function AdminTransactionsPage() {
   const [statusFilter, setStatusFilter] = useState<string>(searchParams.get("status") ?? "")
   const [typeFilter, setTypeFilter] = useState<string>("")
   const [drugCode, setDrugCode] = useState<string>("")
+  const [batchNo, setBatchNo] = useState<string>("")
   const [district, setDistrict] = useState<string>("")
   const [firmNodeId, setFirmNodeId] = useState<string>("")
+  const [dateFrom, setDateFrom] = useState<string>("")
+  const [dateTo, setDateTo] = useState<string>("")
   
   const [drugCodeInput, setDrugCodeInput] = useState("")
+  const [batchNoInput, setBatchNoInput] = useState("")
   const [districtInput, setDistrictInput] = useState("")
   const [firmInput, setFirmInput] = useState("")
 
@@ -54,13 +58,16 @@ export default function AdminTransactionsPage() {
   if (statusFilter) params.set("status", statusFilter)
   if (typeFilter) params.set("txn_type", typeFilter)
   if (drugCode) params.set("drug_code", drugCode)
+  if (batchNo) params.set("batch_no", batchNo)
   if (district) params.set("district", district)
   if (firmNodeId) params.set("firm_node_id", firmNodeId)
+  if (dateFrom) params.set("from", dateFrom)
+  if (dateTo) params.set("to", dateTo)
   params.set("page", String(page))
   params.set("page_size", String(PAGE_SIZE))
 
   const { data, isLoading } = useQuery<AdminTransactionsResponse>({
-    queryKey: ["admin", "transactions", statusFilter, typeFilter, drugCode, district, firmNodeId, page],
+    queryKey: ["admin", "transactions", statusFilter, typeFilter, drugCode, batchNo, district, firmNodeId, dateFrom, dateTo, page],
     queryFn: () => apiGet(`/v1/admin/transactions?${params}`),
   })
 
@@ -68,9 +75,13 @@ export default function AdminTransactionsPage() {
     setStatusFilter("")
     setTypeFilter("")
     setDrugCode("")
+    setBatchNo("")
     setDistrict("")
     setFirmNodeId("")
+    setDateFrom("")
+    setDateTo("")
     setDrugCodeInput("")
+    setBatchNoInput("")
     setDistrictInput("")
     setFirmInput("")
     setPage(1)
@@ -150,6 +161,24 @@ export default function AdminTransactionsPage() {
           </div>
           <div className="w-48 relative">
             <label className="text-[10px] uppercase font-semibold text-gray-500 tracking-wide mb-1 block flex items-center gap-1">
+              <Building2 className="h-3 w-3"/> Batch No.
+            </label>
+            <Input
+              className="text-xs h-8 pr-8"
+              placeholder="e.g. BT-2026-001"
+              value={batchNoInput}
+              onChange={(e) => setBatchNoInput(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") { setBatchNo(batchNoInput); setPage(1) } }}
+              onBlur={() => { setBatchNo(batchNoInput); setPage(1) }}
+            />
+            {batchNoInput && (
+              <button onClick={() => { setBatchNoInput(""); setBatchNo(""); setPage(1) }} className="absolute right-2 top-[22px] text-gray-400 hover:text-gray-700">
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+          <div className="w-48 relative">
+            <label className="text-[10px] uppercase font-semibold text-gray-500 tracking-wide mb-1 block flex items-center gap-1">
               <MapPin className="h-3 w-3"/> District
             </label>
             <Input
@@ -184,6 +213,30 @@ export default function AdminTransactionsPage() {
               </button>
             )}
           </div>
+          <div className="w-40">
+            <label className="text-[10px] uppercase font-semibold text-gray-500 tracking-wide mb-1 block flex items-center gap-1">
+              <CalendarDays className="h-3 w-3"/> From
+            </label>
+            <Input
+              className="text-xs h-8"
+              type="date"
+              value={dateFrom}
+              max={dateTo || undefined}
+              onChange={(e) => { setDateFrom(e.target.value); setPage(1) }}
+            />
+          </div>
+          <div className="w-40">
+            <label className="text-[10px] uppercase font-semibold text-gray-500 tracking-wide mb-1 block flex items-center gap-1">
+              <CalendarDays className="h-3 w-3"/> To
+            </label>
+            <Input
+              className="text-xs h-8"
+              type="date"
+              value={dateTo}
+              min={dateFrom || undefined}
+              onChange={(e) => { setDateTo(e.target.value); setPage(1) }}
+            />
+          </div>
         </div>
       </div>
 
@@ -196,7 +249,9 @@ export default function AdminTransactionsPage() {
                 <th className="px-4 py-3">Txn ID / Date</th>
                 <th className="px-4 py-3">Type & Status</th>
                 <th className="px-4 py-3">Drug</th>
+                <th className="px-4 py-3">Batch</th>
                 <th className="px-4 py-3">Qty</th>
+                <th className="px-4 py-3">Transport</th>
                 <th className="px-4 py-3">From Firm (Sender)</th>
                 <th className="px-4 py-3">To Firm (Receiver)</th>
               </tr>
@@ -204,11 +259,11 @@ export default function AdminTransactionsPage() {
             <tbody className="divide-y divide-gray-100">
               {isLoading ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center text-gray-400">Loading…</td>
+                  <td colSpan={8} className="px-4 py-8 text-center text-gray-400">Loading…</td>
                 </tr>
               ) : items.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-12 text-center text-gray-500 bg-gray-50/50">
+                  <td colSpan={8} className="px-4 py-12 text-center text-gray-500 bg-gray-50/50">
                     <Search className="h-8 w-8 mx-auto text-gray-300 mb-2" />
                     <p className="font-medium">No transactions found</p>
                     <p className="text-xs mt-1">Try adjusting the filters</p>
@@ -237,7 +292,24 @@ export default function AdminTransactionsPage() {
                       <p className="text-[11px] text-gray-500 font-mono mt-0.5">{txn.drug_code}</p>
                     </td>
                     <td className="px-4 py-3">
+                      <button
+                        className="font-mono text-xs text-violet-700 hover:underline disabled:text-gray-400 disabled:no-underline"
+                        onClick={() => { setBatchNoInput(txn.batch_no ?? ""); setBatchNo(txn.batch_no ?? ""); setPage(1) }}
+                        disabled={!txn.batch_no}
+                      >
+                        {txn.batch_no ?? "—"}
+                      </button>
+                    </td>
+                    <td className="px-4 py-3">
                       <span className="font-semibold text-gray-900 tabular-nums">{txn.qty.toLocaleString("en-IN")}</span>
+                    </td>
+                    <td className="px-4 py-3">
+                      <p className="text-gray-900 text-xs truncate max-w-[150px]" title={txn.logistics_partner ?? undefined}>
+                        {txn.logistics_partner ?? "—"}
+                      </p>
+                      {txn.vehicle_no && (
+                        <p className="text-[11px] text-gray-500 font-mono mt-0.5">{txn.vehicle_no}</p>
+                      )}
                     </td>
                     <td className="px-4 py-3">
                       <p className="text-gray-900 font-medium truncate max-w-[180px]" title={txn.from_trade_name}>{txn.from_trade_name}</p>

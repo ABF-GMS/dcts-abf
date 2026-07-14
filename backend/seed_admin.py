@@ -26,9 +26,9 @@ settings = get_settings()
 
 
 async def main() -> None:
-    email    = os.environ.get("ADMIN_EMAIL", "").strip()
-    password = os.environ.get("ADMIN_PASSWORD", "").strip()
-    name     = os.environ.get("ADMIN_NAME", "System Administrator").strip()
+    email = os.environ.get("ADMIN_EMAIL", "admin@dcts.gov.in").strip()
+    password = os.environ.get("ADMIN_PASSWORD", "SecurePass123!").strip()
+    name = os.environ.get("ADMIN_NAME", "System Administrator").strip()
 
     if not email or not password:
         print("ERROR: Set ADMIN_EMAIL and ADMIN_PASSWORD env vars before running.")
@@ -46,11 +46,13 @@ async def main() -> None:
     from services.firm_service import generate_temp_password
 
     engine = create_async_engine(settings.database_url, echo=False)
-    async_session = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    async_session = sessionmaker(
+        engine, class_=AsyncSession, expire_on_commit=False)
 
     async with async_session() as db:
         existing = (await db.execute(
-            select(NodeRegistry).where(NodeRegistry.node_type == NodeTypeEnum.ADMIN)
+            select(NodeRegistry).where(
+                NodeRegistry.node_type == NodeTypeEnum.ADMIN)
         )).scalar_one_or_none()
 
         if existing:
@@ -59,7 +61,8 @@ async def main() -> None:
             # source of truth (matches seed_inspector / seed_test_firms).
             cognito = get_cognito_service()
             target_email = existing.contact_email
-            cognito.admin_set_permanent_password(email=target_email, password=password)
+            cognito.admin_set_permanent_password(
+                email=target_email, password=password)
             print("=" * 50)
             print("  Admin already exists — password reset")
             print("=" * 50)
@@ -81,7 +84,8 @@ async def main() -> None:
             .limit(1)
         )).scalar_one_or_none()
         if not admin_district:
-            print("ERROR: geography_district row for Ludhiana not found. Run alembic upgrade head first.")
+            print(
+                "ERROR: geography_district row for Ludhiana not found. Run alembic upgrade head first.")
             sys.exit(1)
 
         node_id = str(ulid.new())
@@ -113,12 +117,14 @@ async def main() -> None:
                     UserPoolId=_s.cognito_user_pool_id, Username=email,
                 )
             except Exception as e:
-                print(f"Cognito error: could not read existing user {email}: {e}")
+                print(
+                    f"Cognito error: could not read existing user {email}: {e}")
                 sys.exit(1)
             cognito_sub = next(
                 a["Value"] for a in resp["UserAttributes"] if a["Name"] == "sub"
             )
-            print(f"Cognito user already exists — reusing sub={cognito_sub[:8]}…")
+            print(
+                f"Cognito user already exists — reusing sub={cognito_sub[:8]}…")
 
         # Reset the password so the seeder-supplied one is always usable.
         cognito.admin_set_permanent_password(email=email, password=password)

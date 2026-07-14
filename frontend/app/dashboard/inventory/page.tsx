@@ -39,6 +39,13 @@ import {
 import { useAuthStore } from "@/store/auth"
 import { api, apiGet } from "@/lib/api"
 import {
+  expiryBadgeClass,
+  expiryBadgeLabel,
+  expiryRowClass,
+  expiryStatus,
+  expiryTextClass,
+} from "@/lib/expiry"
+import {
   inventoryApi,
   ACK_REASON_LABELS,
   RETURN_REASON_LABELS,
@@ -59,6 +66,17 @@ import type {
   StockLedgerRow,
   TxnStatus,
 } from "@/types"
+
+function ExpiryBadge({ date, forceExpired = false }: { date: string; forceExpired?: boolean }) {
+  const status = forceExpired ? "expired" : expiryStatus(date)
+  const label = expiryBadgeLabel(status)
+  if (!label) return null
+  return (
+    <Badge variant="outline" className={`ml-1.5 text-[10px] px-1 ${expiryBadgeClass(status)}`}>
+      {label}
+    </Badge>
+  )
+}
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -308,8 +326,10 @@ function StockSection() {
             </tr>
           </thead>
           <tbody>
-            {rows.map((r) => (
-              <tr key={r.ledger_id} className="border-t">
+            {rows.map((r) => {
+              const status = expiryStatus(r.expiry_date)
+              return (
+              <tr key={r.ledger_id} className={`border-t ${expiryRowClass(status)}`}>
                 <td className="px-4 py-2">
                   <div className="font-medium">{r.drug_generic_name}</div>
                   <div className="text-xs text-muted-foreground">
@@ -317,13 +337,9 @@ function StockSection() {
                   </div>
                 </td>
                 <td className="px-4 py-2 font-mono text-xs">{r.batch_no}</td>
-                <td className="px-4 py-2 text-xs">
+                <td className={`px-4 py-2 text-xs ${expiryTextClass(status)}`}>
                   {fmtDate(r.expiry_date)}
-                  {r.is_expired && (
-                    <Badge variant="destructive" className="ml-1.5 text-[10px] px-1">
-                      Expired
-                    </Badge>
-                  )}
+                  <ExpiryBadge date={r.expiry_date} />
                 </td>
                 <td className="px-4 py-2 text-right text-xs text-muted-foreground">
                   {r.pack_size} / pack
@@ -345,7 +361,8 @@ function StockSection() {
                     : "—"}
                 </td>
               </tr>
-            ))}
+              )
+            })}
           </tbody>
         </table>
       </CardContent>
@@ -567,8 +584,10 @@ function BatchesSection() {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((b) => (
-                  <tr key={b.batch_id} className="border-t">
+                {rows.map((b) => {
+                  const status = expiryStatus(b.expiry_date)
+                  return (
+                  <tr key={b.batch_id} className={`border-t ${expiryRowClass(status)}`}>
                     <td className="px-4 py-2">
                       <div className="font-medium">{b.drug_generic_name}</div>
                       <div className="text-xs text-muted-foreground">
@@ -577,16 +596,9 @@ function BatchesSection() {
                       </div>
                     </td>
                     <td className="px-4 py-2 font-mono text-xs">{b.batch_no}</td>
-                    <td className="px-4 py-2 text-xs">
+                    <td className={`px-4 py-2 text-xs ${expiryTextClass(status)}`}>
                       {fmtDate(b.mfg_date)} → {fmtDate(b.expiry_date)}
-                      {b.is_expired && (
-                        <Badge
-                          variant="destructive"
-                          className="ml-1.5 text-[10px] px-1"
-                        >
-                          Expired
-                        </Badge>
-                      )}
+                      <ExpiryBadge date={b.expiry_date} />
                     </td>
                     <td className="px-4 py-2 text-right text-xs text-muted-foreground">
                       {b.pack_size} / pack
@@ -607,7 +619,8 @@ function BatchesSection() {
                       </div>
                     </td>
                   </tr>
-                ))}
+                  )
+                })}
               </tbody>
             </table>
           </CardContent>
@@ -1213,14 +1226,19 @@ function DestructionSection() {
                   </tr>
                 </thead>
                 <tbody className="divide-y">
-                  {expiredStock.map((r) => (
-                    <tr key={r.ledger_id} className="hover:bg-slate-50">
+                  {expiredStock.map((r) => {
+                    const status = expiryStatus(r.expiry_date)
+                    return (
+                    <tr key={r.ledger_id} className={expiryRowClass(status)}>
                       <td className="px-4 py-2.5">
                         <div className="font-medium">{r.drug_generic_name}</div>
                         <div className="text-xs text-muted-foreground">{r.drug_code} · Sch {r.drug_schedule}</div>
                       </td>
                       <td className="px-4 py-2.5 font-mono text-xs">{r.batch_no}</td>
-                      <td className="px-4 py-2.5 text-xs text-destructive">{fmtDate(r.expiry_date)}</td>
+                      <td className={`px-4 py-2.5 text-xs ${expiryTextClass(status)}`}>
+                        {fmtDate(r.expiry_date)}
+                        <ExpiryBadge date={r.expiry_date} />
+                      </td>
                       <td className="px-4 py-2.5 text-right font-medium">
                         {packsOf(r.qty_in_hand, r.pack_size)} packs
                         <div className="text-xs font-normal text-muted-foreground">
@@ -1238,7 +1256,8 @@ function DestructionSection() {
                         </Button>
                       </td>
                     </tr>
-                  ))}
+                    )
+                  })}
                 </tbody>
               </table>
             </div>
@@ -1521,6 +1540,12 @@ function TxnRow({
             Invoice {txn.invoice_no} · {fmtDate(txn.invoice_date)} · Logged{" "}
             {fmtDate(txn.logged_at)}
           </div>
+          {(txn.vehicle_no || txn.logistics_partner) && (
+            <div className="text-xs text-muted-foreground mt-0.5">
+              Transport: {txn.logistics_partner ?? "—"}
+              {txn.vehicle_no ? ` · Vehicle ${txn.vehicle_no}` : ""}
+            </div>
+          )}
           {txn.latest_acknowledgement?.reason_code && (
             <div className="text-xs text-muted-foreground mt-1">
               <b>Reason:</b>{" "}
@@ -1633,6 +1658,8 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
     invoice_no: "",
     invoice_date: new Date().toISOString().slice(0, 10),
     challan_ref: "",
+    vehicle_no: "",
+    logistics_partner: "",
     reason_note: "",
   })
   const [invoiceFile, setInvoiceFile] = useState<File | null>(null)
@@ -1710,6 +1737,8 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
       invoice_no: "",
       invoice_date: new Date().toISOString().slice(0, 10),
       challan_ref: "",
+      vehicle_no: "",
+      logistics_partner: "",
       reason_note: "",
     })
     setInvoiceFile(null)
@@ -1732,6 +1761,8 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
         invoice_no: form.invoice_no.trim(),
         invoice_date: form.invoice_date,
         challan_ref: form.challan_ref.trim() || null,
+        vehicle_no: form.vehicle_no.trim() || null,
+        logistics_partner: form.logistics_partner.trim() || null,
         reason_note: form.reason_note.trim() || null,
         invoice_doc_s3_key: invoiceKey,
         eway_bill_s3_key: ewayKey,
@@ -1899,6 +1930,22 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
           />
         </div>
         <div>
+          <Label>Vehicle number</Label>
+          <Input
+            value={form.vehicle_no}
+            onChange={(e) => setForm({ ...form, vehicle_no: e.target.value })}
+            placeholder="e.g. PB10AB1234"
+          />
+        </div>
+        <div>
+          <Label>Logistics partner</Label>
+          <Input
+            value={form.logistics_partner}
+            onChange={(e) => setForm({ ...form, logistics_partner: e.target.value })}
+            placeholder="Transporter / courier name"
+          />
+        </div>
+        <div>
           <Label>
             Invoice document <span className="text-red-500">*</span>
           </Label>
@@ -1961,6 +2008,8 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
     num_packs: "",
     invoice_no: "",
     invoice_date: new Date().toISOString().slice(0, 10),
+    vehicle_no: "",
+    logistics_partner: "",
     return_reason_code: "OTHER" as ReturnReasonCode,
     reason_note: "",
   })
@@ -2006,6 +2055,8 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
         num_packs: Number(form.num_packs),
         invoice_no: form.invoice_no.trim(),
         invoice_date: form.invoice_date,
+        vehicle_no: form.vehicle_no.trim() || null,
+        logistics_partner: form.logistics_partner.trim() || null,
         return_reason_code: form.return_reason_code,
         reason_note: form.reason_note.trim() || null,
       }),
@@ -2018,6 +2069,8 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
         num_packs: "",
         invoice_no: "",
         invoice_date: new Date().toISOString().slice(0, 10),
+        vehicle_no: "",
+        logistics_partner: "",
         return_reason_code: "OTHER",
         reason_note: "",
       })
@@ -2189,6 +2242,22 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
             onChange={(e) =>
               setForm({ ...form, invoice_date: e.target.value })
             }
+          />
+        </div>
+        <div>
+          <Label>Vehicle number</Label>
+          <Input
+            value={form.vehicle_no}
+            onChange={(e) => setForm({ ...form, vehicle_no: e.target.value })}
+            placeholder="e.g. PB10AB1234"
+          />
+        </div>
+        <div>
+          <Label>Logistics partner</Label>
+          <Input
+            value={form.logistics_partner}
+            onChange={(e) => setForm({ ...form, logistics_partner: e.target.value })}
+            placeholder="Transporter / courier name"
           />
         </div>
         <div className="md:col-span-2">

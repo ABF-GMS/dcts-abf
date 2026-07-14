@@ -271,6 +271,12 @@ export default function FirmTransactionsPage() {
                               Batch {t.batch_no}
                             </div>
                           )}
+                          {(t.vehicle_no || t.logistics_partner) && (
+                            <div className="text-[10px] text-muted-foreground">
+                              {t.logistics_partner ?? "Transport"}
+                              {t.vehicle_no ? ` · ${t.vehicle_no}` : ""}
+                            </div>
+                          )}
                         </td>
                         <td className="px-4 py-2 text-right font-mono text-xs">
                           {t.qty.toLocaleString("en-IN")}

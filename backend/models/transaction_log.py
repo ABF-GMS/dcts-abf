@@ -81,6 +81,8 @@ class TransactionLog(Base):
     invoice_no: Mapped[str] = mapped_column(String(100), nullable=False)
     invoice_date: Mapped[date] = mapped_column(Date, nullable=False)
     challan_ref: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    vehicle_no: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+    logistics_partner: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
 
     # Document uploads (set at dispatch time; immutable once written)
     invoice_doc_s3_key: Mapped[Optional[str]] = mapped_column(Text, nullable=True)

@@ -91,6 +91,8 @@ class OutwardDispatchRequest(BaseModel):
     invoice_no: str = Field(min_length=1, max_length=100)
     invoice_date: date
     challan_ref: Optional[str] = Field(default=None, max_length=100)
+    vehicle_no: Optional[str] = Field(default=None, max_length=30)
+    logistics_partner: Optional[str] = Field(default=None, max_length=150)
     reason_note: Optional[str] = Field(default=None, max_length=2000)
 
     invoice_doc_s3_key: str = Field(
@@ -150,6 +152,8 @@ class ReturnInitiateRequest(BaseModel):
     invoice_no: str = Field(min_length=1, max_length=100,
                             description="Return-document reference (debit note / return invoice)")
     invoice_date: date
+    vehicle_no: Optional[str] = Field(default=None, max_length=30)
+    logistics_partner: Optional[str] = Field(default=None, max_length=150)
     return_reason_code: ReturnReasonCodeEnum
     reason_note: Optional[str] = Field(default=None, max_length=2000)
     original_txn_id: Optional[str] = Field(
@@ -217,6 +221,8 @@ class TransactionResponse(BaseModel):
     invoice_no: str
     invoice_date: date
     challan_ref: Optional[str]
+    vehicle_no: Optional[str] = None
+    logistics_partner: Optional[str] = None
     invoice_doc_s3_key: Optional[str] = None
     eway_bill_s3_key: Optional[str] = None
 

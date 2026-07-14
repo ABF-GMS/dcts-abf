@@ -12,6 +12,7 @@ import {
   FlaskConical,
   FileCheck2,
   Trash2,
+  ArrowLeftRight,
   KeyRound,
   LogOut,
   ChevronLeft,
@@ -87,6 +88,7 @@ export default function InspectorLayout({ children }: { children: React.ReactNod
     { href: "/inspector/license-renewals", label: "License Renewals", icon: FileBadge },
     { href: "/inspector/molecule-approvals", label: "Molecule Approvals", icon: FlaskConical },
     { href: "/inspector/drug-authorizations", label: "Drug Authorizations", icon: FileCheck2 },
+    { href: "/inspector/transactions", label: "Transactions", icon: ArrowLeftRight },
     { href: "/inspector/destruction", label: "Destruction", icon: Trash2 },
   ]
 
