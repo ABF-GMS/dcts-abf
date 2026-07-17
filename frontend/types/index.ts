@@ -264,6 +264,7 @@ export interface InventoryTransaction {
   challan_ref: string | null
   vehicle_no: string | null
   logistics_partner: string | null
+  logistics_phone: string | null
   invoice_doc_s3_key: string | null
   eway_bill_s3_key: string | null
   original_txn_id: string | null
@@ -420,14 +421,9 @@ export interface AdminCreateInspectorResponse {
 
 // ─── Manufacturer formulations (Phase 3) ────────────────────────────────────
 
-export type DosageForm =
-  | "TABLET" | "CAPSULE" | "SYRUP" | "SUSPENSION" | "INJECTION"
-  | "VIAL" | "AMPOULE" | "DROPS" | "OINTMENT" | "CREAM"
-  | "POWDER" | "INHALER" | "PATCH"
+export type DosageForm = string
 
-export type StrengthUnit =
-  | "MG" | "MCG" | "G" | "ML" | "IU"
-  | "MG_PER_ML" | "MCG_PER_ML" | "MG_PER_G" | "PERCENT"
+export type StrengthUnit = string
 
 export type MfrFormulationStatus =
   | "PENDING" | "ACTIVE" | "EXPIRED" | "SUSPENDED" | "REJECTED"
@@ -681,6 +677,7 @@ export interface AdminTransaction {
   batch_no: string | null
   vehicle_no: string | null
   logistics_partner: string | null
+  logistics_phone: string | null
   from_trade_name: string
   from_ufid: string | null
   from_district: string

@@ -39,8 +39,9 @@ export const inventoryApi = {
     invoice_no: string
     invoice_date: string
     challan_ref?: string | null
-    vehicle_no?: string | null
-    logistics_partner?: string | null
+    vehicle_no: string
+    logistics_partner: string
+    logistics_phone?: string | null
     reason_note?: string | null
     invoice_doc_s3_key: string
     eway_bill_s3_key?: string | null
@@ -69,8 +70,9 @@ export const inventoryApi = {
     num_packs: number
     invoice_no: string
     invoice_date: string
-    vehicle_no?: string | null
-    logistics_partner?: string | null
+    vehicle_no: string
+    logistics_partner: string
+    logistics_phone?: string | null
     return_reason_code: ReturnReasonCode
     reason_note?: string | null
     original_txn_id?: string | null

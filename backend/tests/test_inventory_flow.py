@@ -124,6 +124,28 @@ async def _register_batch(svc, mfr, drug, fake_request, qty: int = 1000):
 
 # ── Batch registration ──────────────────────────────────────────────────────
 
+
+def _dispatch_payload(**overrides) -> OutwardDispatchRequest:
+    defaults = {
+        "vehicle_no": "PB10AB1234",
+        "logistics_partner": "Test Logistics",
+        "logistics_phone": "9810000000",
+        "invoice_doc_s3_key": "s3://demo-dcts/invoice.pdf",
+    }
+    defaults.update(overrides)
+    return OutwardDispatchRequest(**defaults)
+
+
+def _return_payload(**overrides) -> ReturnInitiateRequest:
+    defaults = {
+        "vehicle_no": "PB10CD1234",
+        "logistics_partner": "Return Logistics",
+        "logistics_phone": "9810000001",
+    }
+    defaults.update(overrides)
+    return ReturnInitiateRequest(**defaults)
+
+
 async def test_batch_register_creates_ledger(
     db, manufacturer, seed_drug, fake_request, cleanup_db
 ):
@@ -159,6 +181,31 @@ async def test_duplicate_batch_no_blocked(
     assert exc.value.detail["code"] == "DUPLICATE_BATCH"
 
 
+async def test_expired_manufacturer_license_blocks_batch_registration(
+    db, manufacturer, seed_drug, fake_request, cleanup_db
+):
+    svc = InventoryService(db)
+    manufacturer.license_validity = date.today() - timedelta(days=1)
+    db.add(manufacturer)
+    await db.commit()
+
+    sku_id = await _active_sku_id(db, manufacturer, seed_drug)
+    with pytest.raises(HTTPException) as exc:
+        await svc.register_batch(
+            manufacturer,
+            BatchRegisterRequest(
+                mfr_sku_id=sku_id,
+                batch_no="EXPIRED-LIC-001",
+                mfg_date=date.today() - timedelta(days=10),
+                expiry_date=date.today() + timedelta(days=365),
+                pack_size=1,
+                num_packs=100,
+            ),
+            fake_request,
+        )
+    assert exc.value.detail["code"] == "LICENSE_EXPIRED"
+
+
 # ── Outward dispatch ────────────────────────────────────────────────────────
 
 async def test_outward_dispatch_decrements_sender_only(
@@ -169,7 +216,7 @@ async def test_outward_dispatch_decrements_sender_only(
 
     txn = await svc.dispatch_outward(
         manufacturer,
-        OutwardDispatchRequest(
+        _dispatch_payload(
             to_ufid=cf_agent.ufid,
             batch_id=batch.batch_id,
             num_packs=120,
@@ -193,6 +240,36 @@ async def test_outward_dispatch_decrements_sender_only(
     assert refreshed_batch.qty_released == 120
 
 
+async def test_expired_manufacturer_license_allows_existing_stock_dispatch(
+    db, manufacturer, cf_agent, seed_drug, fake_request, cleanup_db
+):
+    svc = InventoryService(db)
+    batch = await _register_batch(svc, manufacturer, seed_drug, fake_request, 100)
+
+    manufacturer.license_validity = date.today() - timedelta(days=1)
+    db.add(manufacturer)
+    await db.commit()
+
+    txn = await svc.dispatch_outward(
+        manufacturer,
+        _dispatch_payload(
+            to_ufid=cf_agent.ufid,
+            batch_id=batch.batch_id,
+            num_packs=10,
+            invoice_no="INV-LIC-EXPIRED",
+            invoice_date=date.today(),
+            vehicle_no="PB10AB1234",
+            logistics_partner="Test Logistics",
+            logistics_phone="9810000000",
+            invoice_doc_s3_key="s3://demo-dcts/invoice.pdf",
+        ),
+        fake_request,
+    )
+
+    assert txn.status == TxnStatusEnum.INITIATED
+    assert await _stock(db, manufacturer.node_id, batch.batch_id) == 90
+
+
 async def test_outward_oversell_rejected(
     db, manufacturer, cf_agent, seed_drug, fake_request, cleanup_db
 ):
@@ -202,7 +279,7 @@ async def test_outward_oversell_rejected(
     with pytest.raises(HTTPException) as exc:
         await svc.dispatch_outward(
             manufacturer,
-            OutwardDispatchRequest(
+            _dispatch_payload(
                 to_ufid=cf_agent.ufid,
                 batch_id=batch.batch_id,
                 num_packs=101,
@@ -231,7 +308,7 @@ async def test_outward_to_unapproved_firm_blocked(
     with pytest.raises(HTTPException) as exc:
         await svc.dispatch_outward(
             manufacturer,
-            OutwardDispatchRequest(
+            _dispatch_payload(
                 to_ufid=cf_agent.ufid,
                 batch_id=batch.batch_id,
                 num_packs=10,
@@ -250,7 +327,7 @@ async def test_invoice_uniqueness_enforced(
     svc = InventoryService(db)
     batch = await _register_batch(svc, manufacturer, seed_drug, fake_request, 500)
 
-    payload = OutwardDispatchRequest(
+    payload = _dispatch_payload(
         to_ufid=cf_agent.ufid,
         batch_id=batch.batch_id,
         num_packs=10,
@@ -274,7 +351,7 @@ async def test_accept_credits_receiver(
     batch = await _register_batch(svc, manufacturer, seed_drug, fake_request, 500)
     txn = await svc.dispatch_outward(
         manufacturer,
-        OutwardDispatchRequest(
+        _dispatch_payload(
             to_ufid=cf_agent.ufid, batch_id=batch.batch_id, num_packs=200,
             invoice_no="INV-AC", invoice_date=date.today(),
             invoice_doc_s3_key="s3://demo-dcts/invoice.pdf",
@@ -296,7 +373,7 @@ async def test_reject_reverts_to_sender(
     batch = await _register_batch(svc, manufacturer, seed_drug, fake_request, 500)
     txn = await svc.dispatch_outward(
         manufacturer,
-        OutwardDispatchRequest(
+        _dispatch_payload(
             to_ufid=cf_agent.ufid, batch_id=batch.batch_id, num_packs=120,
             invoice_no="INV-RJ", invoice_date=date.today(),
             invoice_doc_s3_key="s3://demo-dcts/invoice.pdf",
@@ -327,7 +404,7 @@ async def test_cancel_by_sender_reverts(
     batch = await _register_batch(svc, manufacturer, seed_drug, fake_request, 500)
     txn = await svc.dispatch_outward(
         manufacturer,
-        OutwardDispatchRequest(
+        _dispatch_payload(
             to_ufid=cf_agent.ufid, batch_id=batch.batch_id, num_packs=80,
             invoice_no="INV-CX", invoice_date=date.today(),
             invoice_doc_s3_key="s3://demo-dcts/invoice.pdf",
@@ -352,7 +429,7 @@ async def test_cancel_by_receiver_forbidden(
     batch = await _register_batch(svc, manufacturer, seed_drug, fake_request, 500)
     txn = await svc.dispatch_outward(
         manufacturer,
-        OutwardDispatchRequest(
+        _dispatch_payload(
             to_ufid=cf_agent.ufid, batch_id=batch.batch_id, num_packs=10,
             invoice_no="INV-CF", invoice_date=date.today(),
             invoice_doc_s3_key="s3://demo-dcts/invoice.pdf",
@@ -376,7 +453,7 @@ async def test_double_acknowledge_blocked(
     batch = await _register_batch(svc, manufacturer, seed_drug, fake_request, 500)
     txn = await svc.dispatch_outward(
         manufacturer,
-        OutwardDispatchRequest(
+        _dispatch_payload(
             to_ufid=cf_agent.ufid, batch_id=batch.batch_id, num_packs=10,
             invoice_no="INV-DA", invoice_date=date.today(),
             invoice_doc_s3_key="s3://demo-dcts/invoice.pdf",
@@ -400,7 +477,7 @@ async def _confirm_dispatch(svc, mfr, cf, batch, qty, invoice, fake_request):
     """Helper: dispatch + confirm, leaving stock on the C&F."""
     txn = await svc.dispatch_outward(
         mfr,
-        OutwardDispatchRequest(
+        _dispatch_payload(
             to_ufid=cf.ufid, batch_id=batch.batch_id, num_packs=qty,
             invoice_no=invoice, invoice_date=date.today(),
             invoice_doc_s3_key="s3://demo-dcts/invoice.pdf",
@@ -423,7 +500,7 @@ async def test_full_return_round_trip(
     # C&F initiates a full 200-unit return
     rtn = await svc.initiate_return(
         cf_agent,
-        ReturnInitiateRequest(
+        _return_payload(
             to_ufid=manufacturer.ufid,
             batch_id=batch.batch_id,
             num_packs=200,
@@ -457,7 +534,7 @@ async def test_partial_returns_sum_correctly(
     for i, qty in enumerate([100, 50]):
         rtn = await svc.initiate_return(
             cf_agent,
-            ReturnInitiateRequest(
+            _return_payload(
                 to_ufid=manufacturer.ufid,
                 batch_id=batch.batch_id,
                 num_packs=qty,
@@ -485,7 +562,7 @@ async def test_return_more_than_held_blocked(
     with pytest.raises(HTTPException) as exc:
         await svc.initiate_return(
             cf_agent,
-            ReturnInitiateRequest(
+            _return_payload(
                 to_ufid=manufacturer.ufid,
                 batch_id=batch.batch_id,
                 num_packs=100,  # only holds 50
@@ -507,7 +584,7 @@ async def test_return_rejected_by_manufacturer(
 
     rtn = await svc.initiate_return(
         cf_agent,
-        ReturnInitiateRequest(
+        _return_payload(
             to_ufid=manufacturer.ufid,
             batch_id=batch.batch_id,
             num_packs=80,

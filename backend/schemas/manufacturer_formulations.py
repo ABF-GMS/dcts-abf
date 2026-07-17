@@ -8,13 +8,11 @@ Child:  ManufacturerSku — (dosage, strength) variants under one approval.
 from datetime import date, datetime
 from decimal import Decimal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from models.enums import (
-    DosageFormEnum,
     MfrFormulationStatusEnum,
     ScheduleClassEnum,
-    StrengthUnitEnum,
 )
 
 
@@ -43,9 +41,9 @@ class MoleculeApprovalReviewRequest(BaseModel):
 
 class SkuItem(BaseModel):
     sku_id: str
-    dosage_form: DosageFormEnum
+    dosage_form: str = Field(min_length=1, max_length=50)
     strength_value: Decimal
-    strength_unit: StrengthUnitEnum
+    strength_unit: str = Field(min_length=1, max_length=30)
     created_at: datetime
 
     model_config = {"from_attributes": True}
@@ -85,9 +83,16 @@ class MoleculeApprovalListResponse(BaseModel):
 class SkuCreateRequest(BaseModel):
     """Append a (dosage, strength) variant under one of the MFR's ACTIVE
     molecule approvals. No inspector review needed."""
-    dosage_form: DosageFormEnum
+    dosage_form: str = Field(min_length=1, max_length=50)
     strength_value: Decimal = Field(gt=Decimal("0"), max_digits=12, decimal_places=4)
-    strength_unit: StrengthUnitEnum
+    strength_unit: str = Field(min_length=1, max_length=30)
+
+    @field_validator("dosage_form", "strength_unit", mode="before")
+    @classmethod
+    def _trim_required_text(cls, value):
+        if isinstance(value, str):
+            value = value.strip()
+        return value
 
 
 # ── Dropdown helper for the batch creation form ──────────────────────────────
@@ -98,9 +103,9 @@ class ActiveSkuOption(BaseModel):
     approval_id: str
     drug_code: str
     generic_name: str
-    dosage_form: DosageFormEnum
+    dosage_form: str = Field(min_length=1, max_length=50)
     strength_value: Decimal
-    strength_unit: StrengthUnitEnum
+    strength_unit: str = Field(min_length=1, max_length=30)
     schedule_class: ScheduleClassEnum
     label: str
 

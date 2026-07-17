@@ -26,11 +26,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from models.enums import (
-    DosageFormEnum,
     MfrFormulationStatusEnum,
     NodeTypeEnum,
     NotificationKindEnum,
-    StrengthUnitEnum,
 )
 from models.manufacturer_molecule_approval import ManufacturerMoleculeApproval
 from models.manufacturer_sku import ManufacturerSku
@@ -54,12 +52,12 @@ logger = logging.getLogger(__name__)
 
 def format_label(
     generic_name: str,
-    dosage_form: DosageFormEnum,
+    dosage_form: str,
     strength_value: Decimal,
-    strength_unit: StrengthUnitEnum,
+    strength_unit: str,
 ) -> str:
     s = format(strength_value.normalize(), "f")
-    return f"{generic_name} {s} {strength_unit.value} {dosage_form.value}"
+    return f"{generic_name} {s} {strength_unit} {dosage_form}"
 
 
 # ── Hydration helpers ───────────────────────────────────────────────────────

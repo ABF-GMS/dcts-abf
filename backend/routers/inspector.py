@@ -359,6 +359,7 @@ async def inspector_transactions(
             "batch_no": batch_no,
             "vehicle_no": t.vehicle_no,
             "logistics_partner": t.logistics_partner,
+            "logistics_phone": t.logistics_phone,
             "from_trade_name": fn.trade_name,
             "from_ufid": fn.ufid,
             "from_district": fn.district,

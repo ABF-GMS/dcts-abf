@@ -1,6 +1,6 @@
 """
 Tests for excess-stock alerts (Tramadol/Tapentadol OSD, per licensee category)
-and the 6-month license grace period on transactions.
+and license-expiry behavior on existing-stock transactions.
 """
 from datetime import date, datetime, timedelta, timezone
 
@@ -16,7 +16,7 @@ from models.manufacturer_sku import ManufacturerSku
 from models.product_master import ProductMaster
 from models.stock_ledger import StockLedger
 from schemas.inventory import CustomerSaleRequest
-from services.inventory_service import InventoryService, _add_months
+from services.inventory_service import InventoryService
 from services.stock_alert_service import compute_excess_stock
 
 pytestmark = pytest.mark.asyncio
@@ -106,10 +106,10 @@ async def test_no_excess_for_manufacturer(db, manufacturer):
     assert await compute_excess_stock(db, manufacturer) == []
 
 
-# ── License grace ─────────────────────────────────────────────────────────
+# ── License expiry ─────────────────────────────────────────────────────────
 
-async def test_license_grace_allows_within_6_months(db, manufacturer, retailer, seed_drug, fake_request):
-    retailer.license_validity = date.today() - timedelta(days=90)  # expired 3mo ago
+async def test_expired_license_allows_existing_stock_sale(db, manufacturer, retailer, seed_drug, fake_request):
+    retailer.license_validity = date.today() - timedelta(days=210)
     await db.commit()
     batch = await _hold(db, manufacturer, retailer, drug_code=seed_drug.drug_code,
                         dosage=DosageFormEnum.TABLET, units=100)
@@ -121,21 +121,3 @@ async def test_license_grace_allows_within_6_months(db, manufacturer, retailer, 
         fake_request,
     )
     assert resp.qty == 10
-
-
-async def test_license_blocked_after_6_months(db, manufacturer, retailer, seed_drug, fake_request):
-    retailer.license_validity = date.today() - timedelta(days=210)  # expired ~7mo ago
-    await db.commit()
-    batch = await _hold(db, manufacturer, retailer, drug_code=seed_drug.drug_code,
-                        dosage=DosageFormEnum.TABLET, units=100)
-    svc = InventoryService(db)
-    with pytest.raises(Exception) as exc:
-        await svc.sell_to_customer(
-            retailer,
-            CustomerSaleRequest(batch_id=batch.batch_id, num_packs=10,
-                                customer_name="Walk-in", invoice_no="L-2", invoice_date=date.today()),
-            fake_request,
-        )
-    assert "LICENSE_EXPIRED" in str(exc.value.detail)
-    # Month-clamp sanity (Aug 31 + 6mo → Feb 28/29, not Feb 31).
-    assert _add_months(date(2026, 8, 31), 6) == date(2027, 2, 28)

@@ -275,6 +275,7 @@ export default function FirmTransactionsPage() {
                             <div className="text-[10px] text-muted-foreground">
                               {t.logistics_partner ?? "Transport"}
                               {t.vehicle_no ? ` · ${t.vehicle_no}` : ""}
+                              {t.logistics_phone ? ` · ${t.logistics_phone}` : ""}
                             </div>
                           )}
                         </td>

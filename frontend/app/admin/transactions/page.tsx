@@ -310,6 +310,9 @@ export default function AdminTransactionsPage() {
                       {txn.vehicle_no && (
                         <p className="text-[11px] text-gray-500 font-mono mt-0.5">{txn.vehicle_no}</p>
                       )}
+                      {txn.logistics_phone && (
+                        <p className="text-[11px] text-gray-500 mt-0.5">{txn.logistics_phone}</p>
+                      )}
                     </td>
                     <td className="px-4 py-3">
                       <p className="text-gray-900 font-medium truncate max-w-[180px]" title={txn.from_trade_name}>{txn.from_trade_name}</p>

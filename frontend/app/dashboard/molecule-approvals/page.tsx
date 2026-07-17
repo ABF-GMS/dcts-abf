@@ -48,6 +48,8 @@ const STATUS_COLOR: Record<MfrFormulationStatus, string> = {
   REJECTED:  "bg-red-100 text-red-700",
 }
 
+const OTHER_OPTION = "__OTHER__"
+
 async function uploadApprovalDoc(file: File): Promise<string> {
   const res = await apiPost<{ upload_url: string; s3_key: string }>(
     "/v1/firms/documents/upload-url",
@@ -456,19 +458,28 @@ function AddSkuModal({
   approval, onClose, onAdded,
 }: { approval: MoleculeApproval; onClose: () => void; onAdded: () => void }) {
   const [dosage, setDosage] = useState<DosageForm>("TABLET")
+  const [customDosage, setCustomDosage] = useState("")
   const [strengthValue, setStrengthValue] = useState("")
   const [strengthUnit, setStrengthUnit] = useState<StrengthUnit>("MG")
+  const [customStrengthUnit, setCustomStrengthUnit] = useState("")
   const [busy, setBusy] = useState(false)
+  const resolvedDosage = dosage === OTHER_OPTION ? customDosage.trim() : dosage
+  const resolvedStrengthUnit = strengthUnit === OTHER_OPTION ? customStrengthUnit.trim() : strengthUnit
+  const canSubmit = Boolean(resolvedDosage && strengthValue && resolvedStrengthUnit)
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (busy) return
+    if (!canSubmit) {
+      toast.error("Enter dosage form, strength value, and strength unit.")
+      return
+    }
     setBusy(true)
     try {
       const body: SkuCreateRequest = {
-        dosage_form: dosage,
+        dosage_form: resolvedDosage,
         strength_value: strengthValue,
-        strength_unit: strengthUnit,
+        strength_unit: resolvedStrengthUnit,
       }
       await apiPost(`/v1/firms/me/molecule-approvals/${approval.approval_id}/skus`, body)
       toast.success("SKU added")
@@ -496,12 +507,23 @@ function AddSkuModal({
               <select
                 className="w-full h-10 px-3 border border-input rounded-md text-sm bg-background"
                 value={dosage}
-                onChange={(e) => setDosage(e.target.value as DosageForm)}
+                onChange={(e) => setDosage(e.target.value)}
               >
                 {DOSAGE_FORMS.map((d) => (
                   <option key={d} value={d}>{d}</option>
                 ))}
+                <option value={OTHER_OPTION}>Other</option>
               </select>
+              {dosage === OTHER_OPTION && (
+                <Input
+                  className="mt-2"
+                  value={customDosage}
+                  onChange={(e) => setCustomDosage(e.target.value)}
+                  placeholder="Enter dosage form"
+                  maxLength={50}
+                  required
+                />
+              )}
             </div>
             <div>
               <Label>Strength value</Label>
@@ -518,17 +540,28 @@ function AddSkuModal({
             <select
               className="w-full h-10 px-3 border border-input rounded-md text-sm bg-background"
               value={strengthUnit}
-              onChange={(e) => setStrengthUnit(e.target.value as StrengthUnit)}
+              onChange={(e) => setStrengthUnit(e.target.value)}
             >
               {STRENGTH_UNITS.map((u) => (
                 <option key={u} value={u}>{u}</option>
               ))}
+              <option value={OTHER_OPTION}>Other</option>
             </select>
+            {strengthUnit === OTHER_OPTION && (
+              <Input
+                className="mt-2"
+                value={customStrengthUnit}
+                onChange={(e) => setCustomStrengthUnit(e.target.value)}
+                placeholder="Enter strength unit"
+                maxLength={30}
+                required
+              />
+            )}
           </div>
         </div>
         <div className="px-6 py-4 border-t border-gray-100 flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button type="submit" disabled={busy}>
+          <Button type="submit" disabled={busy || !canSubmit}>
             {busy ? "Adding…" : "Add SKU"}
           </Button>
         </div>

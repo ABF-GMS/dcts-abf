@@ -17,7 +17,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.batch_registry import BatchRegistry
-from models.enums import DosageFormEnum, NodeTypeEnum
+from models.enums import NodeTypeEnum
 from models.manufacturer_sku import ManufacturerSku
 from models.node_registry import NodeRegistry
 from models.product_master import ProductMaster
@@ -27,7 +27,7 @@ from models.stock_ledger import StockLedger
 EXCESS_DRUG_CODES: set[str] = {"MOL-004", "MOL-014"}
 
 # Oral solid dosage forms the cap applies to.
-OSD_FORMS: set[DosageFormEnum] = {DosageFormEnum.TABLET, DosageFormEnum.CAPSULE}
+OSD_FORMS: set[str] = {"TABLET", "CAPSULE"}
 
 # Govt-fixed excess caps (units = tablets/capsules) by licensee category.
 EXCESS_LIMIT_BY_TYPE: dict[NodeTypeEnum, int] = {

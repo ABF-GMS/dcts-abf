@@ -378,6 +378,10 @@ function BatchesSection() {
     queryKey: ["inventory", "batches"],
     queryFn: () => inventoryApi.listBatches(),
   })
+  const { data: profile } = useQuery<FirmProfile>({
+    queryKey: ["firm-profile"],
+    queryFn: () => apiGet<FirmProfile>("/v1/firms/me"),
+  })
 
   const [showForm, setShowForm] = useState(false)
   const [form, setForm] = useState({
@@ -426,6 +430,10 @@ function BatchesSection() {
   })
 
   const totalUnits = Number(form.pack_size) * Number(form.num_packs)
+  const licenseExpired = Boolean(
+    profile?.license_validity
+    && new Date(profile.license_validity) < new Date(new Date().toISOString().slice(0, 10)),
+  )
   const formValid =
     form.mfr_sku_id &&
     form.batch_no.trim() &&
@@ -484,6 +492,11 @@ function BatchesSection() {
                 </p>
               )}
             </div>
+            {licenseExpired && (
+              <div className="md:col-span-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                Your drug licence expired on {fmtDate(profile!.license_validity)}. New stock cannot be added until the licence is renewed; existing stock transactions can continue.
+              </div>
+            )}
             <div>
               <Label>Batch number</Label>
               <Input
@@ -550,7 +563,7 @@ function BatchesSection() {
             <div className="md:col-span-2 flex justify-end">
               <Button
                 onClick={() => create.mutate()}
-                disabled={!formValid || create.isPending}
+                disabled={licenseExpired || !formValid || create.isPending}
               >
                 {create.isPending ? "Registering…" : "Register batch"}
               </Button>
@@ -1544,6 +1557,7 @@ function TxnRow({
             <div className="text-xs text-muted-foreground mt-0.5">
               Transport: {txn.logistics_partner ?? "—"}
               {txn.vehicle_no ? ` · Vehicle ${txn.vehicle_no}` : ""}
+              {txn.logistics_phone ? ` · ${txn.logistics_phone}` : ""}
             </div>
           )}
           {txn.latest_acknowledgement?.reason_code && (
@@ -1660,6 +1674,7 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
     challan_ref: "",
     vehicle_no: "",
     logistics_partner: "",
+    logistics_phone: "",
     reason_note: "",
   })
   const [invoiceFile, setInvoiceFile] = useState<File | null>(null)
@@ -1739,6 +1754,7 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
       challan_ref: "",
       vehicle_no: "",
       logistics_partner: "",
+      logistics_phone: "",
       reason_note: "",
     })
     setInvoiceFile(null)
@@ -1761,8 +1777,9 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
         invoice_no: form.invoice_no.trim(),
         invoice_date: form.invoice_date,
         challan_ref: form.challan_ref.trim() || null,
-        vehicle_no: form.vehicle_no.trim() || null,
-        logistics_partner: form.logistics_partner.trim() || null,
+        vehicle_no: form.vehicle_no.trim(),
+        logistics_partner: form.logistics_partner.trim(),
+        logistics_phone: form.logistics_phone.trim() || null,
         reason_note: form.reason_note.trim() || null,
         invoice_doc_s3_key: invoiceKey,
         eway_bill_s3_key: ewayKey,
@@ -1791,6 +1808,8 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
     Number(form.num_packs) > 0 &&
     form.invoice_no.trim() &&
     form.invoice_date &&
+    form.vehicle_no.trim() &&
+    form.logistics_partner.trim() &&
     invoiceFile &&
     (selectedBatch ? availablePacks >= Number(form.num_packs) : true)
 
@@ -1930,7 +1949,7 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
           />
         </div>
         <div>
-          <Label>Vehicle number</Label>
+          <Label>Vehicle number *</Label>
           <Input
             value={form.vehicle_no}
             onChange={(e) => setForm({ ...form, vehicle_no: e.target.value })}
@@ -1938,11 +1957,19 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
           />
         </div>
         <div>
-          <Label>Logistics partner</Label>
+          <Label>Logistics partner *</Label>
           <Input
             value={form.logistics_partner}
             onChange={(e) => setForm({ ...form, logistics_partner: e.target.value })}
             placeholder="Transporter / courier name"
+          />
+        </div>
+        <div>
+          <Label>Logistics phone</Label>
+          <Input
+            value={form.logistics_phone}
+            onChange={(e) => setForm({ ...form, logistics_phone: e.target.value })}
+            placeholder="Transport contact number"
           />
         </div>
         <div>
@@ -2010,6 +2037,7 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
     invoice_date: new Date().toISOString().slice(0, 10),
     vehicle_no: "",
     logistics_partner: "",
+    logistics_phone: "",
     return_reason_code: "OTHER" as ReturnReasonCode,
     reason_note: "",
   })
@@ -2055,8 +2083,9 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
         num_packs: Number(form.num_packs),
         invoice_no: form.invoice_no.trim(),
         invoice_date: form.invoice_date,
-        vehicle_no: form.vehicle_no.trim() || null,
-        logistics_partner: form.logistics_partner.trim() || null,
+        vehicle_no: form.vehicle_no.trim(),
+        logistics_partner: form.logistics_partner.trim(),
+        logistics_phone: form.logistics_phone.trim() || null,
         return_reason_code: form.return_reason_code,
         reason_note: form.reason_note.trim() || null,
       }),
@@ -2071,6 +2100,7 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
         invoice_date: new Date().toISOString().slice(0, 10),
         vehicle_no: "",
         logistics_partner: "",
+        logistics_phone: "",
         return_reason_code: "OTHER",
         reason_note: "",
       })
@@ -2091,6 +2121,8 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
     Number(form.num_packs) > 0 &&
     form.invoice_no.trim() &&
     form.invoice_date &&
+    form.vehicle_no.trim() &&
+    form.logistics_partner.trim() &&
     (selectedRow ? availablePacks >= Number(form.num_packs) : true)
 
   if (!open) {
@@ -2245,7 +2277,7 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
           />
         </div>
         <div>
-          <Label>Vehicle number</Label>
+          <Label>Vehicle number *</Label>
           <Input
             value={form.vehicle_no}
             onChange={(e) => setForm({ ...form, vehicle_no: e.target.value })}
@@ -2253,11 +2285,19 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
           />
         </div>
         <div>
-          <Label>Logistics partner</Label>
+          <Label>Logistics partner *</Label>
           <Input
             value={form.logistics_partner}
             onChange={(e) => setForm({ ...form, logistics_partner: e.target.value })}
             placeholder="Transporter / courier name"
+          />
+        </div>
+        <div>
+          <Label>Logistics phone</Label>
+          <Input
+            value={form.logistics_phone}
+            onChange={(e) => setForm({ ...form, logistics_phone: e.target.value })}
+            placeholder="Transport contact number"
           />
         </div>
         <div className="md:col-span-2">

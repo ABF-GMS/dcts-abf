@@ -8,17 +8,10 @@ the parent approval to check ACTIVE status.
 """
 from decimal import Decimal
 
-from sqlalchemy import (
-    Enum as SAEnum,
-    ForeignKey,
-    Numeric,
-    String,
-    UniqueConstraint,
-)
+from sqlalchemy import ForeignKey, Numeric, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .base import Base, TimestampMixin
-from .enums import DosageFormEnum, StrengthUnitEnum
 
 
 class ManufacturerSku(Base, TimestampMixin):
@@ -41,17 +34,11 @@ class ManufacturerSku(Base, TimestampMixin):
         index=True,
     )
 
-    dosage_form: Mapped[DosageFormEnum] = mapped_column(
-        SAEnum(DosageFormEnum, name="dosage_form_enum"),
-        nullable=False,
-    )
+    dosage_form: Mapped[str] = mapped_column(String(50), nullable=False)
     strength_value: Mapped[Decimal] = mapped_column(
         Numeric(12, 4), nullable=False
     )
-    strength_unit: Mapped[StrengthUnitEnum] = mapped_column(
-        SAEnum(StrengthUnitEnum, name="strength_unit_enum"),
-        nullable=False,
-    )
+    strength_unit: Mapped[str] = mapped_column(String(30), nullable=False)
 
     # ── Relationships ────────────────────────────────────────────────────────
     approval: Mapped["ManufacturerMoleculeApproval"] = relationship(  # noqa: F821
