@@ -589,6 +589,5 @@ class InspectorService:
             entity_id=entity_id,
             old_value=old_value,
             new_value=new_value,
-            ip_address=ip_address,
             logged_at=datetime.now(UTC),
         ))

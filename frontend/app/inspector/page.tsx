@@ -11,6 +11,7 @@ import {
   ArrowRight,
 } from "lucide-react"
 import { apiGet } from "@/lib/api"
+import { ExpiryStockSection } from "@/components/ExpiryStockSection"
 import { useAuthStore } from "@/store/auth"
 import type {
   AdminNodeListResponse,
@@ -137,6 +138,8 @@ export default function InspectorDashboardPage() {
           tone="rose"
         />
       </div>
+
+      <ExpiryStockSection scope="inspector" />
 
       <div className="rounded-xl border border-gray-200 bg-white p-5">
         <h2 className="text-sm font-semibold text-gray-700 uppercase tracking-wide mb-3">

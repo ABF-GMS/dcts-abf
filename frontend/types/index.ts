@@ -291,6 +291,42 @@ export interface StockLedgerRow {
   is_expired: boolean
 }
 
+export type ExpiryStockStatus = "expired" | "near_expiry"
+
+export interface ExpiryStockTotals {
+  batches: number
+  holdings: number
+  qty: number
+}
+
+export interface ExpiryStockItem {
+  ledger_id: string
+  batch_id: string
+  batch_no: string
+  drug_code: string
+  generic_name: string
+  schedule_class: ScheduleClass
+  expiry_date: string
+  days_to_expiry: number
+  status: ExpiryStockStatus
+  qty_in_hand: number
+  holder_node_id: string
+  holder_ufid: string | null
+  holder_name: string
+  holder_type: NodeType
+  holder_district: string
+}
+
+export interface ExpiryStockResponse {
+  expired: ExpiryStockTotals
+  near_expiry: ExpiryStockTotals
+  items: ExpiryStockItem[]
+  total: number
+  page: number
+  page_size: number
+  near_expiry_days: number
+}
+
 export interface CustomerSale {
   sale_id: string
   retailer_node_id: string
@@ -568,8 +604,8 @@ export interface FirmDashboard {
     distinct_batches: number
     expiring_soon_batches: number
     expired_in_hand_batches: number
-    expiring_90d_batches: number
-    expiring_90d_qty: number
+    expiring_30d_batches: number
+    expiring_30d_qty: number
     by_drug: FirmDashboardStockByDrug[]
   }
   transactions: {
@@ -926,4 +962,33 @@ export interface FlowResponse {
   districts: string[]
   cells: FlowCell[]
   filters: Record<string, string | null>
+}
+
+export interface AuditLogItem {
+  log_id: string
+  node_id: string | null
+  actor_email: string | null
+  actor_role: string | null
+  actor_name: string | null
+  action: string
+  category: string
+  result: string
+  summary: string | null
+  entity_type: string
+  entity_id: string
+  old_value: Record<string, unknown> | null
+  new_value: Record<string, unknown> | null
+  route: string | null
+  http_method: string | null
+  request_id: string | null
+  user_agent: string | null
+  event_metadata: Record<string, unknown> | null
+  logged_at: string
+}
+
+export interface AuditLogListResponse {
+  items: AuditLogItem[]
+  total: number
+  page: number
+  page_size: number
 }

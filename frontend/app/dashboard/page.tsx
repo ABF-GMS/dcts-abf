@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { useAuthStore } from "@/store/auth"
 import { apiGet } from "@/lib/api"
+import { ExpiryStockSection } from "@/components/ExpiryStockSection"
 import type {
   FirmDashboard, FirmProfile,
   NodeStatus, RecentTransaction, TxnStatus, TxnType,
@@ -280,11 +281,11 @@ function DashboardOverview({ profile }: { profile: FirmProfile }) {
           accent: "bg-violet-100 text-violet-700",
         },
         {
-          label: "Expiring stock (≤90d)",
-          value: data.stock.expiring_90d_batches,
-          sub: `${data.stock.expiring_90d_qty.toLocaleString("en-IN")} units`,
+          label: "Expiring stock (≤30d)",
+          value: data.stock.expiring_30d_batches,
+          sub: `${data.stock.expiring_30d_qty.toLocaleString("en-IN")} units`,
           Icon: CalendarClock,
-          accent: data.stock.expiring_90d_batches > 0
+          accent: data.stock.expiring_30d_batches > 0
             ? "bg-amber-100 text-amber-700"
             : "bg-slate-100 text-slate-700",
         },
@@ -315,11 +316,11 @@ function DashboardOverview({ profile }: { profile: FirmProfile }) {
           accent: "bg-slate-100 text-slate-700",
         },
         {
-          label: "Expiring stock (≤90d)",
-          value: data.stock.expiring_90d_batches,
-          sub: `${data.stock.expiring_90d_qty.toLocaleString("en-IN")} units`,
+          label: "Expiring stock (≤30d)",
+          value: data.stock.expiring_30d_batches,
+          sub: `${data.stock.expiring_30d_qty.toLocaleString("en-IN")} units`,
           Icon: CalendarClock,
-          accent: data.stock.expiring_90d_batches > 0
+          accent: data.stock.expiring_30d_batches > 0
             ? "bg-amber-100 text-amber-700"
             : "bg-slate-100 text-slate-700",
         },
@@ -458,6 +459,8 @@ function DashboardOverview({ profile }: { profile: FirmProfile }) {
           </CardContent>
         </Card>
       )}
+
+      <ExpiryStockSection scope="firm" />
 
       <Card>
         <CardHeader className="pb-3">

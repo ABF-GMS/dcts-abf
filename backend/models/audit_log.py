@@ -1,10 +1,9 @@
 from typing import Optional
 from datetime import datetime
-from sqlalchemy import String, Text, DateTime, ForeignKey, Enum as SAEnum
-from sqlalchemy.dialects.postgresql import JSONB, INET
+from sqlalchemy import String, Text, DateTime, ForeignKey
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from .base import Base
-from .enums import AuditActionEnum
 
 
 class AuditLog(Base):
@@ -26,16 +25,23 @@ class AuditLog(Base):
     log_id: Mapped[str] = mapped_column(String(36), primary_key=True)
 
     # Who performed the action — references the node (firm/inspector/admin)
-    node_id: Mapped[str] = mapped_column(
+    node_id: Mapped[Optional[str]] = mapped_column(
         String(50),
         ForeignKey("node_registry.node_id", ondelete="RESTRICT"),
-        nullable=False,
+        nullable=True,
     )
 
-    action: Mapped[AuditActionEnum] = mapped_column(
-        SAEnum(AuditActionEnum, name="audit_action_enum"),
-        nullable=False,
-    )
+    # String-based actions allow complete, descriptive coverage without a DB
+    # enum migration every time a new workflow is introduced.
+    action: Mapped[str] = mapped_column(String(50), nullable=False)
+    category: Mapped[str] = mapped_column(String(50), nullable=False, default="BUSINESS")
+    result: Mapped[str] = mapped_column(String(20), nullable=False, default="SUCCESS")
+    summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    # Actor snapshots remain useful if the node is later deleted or renamed.
+    actor_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    actor_role: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    actor_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
 
     # Which table and which row was affected
     entity_type: Mapped[str] = mapped_column(
@@ -49,9 +55,12 @@ class AuditLog(Base):
     old_value: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)  # NULL on CREATE
     new_value: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
 
-    # Request context
-    ip_address: Mapped[str] = mapped_column(INET, nullable=False)
+    # Request context. IP addresses are deliberately not retained.
+    route: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    http_method: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
+    request_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
     user_agent: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    event_metadata: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
 
     logged_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False

@@ -331,7 +331,6 @@ class FirmService:
                 "trade_name": payload.trade_name,
                 "email": str(payload.contact_email),
             },
-            ip_address=ip_address,
             logged_at=datetime.now(UTC),
         )
         self._db.add(audit)
@@ -443,7 +442,6 @@ class FirmService:
             entity_id=node.node_id,
             old_value={"status": old_status},
             new_value={"status": NodeStatusEnum.PENDING.value, "action": "reapply"},
-            ip_address=ip_address,
             logged_at=datetime.now(UTC),
         )
         self._db.add(audit)

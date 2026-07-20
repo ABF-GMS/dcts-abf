@@ -13,7 +13,8 @@ from fastapi.responses import JSONResponse
 
 from core.cognito import get_verifier
 from core.config import get_settings
-from routers import admin, admin_stocks, auth, cf_wholesaler_links, firms, geography, inspector, inventory, notifications, products
+from middleware.audit import audit_trail_middleware
+from routers import admin, admin_stocks, audit, auth, cf_wholesaler_links, firms, geography, inspector, inventory, notifications, products
 
 settings = get_settings()
 
@@ -64,6 +65,8 @@ app = FastAPI(
     redoc_url="/redoc" if settings.debug else None,
     lifespan=lifespan,
 )
+
+app.middleware("http")(audit_trail_middleware)
 
 # ── CORS ──────────────────────────────────────────────────────────────────────
 # Tighten allowed_origins to your frontend domain in production
@@ -168,6 +171,7 @@ app.include_router(inventory.router,    prefix=PREFIX)
 app.include_router(geography.public_router, prefix=PREFIX)
 app.include_router(geography.admin_router,  prefix=PREFIX)
 app.include_router(admin.router,        prefix=PREFIX)
+app.include_router(audit.router,        prefix=PREFIX)
 app.include_router(admin_stocks.router, prefix=PREFIX)
 app.include_router(notifications.router, prefix=PREFIX)
 app.include_router(cf_wholesaler_links.router, prefix=PREFIX)

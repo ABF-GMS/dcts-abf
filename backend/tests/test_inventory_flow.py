@@ -160,6 +160,91 @@ async def test_batch_register_creates_ledger(
     assert stock == 500
 
 
+async def test_expiry_stock_boundaries_and_role_scopes(
+    db,
+    manufacturer,
+    cf_agent,
+    admin,
+    inspector,
+    seed_drug,
+    fake_request,
+    monkeypatch,
+    cleanup_db,
+):
+    svc = InventoryService(db)
+    today = date.today()
+    registered = [
+        await _register_batch(svc, manufacturer, seed_drug, fake_request, qty)
+        for qty in (101, 102, 103, 104, 105)
+    ]
+    expiry_dates = (
+        today - timedelta(days=1),
+        today,
+        today + timedelta(days=30),
+        today + timedelta(days=31),
+        today - timedelta(days=2),
+    )
+    for response, expiry_date in zip(registered, expiry_dates, strict=True):
+        batch = await db.get(BatchRegistry, response.batch_id)
+        batch.expiry_date = expiry_date
+
+    zero_ledger = (await db.execute(
+        select(StockLedger).where(
+            StockLedger.node_id == manufacturer.node_id,
+            StockLedger.batch_id == registered[4].batch_id,
+        )
+    )).scalar_one()
+    zero_ledger.qty_in_hand = 0
+    db.add(StockLedger(
+        ledger_id=str(ulid.new()),
+        node_id=cf_agent.node_id,
+        batch_id=registered[0].batch_id,
+        drug_code=seed_drug.drug_code,
+        qty_in_hand=7,
+        last_txn_id=None,
+        last_updated=datetime.now(UTC),
+    ))
+    await db.commit()
+
+    firm_expired = await svc.get_expiry_stock(
+        manufacturer, status_filter="expired", page=1, page_size=10
+    )
+    assert firm_expired.expired.batches == 1
+    assert firm_expired.expired.holdings == 1
+    assert firm_expired.expired.qty == 101
+    assert [item.days_to_expiry for item in firm_expired.items] == [-1]
+
+    firm_near = await svc.get_expiry_stock(
+        manufacturer, status_filter="near_expiry", page=1, page_size=10
+    )
+    assert firm_near.near_expiry.batches == 2
+    assert firm_near.near_expiry.qty == 205
+    assert [item.days_to_expiry for item in firm_near.items] == [0, 30]
+
+    admin_expired = await svc.get_expiry_stock(
+        admin, status_filter="expired", page=1, page_size=10
+    )
+    assert admin_expired.expired.batches == 1
+    assert admin_expired.expired.holdings == 2
+    assert admin_expired.expired.qty == 108
+
+    async def inspector_districts(_db, _node_id):
+        return [manufacturer.district_id]
+
+    monkeypatch.setattr(
+        "services.inspector_districts.get_inspector_district_ids",
+        inspector_districts,
+    )
+    inspector_expired = await svc.get_expiry_stock(
+        inspector, status_filter="expired", page=1, page_size=10
+    )
+    assert inspector_expired.expired == admin_expired.expired
+    assert {item.holder_node_id for item in inspector_expired.items} == {
+        manufacturer.node_id,
+        cf_agent.node_id,
+    }
+
+
 async def test_duplicate_batch_no_blocked(
     db, manufacturer, seed_drug, fake_request, cleanup_db
 ):

@@ -332,8 +332,8 @@ async def my_dashboard(
     if node.license_validity:
         days_to_expiry = (node.license_validity - today).days
 
-    # ── Expiring stock within 90 days (batches + units) ──
-    expiring_90d_row = (await db.execute(
+    # ── Expiring stock within 30 days (batches + units) ──
+    expiring_30d_row = (await db.execute(
         select(
             func.count().label("batches"),
             func.coalesce(func.sum(StockLedger.qty_in_hand), 0).label("qty"),
@@ -344,11 +344,11 @@ async def my_dashboard(
             StockLedger.node_id == node.node_id,
             StockLedger.qty_in_hand > 0,
             BatchRegistry.expiry_date >= today,
-            BatchRegistry.expiry_date <= today + timedelta(days=90),
+            BatchRegistry.expiry_date <= today + timedelta(days=EXPIRY_WARN_DAYS),
         )
     )).one()
-    expiring_90d_batches = int(expiring_90d_row.batches)
-    expiring_90d_qty = int(expiring_90d_row.qty or 0)
+    expiring_30d_batches = int(expiring_30d_row.batches)
+    expiring_30d_qty = int(expiring_30d_row.qty or 0)
 
     # ── Outbound / inbound qty (7d vs prev 7d), CONFIRMED only ──
     async def _txn_qty(direction: str, since: datetime, until: datetime | None = None) -> int:
@@ -427,8 +427,8 @@ async def my_dashboard(
             "distinct_batches": int(distinct_batches),
             "expiring_soon_batches": int(expiring_soon),
             "expired_in_hand_batches": int(expired_in_hand),
-            "expiring_90d_batches": expiring_90d_batches,
-            "expiring_90d_qty": expiring_90d_qty,
+            "expiring_30d_batches": expiring_30d_batches,
+            "expiring_30d_qty": expiring_30d_qty,
             "by_drug": [
                 {
                     "drug_code": r.drug_code,
@@ -649,6 +649,7 @@ async def get_document_upload_url(body: PresignedUrlRequest):
 )
 async def get_document_view_url(
     key: str,
+    request: Request,
     node: NodeRegistry = Depends(get_current_node),
     db: AsyncSession = Depends(get_db),
 ):
@@ -685,6 +686,12 @@ async def get_document_view_url(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail={"code": "VIEW_URL_ERROR", "message": str(exc)},
         ) from exc
+    from services.audit_service import add_audit_log
+    add_audit_log(
+        db, action="DOCUMENT_VIEW", category="DOCUMENT_ACCESS",
+        entity_type="document", entity_id=key, actor=node,
+        summary="Viewed own firm document", request=request,
+    )
     return ApiResponse.ok({"url": view_url, "expires_in": 300})
 
 

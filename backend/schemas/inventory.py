@@ -8,7 +8,7 @@ Pydantic schemas for the inventory flow:
   • Transaction listing
 """
 from datetime import date, datetime
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -263,6 +263,40 @@ class StockLedgerEntry(BaseModel):
     is_expired: bool
 
     model_config = {"from_attributes": True}
+
+
+class ExpiryStockTotals(BaseModel):
+    batches: int
+    holdings: int
+    qty: int
+
+
+class ExpiryStockItem(BaseModel):
+    ledger_id: str
+    batch_id: str
+    batch_no: str
+    drug_code: str
+    generic_name: str
+    schedule_class: ScheduleClassEnum
+    expiry_date: date
+    days_to_expiry: int
+    status: Literal["expired", "near_expiry"]
+    qty_in_hand: int
+    holder_node_id: str
+    holder_ufid: Optional[str]
+    holder_name: str
+    holder_type: NodeTypeEnum
+    holder_district: str
+
+
+class ExpiryStockResponse(BaseModel):
+    expired: ExpiryStockTotals
+    near_expiry: ExpiryStockTotals
+    items: list[ExpiryStockItem]
+    total: int
+    page: int
+    page_size: int
+    near_expiry_days: int
 
 
 # ── Firm lookup (used by autocomplete on dispatch / return forms) ────────────

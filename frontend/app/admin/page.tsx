@@ -15,8 +15,9 @@ import {
   UserPlus,
 } from "lucide-react"
 import { apiGet } from "@/lib/api"
+import { ExpiryStockSection } from "@/components/ExpiryStockSection"
 import type {
-  AdminDashboard, AdminAlerts, AdminEnrolledStats,
+  AdminDashboard, AdminAlerts, AdminEnrolledStats, AdminOnboardingStat,
   FirmListItem, FirmListResponse,
   RecentTransaction, TxnStatus, TxnType,
   AdminSearchResponse,
@@ -334,7 +335,7 @@ function ComplianceWatchCard({ alerts }: { alerts: AdminAlerts | undefined }) {
     },
     {
       icon: AlertTriangle,
-      label: "Batches expiring in 90 days",
+      label: "Batches expiring within 30 days",
       count: alerts.expiring_soon_batches,
       tone: "warn",
     },
@@ -496,7 +497,7 @@ function OnboardingCard({ enrolled }: { enrolled: AdminEnrolledStats | undefined
   )
 }
 
-function OnboardingRow({ label, stat, color }: { label: string; stat: any; color: string }) {
+function OnboardingRow({ label, stat, color }: { label: string; stat?: AdminOnboardingStat; color: string }) {
   const approved = stat?.approved ?? 0
   const total = stat?.total ?? 0
   const pct = total > 0 ? Math.round((approved / total) * 100) : 0
@@ -901,6 +902,8 @@ export default function AdminDashboardPage() {
       <div className="grid grid-cols-1 gap-4">
         <ComplianceWatchCard alerts={data?.alerts} />
       </div>
+
+      <ExpiryStockSection scope="admin" />
 
       {/* ── Firm Mix + Onboarding ────────────────────────────────────────── */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

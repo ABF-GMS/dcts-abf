@@ -471,7 +471,9 @@ async def delete_formulation(
 )
 async def get_document_view_url(
     key: str,
+    request: Request,
     inspector: NodeRegistry = _inspector_dep,
+    db: AsyncSession = Depends(get_db),
 ):
     s3 = get_s3_service()
     try:
@@ -481,6 +483,12 @@ async def get_document_view_url(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail={"code": "VIEW_URL_ERROR", "message": str(exc)},
         ) from exc
+    from services.audit_service import add_audit_log
+    add_audit_log(
+        db, action="DOCUMENT_VIEW", category="DOCUMENT_ACCESS",
+        entity_type="document", entity_id=key, actor=inspector,
+        summary="Inspector viewed a firm document", request=request,
+    )
     return ApiResponse.ok({"url": view_url, "expires_in": 300})
 
 

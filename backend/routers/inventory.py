@@ -47,6 +47,7 @@ from schemas.inventory import (
     DestructionRequestCreate,
     DestructionRequestResponse,
     DestructionReviewRequest,
+    ExpiryStockResponse,
     FirmLookupResponse,
     OutwardDispatchRequest,
     RejectRequest,
@@ -310,6 +311,33 @@ async def get_stock(
 ):
     svc = InventoryService(db)
     result = await svc.get_stock_ledger(node, target_node_id=target_node_id)
+    return ApiResponse.ok(result)
+
+
+@router.get(
+    "/expiry-stock",
+    response_model=ApiResponse[ExpiryStockResponse],
+    summary="Role-scoped expired and T-30 stock holdings",
+)
+async def get_expiry_stock(
+    status_filter: str = Query(default="expired", alias="status", pattern="^(expired|near_expiry)$"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=10, ge=1, le=100),
+    drug_code: str | None = Query(default=None),
+    district: str | None = Query(default=None),
+    node_type: NodeTypeEnum | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+    node: NodeRegistry = Depends(get_current_node),
+):
+    result = await InventoryService(db).get_expiry_stock(
+        node,
+        status_filter=status_filter,
+        page=page,
+        page_size=page_size,
+        drug_code=drug_code,
+        district=district,
+        node_type=node_type,
+    )
     return ApiResponse.ok(result)
 
 

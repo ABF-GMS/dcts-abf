@@ -66,7 +66,7 @@ logger = logging.getLogger(__name__)
 
 _admin_dep = Depends(require_roles(NodeTypeEnum.ADMIN))
 
-EXPIRY_DAYS_WARNING = 90
+EXPIRY_DAYS_WARNING = 30
 LICENSE_EXPIRY_WARN_DAYS = 30
 ANOMALY_WINDOW_HOURS = 24
 IST = ZoneInfo("Asia/Kolkata")
@@ -808,7 +808,6 @@ async def update_node(
         db.add(row)
     await db.flush()
 
-    ip = request.client.host if request.client else "unknown"
     db.add(AuditLog(
         log_id=str(__import__("ulid").new()),
         node_id=admin.node_id,
@@ -817,7 +816,6 @@ async def update_node(
         entity_id=node_id,
         old_value=None,
         new_value={"action": "admin_edit"},
-        ip_address=ip,
         logged_at=datetime.now(UTC),
     ))
     await db.commit()
@@ -1091,7 +1089,9 @@ async def admin_node_activity(
 )
 async def admin_document_view_url(
     key: str,
+    request: Request,
     admin: NodeRegistry = _admin_dep,
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Mirror of `/v1/inspector/documents/view`. Demo-stub keys
@@ -1107,6 +1107,12 @@ async def admin_document_view_url(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail={"code": "VIEW_URL_ERROR", "message": str(exc)},
         ) from exc
+    from services.audit_service import add_audit_log
+    add_audit_log(
+        db, action="DOCUMENT_VIEW", category="DOCUMENT_ACCESS",
+        entity_type="document", entity_id=key, actor=admin,
+        summary="Admin viewed a firm document", request=request,
+    )
     return ApiResponse.ok({"url": view_url, "expires_in": 300})
 
 
@@ -1476,7 +1482,6 @@ async def admin_create_inspector(
     node.cognito_sub = cognito_sub
     db.add(node)
 
-    ip = request.client.host if request.client else "unknown"
     db.add(AuditLog(
         log_id=str(_ulid.new()),
         node_id=admin.node_id,
@@ -1492,7 +1497,6 @@ async def admin_create_inspector(
             "district": district.name,
             "created_by": "admin",
         },
-        ip_address=ip,
         logged_at=now,
     ))
     await db.commit()

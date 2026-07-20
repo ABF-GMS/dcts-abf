@@ -173,6 +173,16 @@ async def manufacturer(db: AsyncSession) -> NodeRegistry:
 
 
 @pytest_asyncio.fixture
+async def admin(db: AsyncSession) -> NodeRegistry:
+    return await _persist_firm(db, NodeTypeEnum.ADMIN, "admin")
+
+
+@pytest_asyncio.fixture
+async def inspector(db: AsyncSession) -> NodeRegistry:
+    return await _persist_firm(db, NodeTypeEnum.INSPECTOR, "inspector")
+
+
+@pytest_asyncio.fixture
 async def cf_agent(db: AsyncSession) -> NodeRegistry:
     return await _persist_firm(db, NodeTypeEnum.CF_AGENT, "cnf")
 

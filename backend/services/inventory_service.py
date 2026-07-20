@@ -17,7 +17,7 @@ Locking discipline (the single most important rule in this file):
     order: ascending (node_id, batch_id) tuple.
 """
 import logging
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Iterable, Optional
 
 import ulid
@@ -60,6 +60,9 @@ from schemas.inventory import (
     CustomerSaleResponse,
     DestructionRequestCreate,
     DestructionRequestResponse,
+    ExpiryStockItem,
+    ExpiryStockResponse,
+    ExpiryStockTotals,
     OutwardDispatchRequest,
     RejectRequest,
     ReturnInitiateRequest,
@@ -68,6 +71,7 @@ from schemas.inventory import (
 )
 
 logger = logging.getLogger(__name__)
+NEAR_EXPIRY_DAYS = 30
 
 
 # ── Errors ───────────────────────────────────────────────────────────────────
@@ -258,7 +262,6 @@ class InventoryService:
                 "mfg_date": payload.mfg_date.isoformat(),
                 "expiry_date": payload.expiry_date.isoformat(),
             },
-            ip_address=_client_ip(request),
             user_agent=request.headers.get("user-agent") if request else None,
             logged_at=now,
         ))
@@ -561,7 +564,6 @@ class InventoryService:
                 "customer_name": payload.customer_name,
                 "invoice_no": payload.invoice_no,
             },
-            ip_address=ip,
             user_agent=user_agent,
             logged_at=now,
         ))
@@ -857,6 +859,128 @@ class InventoryService:
             for led, batch, drug in rows
         ]
 
+    async def get_expiry_stock(
+        self,
+        node: NodeRegistry,
+        *,
+        status_filter: str,
+        page: int,
+        page_size: int,
+        drug_code: str | None = None,
+        district: str | None = None,
+        node_type: NodeTypeEnum | None = None,
+    ) -> ExpiryStockResponse:
+        """Return expired/T-30 stock with role-based visibility."""
+        today = date.today()
+        near_limit = today + timedelta(days=NEAR_EXPIRY_DAYS)
+        privileged = node.node_type in (NodeTypeEnum.ADMIN, NodeTypeEnum.INSPECTOR)
+        if not privileged and (district or node_type):
+            raise _bad(
+                "ROLE_FORBIDDEN",
+                "Firm users cannot filter stock belonging to other firms",
+                http=status.HTTP_403_FORBIDDEN,
+            )
+
+        scope = [StockLedger.qty_in_hand > 0]
+        if node.node_type == NodeTypeEnum.INSPECTOR:
+            from services.inspector_districts import get_inspector_district_ids
+
+            covered = await get_inspector_district_ids(self._db, node.node_id)
+            if not covered:
+                empty = ExpiryStockTotals(batches=0, holdings=0, qty=0)
+                return ExpiryStockResponse(
+                    expired=empty,
+                    near_expiry=empty,
+                    items=[],
+                    total=0,
+                    page=page,
+                    page_size=page_size,
+                    near_expiry_days=NEAR_EXPIRY_DAYS,
+                )
+            scope.append(NodeRegistry.district_id.in_(covered))
+        elif node.node_type != NodeTypeEnum.ADMIN:
+            scope.append(StockLedger.node_id == node.node_id)
+
+        if drug_code:
+            scope.append(StockLedger.drug_code == drug_code)
+        if district:
+            scope.append(NodeRegistry.district == district)
+        if node_type:
+            scope.append(NodeRegistry.node_type == node_type)
+
+        expired_clause = BatchRegistry.expiry_date < today
+        near_clause = and_(
+            BatchRegistry.expiry_date >= today,
+            BatchRegistry.expiry_date <= near_limit,
+        )
+
+        def joined(statement):
+            return (
+                statement
+                .select_from(StockLedger)
+                .join(BatchRegistry, BatchRegistry.batch_id == StockLedger.batch_id)
+                .join(ProductMaster, ProductMaster.drug_code == StockLedger.drug_code)
+                .join(NodeRegistry, NodeRegistry.node_id == StockLedger.node_id)
+                .where(*scope)
+            )
+
+        async def totals(expiry_clause) -> ExpiryStockTotals:
+            row = (await self._db.execute(joined(select(
+                func.count(func.distinct(StockLedger.batch_id)).label("batches"),
+                func.count().label("holdings"),
+                func.coalesce(func.sum(StockLedger.qty_in_hand), 0).label("qty"),
+            )).where(expiry_clause))).one()
+            return ExpiryStockTotals(
+                batches=int(row.batches),
+                holdings=int(row.holdings),
+                qty=int(row.qty or 0),
+            )
+
+        expired_totals = await totals(expired_clause)
+        near_totals = await totals(near_clause)
+        selected_clause = expired_clause if status_filter == "expired" else near_clause
+
+        total = int((await self._db.execute(
+            joined(select(func.count())).where(selected_clause)
+        )).scalar_one())
+        rows = (await self._db.execute(
+            joined(select(StockLedger, BatchRegistry, ProductMaster, NodeRegistry))
+            .where(selected_clause)
+            .order_by(BatchRegistry.expiry_date.asc(), ProductMaster.generic_name.asc())
+            .limit(page_size)
+            .offset((page - 1) * page_size)
+        )).all()
+
+        items = [
+            ExpiryStockItem(
+                ledger_id=ledger.ledger_id,
+                batch_id=batch.batch_id,
+                batch_no=batch.batch_no,
+                drug_code=product.drug_code,
+                generic_name=product.generic_name,
+                schedule_class=product.schedule_class,
+                expiry_date=batch.expiry_date,
+                days_to_expiry=(batch.expiry_date - today).days,
+                status="expired" if batch.expiry_date < today else "near_expiry",
+                qty_in_hand=ledger.qty_in_hand,
+                holder_node_id=holder.node_id,
+                holder_ufid=holder.ufid,
+                holder_name=holder.trade_name,
+                holder_type=holder.node_type,
+                holder_district=holder.district,
+            )
+            for ledger, batch, product, holder in rows
+        ]
+        return ExpiryStockResponse(
+            expired=expired_totals,
+            near_expiry=near_totals,
+            items=items,
+            total=total,
+            page=page,
+            page_size=page_size,
+            near_expiry_days=NEAR_EXPIRY_DAYS,
+        )
+
     # ── Internal: shared two-phase write path ───────────────────────────
 
     async def _create_transit_txn(
@@ -964,7 +1088,6 @@ class InventoryService:
                 "invoice_no": invoice_no,
                 "status": TxnStatusEnum.INITIATED.value,
             },
-            ip_address=ip,
             user_agent=user_agent,
             logged_at=now,
         ))
@@ -1148,7 +1271,6 @@ class InventoryService:
                 "status": new_status.value,
                 "reason_code": reason_code.value if reason_code else None,
             },
-            ip_address=ip,
             user_agent=request.headers.get("user-agent") if request else None,
             logged_at=now,
         ))

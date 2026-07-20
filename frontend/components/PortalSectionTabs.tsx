@@ -7,6 +7,7 @@ import { SectionTabs, type SectionTab } from "@/components/SectionTabs"
 const adminMonitoringTabs: SectionTab[] = [
   { href: "/admin/insights", label: "Insights" },
   { href: "/admin/transactions", label: "Transactions" },
+  { href: "/admin/audit-trail", label: "Audit Trail" },
 ]
 
 const adminStockTabs: SectionTab[] = [

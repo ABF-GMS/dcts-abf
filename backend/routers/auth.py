@@ -12,7 +12,12 @@ import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.database import get_db
+from core.deps import get_current_node
+from models.node_registry import NodeRegistry
 from schemas.auth import (
     ChangePasswordRequest,
     ConfirmEmailRequest,
@@ -38,7 +43,12 @@ _bearer = HTTPBearer(auto_error=False)
     summary="Sign in",
     description="Authenticate with email and password. Returns Cognito JWT tokens.",
 )
-async def sign_in(body: SignInRequest, request: Request):
+async def sign_in(
+    body: SignInRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    request.state.audit_actor_email = str(body.email)
     cognito = get_cognito_service()
     try:
         result = cognito.initiate_auth(
@@ -57,6 +67,12 @@ async def sign_in(body: SignInRequest, request: Request):
             detail={"code": "AUTH_SERVICE_ERROR", "message": str(exc)},
         ) from exc
 
+    node = (await db.execute(
+        select(NodeRegistry).where(NodeRegistry.contact_email.ilike(str(body.email)))
+    )).scalar_one_or_none()
+    if node is not None:
+        request.state.node = node
+
     return ApiResponse.ok(
         SignInResponse(
             access_token=result["AccessToken"],
@@ -65,6 +81,18 @@ async def sign_in(body: SignInRequest, request: Request):
             expires_in=result["ExpiresIn"],
         )
     )
+
+
+@router.post(
+    "/logout",
+    response_model=ApiResponse[dict],
+    summary="Record sign out",
+)
+async def sign_out(
+    request: Request,
+    node: NodeRegistry = Depends(get_current_node),
+):
+    return ApiResponse.ok({"message": "Signed out"})
 
 
 @router.post(

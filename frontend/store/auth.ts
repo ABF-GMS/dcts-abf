@@ -1,7 +1,7 @@
 import { create } from "zustand"
 import { persist } from "zustand/middleware"
 import type { FirmProfile, AuthTokens } from "@/types"
-import { apiGet, apiPost } from "@/lib/api"
+import { api, apiGet, apiPost } from "@/lib/api"
 
 interface AuthState {
   accessToken: string | null
@@ -44,6 +44,12 @@ export const useAuthStore = create<AuthState>()(
       },
 
       signOut: () => {
+        const token = localStorage.getItem("access_token")
+        if (token) {
+          void api.post("/v1/auth/logout", undefined, {
+            headers: { Authorization: `Bearer ${token}` },
+          }).catch(() => undefined)
+        }
         localStorage.removeItem("access_token")
         document.cookie = "access_token=; path=/; max-age=0"
         document.cookie = "node_type=; path=/; max-age=0"
