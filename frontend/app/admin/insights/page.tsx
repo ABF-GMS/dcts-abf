@@ -7,6 +7,7 @@ import {
 } from "recharts"
 import { Activity, Download, LineChart as LineChartIcon, Network } from "lucide-react"
 import { apiGet } from "@/lib/api"
+import { AdminMonitoringTabs } from "@/components/PortalSectionTabs"
 import type {
   Formulation, FormulationListResponse,
   FlowResponse, ScheduleClass, TrendMetric, TrendResponse,
@@ -135,6 +136,7 @@ export default function AdminInsightsPage() {
 
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-5">
+      <AdminMonitoringTabs />
       <header>
         <h1 className="text-xl font-bold text-gray-900 flex items-center gap-2">
           <LineChartIcon className="h-5 w-5 text-violet-600" />

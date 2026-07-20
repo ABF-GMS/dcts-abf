@@ -17,6 +17,7 @@ import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
 import { apiGet, apiDelete, apiPatch, apiPut } from "@/lib/api"
+import { AdminRegistryTabs } from "@/components/PortalSectionTabs"
 import { INDIAN_STATES, DEFAULT_STATE } from "@/lib/states"
 import type { FirmListItem, AdminNodeListResponse, NodeStatus, NodeType } from "@/types"
 
@@ -834,6 +835,7 @@ export default function AdminNodesPage() {
 
   return (
     <div className="p-6 space-y-4 max-w-[1400px] mx-auto">
+      <AdminRegistryTabs />
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>

@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { ShieldCheck, Plus, Trash2, Pencil, Copy, X, MapPin } from "lucide-react"
 import { toast } from "sonner"
 import { apiGet, apiPost, apiPatch, apiPut, apiDelete } from "@/lib/api"
+import { AdminRegistryTabs } from "@/components/PortalSectionTabs"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -78,6 +79,9 @@ export default function AdminInspectorsPage() {
 
   return (
     <div className="px-6 py-6 max-w-6xl mx-auto">
+      <div className="mb-6">
+        <AdminRegistryTabs />
+      </div>
       <div className="flex items-start justify-between mb-6">
         <div className="flex items-center gap-3">
           <div className="h-10 w-10 rounded-lg bg-violet-600 flex items-center justify-center">

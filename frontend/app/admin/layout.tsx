@@ -8,21 +8,14 @@ import {
   LayoutDashboard,
   Users,
   Pill,
-  Trash2,
-  MapPin,
   KeyRound,
   LogOut,
   ChevronLeft,
   ChevronRight,
-  FileBadge,
   Boxes,
-  Factory,
-  FlaskConical,
   FileCheck2,
-  ShieldCheck,
   LineChart,
-  ArrowLeftRight,
-  ArrowUpFromLine,
+  type LucideIcon,
 } from "lucide-react"
 import { useAuthStore } from "@/store/auth"
 import { Button } from "@/components/ui/button"
@@ -90,21 +83,44 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   // Admin (state-wide) nav. Inspector-only review queues
   // (firms-in-district, license renewals, molecule approvals,
   // destruction) now live under /inspector/* with their own layout.
-  const navItems = [
+  const navItems: Array<{
+    href: string
+    label: string
+    icon: LucideIcon
+    exact?: boolean
+    activeHrefs?: string[]
+  }> = [
     { href: "/admin", label: "Dashboard", icon: LayoutDashboard, exact: true },
-    { href: "/admin/insights", label: "Insights", icon: LineChart },
-    { href: "/admin/transactions", label: "Transactions", icon: ArrowLeftRight },
-    { href: "/admin/stocks/districts", label: "District Stocks", icon: Boxes },
-    { href: "/admin/stocks/manufacturers", label: "Manufacturer Stocks", icon: Factory },
-    { href: "/admin/stocks/alerts", label: "Excess Stock", icon: ArrowUpFromLine },
-    { href: "/admin/nodes", label: "All Firms", icon: Users },
-    { href: "/admin/inspectors", label: "Inspectors", icon: ShieldCheck },
-    { href: "/admin/formulations", label: "Formulation Master", icon: Pill },
-    { href: "/admin/molecule-approvals", label: "Molecule Approvals", icon: FlaskConical },
-    { href: "/admin/drug-authorizations", label: "Drug Authorizations", icon: FileCheck2 },
-    { href: "/admin/geography", label: "Geography Master", icon: MapPin },
-    { href: "/admin/license-renewals", label: "License Renewals", icon: FileBadge },
-    { href: "/admin/destruction", label: "Destruction", icon: Trash2 },
+    {
+      href: "/admin/insights",
+      label: "Monitoring",
+      icon: LineChart,
+      activeHrefs: ["/admin/insights", "/admin/transactions"],
+    },
+    { href: "/admin/stocks/districts", label: "Stocks", icon: Boxes, activeHrefs: ["/admin/stocks"] },
+    {
+      href: "/admin/nodes",
+      label: "Registry",
+      icon: Users,
+      activeHrefs: ["/admin/nodes", "/admin/firms", "/admin/inspectors"],
+    },
+    {
+      href: "/admin/molecule-approvals",
+      label: "Approvals",
+      icon: FileCheck2,
+      activeHrefs: [
+        "/admin/molecule-approvals",
+        "/admin/drug-authorizations",
+        "/admin/license-renewals",
+        "/admin/destruction",
+      ],
+    },
+    {
+      href: "/admin/formulations",
+      label: "Masters",
+      icon: Pill,
+      activeHrefs: ["/admin/formulations", "/admin/geography"],
+    },
   ]
 
   return (
@@ -131,10 +147,12 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         </div>
 
         <nav className="flex-1 px-2 py-4 space-y-0.5">
-          {navItems.map(({ href, label, icon: Icon, exact }) => {
+          {navItems.map(({ href, label, icon: Icon, exact, activeHrefs }) => {
             const active = exact
               ? pathname === href
-              : pathname === href || pathname.startsWith(href + "/")
+              : activeHrefs
+                ? activeHrefs.some((item) => pathname === item || pathname.startsWith(item + "/"))
+                : pathname === href || pathname.startsWith(href + "/")
             return (
               <Link
                 key={href}

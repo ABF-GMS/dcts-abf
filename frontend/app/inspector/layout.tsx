@@ -7,16 +7,13 @@ import {
   ShieldCheck,
   LayoutDashboard,
   Users,
-  UserPlus,
-  FileBadge,
-  FlaskConical,
   FileCheck2,
-  Trash2,
   ArrowLeftRight,
   KeyRound,
   LogOut,
   ChevronLeft,
   ChevronRight,
+  type LucideIcon,
 } from "lucide-react"
 import { useAuthStore } from "@/store/auth"
 import { Button } from "@/components/ui/button"
@@ -81,15 +78,27 @@ export default function InspectorLayout({ children }: { children: React.ReactNod
     router.push("/sign-in")
   }
 
-  const navItems = [
+  const navItems: Array<{
+    href: string
+    label: string
+    icon: LucideIcon
+    exact?: boolean
+    activeHrefs?: string[]
+  }> = [
     { href: "/inspector", label: "Dashboard", icon: LayoutDashboard, exact: true },
-    { href: "/inspector/firms", label: "Firms in District", icon: Users },
-    { href: "/inspector/firms/register", label: "Register Firm", icon: UserPlus },
-    { href: "/inspector/license-renewals", label: "License Renewals", icon: FileBadge },
-    { href: "/inspector/molecule-approvals", label: "Molecule Approvals", icon: FlaskConical },
-    { href: "/inspector/drug-authorizations", label: "Drug Authorizations", icon: FileCheck2 },
+    { href: "/inspector/firms", label: "Firms", icon: Users, activeHrefs: ["/inspector/firms"] },
+    {
+      href: "/inspector/license-renewals",
+      label: "Review Queues",
+      icon: FileCheck2,
+      activeHrefs: [
+        "/inspector/license-renewals",
+        "/inspector/molecule-approvals",
+        "/inspector/drug-authorizations",
+        "/inspector/destruction",
+      ],
+    },
     { href: "/inspector/transactions", label: "Transactions", icon: ArrowLeftRight },
-    { href: "/inspector/destruction", label: "Destruction", icon: Trash2 },
   ]
 
   return (
@@ -118,10 +127,12 @@ export default function InspectorLayout({ children }: { children: React.ReactNod
         </div>
 
         <nav className="flex-1 px-2 py-4 space-y-0.5">
-          {navItems.map(({ href, label, icon: Icon, exact }) => {
+          {navItems.map(({ href, label, icon: Icon, exact, activeHrefs }) => {
             const active = exact
               ? pathname === href
-              : pathname === href || pathname.startsWith(href + "/")
+              : activeHrefs
+                ? activeHrefs.some((item) => pathname === item || pathname.startsWith(item + "/"))
+                : pathname === href || pathname.startsWith(href + "/")
             return (
               <Link
                 key={href}

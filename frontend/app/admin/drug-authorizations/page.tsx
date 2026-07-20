@@ -8,6 +8,7 @@ import { apiGet, apiPatch } from "@/lib/api"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Textarea } from "@/components/ui/textarea"
+import { ComplianceReviewTabs } from "@/components/PortalSectionTabs"
 import type {
   DrugAuthorization,
   DrugAuthorizationListResponse,
@@ -75,6 +76,9 @@ export default function DrugAuthorizationsReviewPage() {
 
   return (
     <div className="px-6 py-6 max-w-6xl mx-auto">
+      <div className="mb-6">
+        <ComplianceReviewTabs />
+      </div>
       <div className="flex items-center gap-3 mb-6">
         <div className="h-10 w-10 rounded-lg bg-violet-600 flex items-center justify-center">
           <FileCheck2 className="h-5 w-5 text-white" />

@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
 import { api, apiGet, apiPost } from "@/lib/api"
+import { AdminMasterTabs } from "@/components/PortalSectionTabs"
 import type { DistrictListResponse, GeographyDistrict } from "@/types"
 
 function fmtDate(iso: string): string {
@@ -157,6 +158,7 @@ export default function AdminGeographyPage() {
 
   return (
     <div className="max-w-5xl mx-auto px-6 py-8 space-y-6">
+      <AdminMasterTabs />
       {(showAdd || editTarget) && (
         <DistrictModal
           initial={editTarget ?? undefined}

@@ -9,6 +9,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
+import { AdminMonitoringTabs } from "@/components/PortalSectionTabs"
 import { apiGet } from "@/lib/api"
 import type { AdminTransactionsResponse, TxnStatus, TxnType } from "@/types"
 
@@ -93,6 +94,7 @@ export default function AdminTransactionsPage() {
 
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-6">
+      <AdminMonitoringTabs />
       <div className="flex items-start justify-between">
         <div>
           <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2">

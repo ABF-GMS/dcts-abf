@@ -10,6 +10,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { ComplianceReviewTabs } from "@/components/PortalSectionTabs"
 import { api, apiGet } from "@/lib/api"
 import { useAuthStore } from "@/store/auth"
 import type {
@@ -179,6 +180,7 @@ export default function AdminLicenseRenewalsPage() {
 
   return (
     <div className="max-w-6xl mx-auto px-6 py-8 space-y-6">
+      <ComplianceReviewTabs />
       {modal && (
         <ReviewModal
           renewal={modal.renewal}
