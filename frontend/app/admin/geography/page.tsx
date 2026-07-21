@@ -1,6 +1,7 @@
 "use client"
 
 import { useMemo, useState } from "react"
+import { useLocale, useTranslations } from "next-intl"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import {
@@ -14,8 +15,8 @@ import { api, apiGet, apiPost } from "@/lib/api"
 import { AdminMasterTabs } from "@/components/PortalSectionTabs"
 import type { DistrictListResponse, GeographyDistrict } from "@/types"
 
-function fmtDate(iso: string): string {
-  return new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })
+function fmtDate(iso: string, locale: string): string {
+  return new Date(iso).toLocaleDateString(locale === "pa" ? "pa-IN" : "en-IN", { day: "numeric", month: "short", year: "numeric" })
 }
 
 function DistrictModal({
@@ -25,6 +26,8 @@ function DistrictModal({
   initial?: GeographyDistrict
   onClose: () => void
 }) {
+  const t = useTranslations("geography")
+  const tCommon = useTranslations("common")
   const queryClient = useQueryClient()
   const isEdit = !!initial
   const [name, setName] = useState(initial?.name ?? "")
@@ -38,7 +41,7 @@ function DistrictModal({
       return apiPost("/v1/admin/geography/districts", { name, state })
     },
     onSuccess: () => {
-      toast.success(isEdit ? "District renamed" : "District added")
+      toast.success(isEdit ? t("renamedMessage") : t("addedMessage"))
       queryClient.invalidateQueries({ queryKey: ["admin-geography"] })
       onClose()
     },
@@ -48,37 +51,37 @@ function DistrictModal({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4">
       <div className="bg-white rounded-xl shadow-xl w-full max-w-sm p-6 space-y-4">
-        <p className="font-semibold">{isEdit ? "Rename district" : "Add district"}</p>
+        <p className="font-semibold">{isEdit ? t("rename") : t("add")}</p>
 
         <div className="space-y-3">
           <div className="space-y-1">
-            <label className="text-xs font-medium">State</label>
+            <label className="text-xs font-medium">{t("state")}</label>
             <Input
               value={state}
               onChange={(e) => setState(e.target.value)}
               disabled={isEdit}
-              placeholder="Punjab"
+              placeholder={t("statePlaceholder")}
             />
           </div>
           <div className="space-y-1">
-            <label className="text-xs font-medium">District name *</label>
+            <label className="text-xs font-medium">{t("districtName")}</label>
             <Input
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Amritsar"
+              placeholder={t("districtPlaceholder")}
               autoFocus
             />
           </div>
         </div>
 
         <div className="flex gap-2 justify-end">
-          <Button variant="outline" onClick={onClose} disabled={mut.isPending}>Cancel</Button>
+          <Button variant="outline" onClick={onClose} disabled={mut.isPending}>{tCommon("cancel")}</Button>
           <Button
             onClick={() => mut.mutate()}
             disabled={mut.isPending || !name.trim() || !state.trim()}
           >
             {mut.isPending && <RefreshCw className="mr-2 h-3 w-3 animate-spin" />}
-            {isEdit ? "Save" : "Add"}
+            {isEdit ? tCommon("save") : t("add")}
           </Button>
         </div>
       </div>
@@ -93,11 +96,13 @@ function ConfirmDelete({
   district: GeographyDistrict
   onClose: () => void
 }) {
+  const t = useTranslations("geography")
+  const tCommon = useTranslations("common")
   const queryClient = useQueryClient()
   const mut = useMutation({
     mutationFn: () => api.delete(`/v1/admin/geography/districts/${district.district_id}`),
     onSuccess: () => {
-      toast.success(`Removed ${district.name}`)
+      toast.success(t("removedMessage", { name: district.name }))
       queryClient.invalidateQueries({ queryKey: ["admin-geography"] })
       onClose()
     },
@@ -108,17 +113,16 @@ function ConfirmDelete({
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4">
       <div className="bg-white rounded-xl shadow-xl w-full max-w-sm p-6 space-y-4">
         <div>
-          <p className="font-semibold">Delete {district.name}?</p>
+          <p className="font-semibold">{t("deleteTitle", { name: district.name })}</p>
           <p className="text-sm text-muted-foreground mt-1">
-            Firms already registered in this district will keep their value, but no new
-            registrations will be allowed here. Prefer deactivating if you might re-enable later.
+            {t("deleteDescription")}
           </p>
         </div>
         <div className="flex gap-2 justify-end">
-          <Button variant="outline" onClick={onClose} disabled={mut.isPending}>Cancel</Button>
+          <Button variant="outline" onClick={onClose} disabled={mut.isPending}>{tCommon("cancel")}</Button>
           <Button variant="destructive" onClick={() => mut.mutate()} disabled={mut.isPending}>
             {mut.isPending && <RefreshCw className="mr-2 h-3 w-3 animate-spin" />}
-            Delete
+            {t("delete")}
           </Button>
         </div>
       </div>
@@ -127,6 +131,8 @@ function ConfirmDelete({
 }
 
 export default function AdminGeographyPage() {
+  const t = useTranslations("geography")
+  const locale = useLocale()
   const queryClient = useQueryClient()
   const [search, setSearch] = useState("")
   const [editTarget, setEditTarget] = useState<GeographyDistrict | null>(null)
@@ -173,15 +179,14 @@ export default function AdminGeographyPage() {
         <div>
           <h1 className="text-xl font-bold flex items-center gap-2">
             <MapPin className="h-5 w-5 text-slate-600" />
-            Geography Master
+            {t("title")}
           </h1>
           <p className="text-sm text-muted-foreground mt-0.5">
-            Districts that retailers and end-agents can register from. Deactivate to block new
-            registrations without losing the record.
+            {t("description")}
           </p>
         </div>
         <Button size="sm" onClick={() => setShowAdd(true)}>
-          <Plus className="h-4 w-4 mr-1.5" /> Add district
+          <Plus className="h-4 w-4 mr-1.5" /> {t("add")}
         </Button>
       </div>
 
@@ -191,12 +196,12 @@ export default function AdminGeographyPage() {
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by district or state"
+            placeholder={t("searchPlaceholder")}
             className="pl-8"
           />
         </div>
         <p className="text-xs text-muted-foreground">
-          {activeCount} active · {districts.length - activeCount} inactive · {districts.length} total
+          {t("counts", { active: activeCount, inactive: districts.length - activeCount, total: districts.length })}
         </p>
       </div>
 
@@ -209,7 +214,7 @@ export default function AdminGeographyPage() {
           <div className="flex flex-col items-center justify-center py-16 text-muted-foreground gap-2">
             <MapPin className="h-8 w-8 opacity-30" />
             <p className="text-sm">
-              {search ? `No districts match "${search}"` : "No districts yet"}
+              {search ? t("noMatch", { query: search }) : t("empty")}
             </p>
           </div>
         ) : (
@@ -218,10 +223,10 @@ export default function AdminGeographyPage() {
               <thead className="border-b bg-slate-50">
                 <tr>
                   <th className="px-3 py-2.5 text-left text-xs font-medium text-muted-foreground uppercase tracking-wide w-10">#</th>
-                  <th className="px-3 py-2.5 text-left text-xs font-medium text-muted-foreground uppercase tracking-wide">District</th>
-                  <th className="px-3 py-2.5 text-left text-xs font-medium text-muted-foreground uppercase tracking-wide">State</th>
-                  <th className="px-3 py-2.5 text-left text-xs font-medium text-muted-foreground uppercase tracking-wide">Status</th>
-                  <th className="px-3 py-2.5 text-left text-xs font-medium text-muted-foreground uppercase tracking-wide">Added</th>
+                  <th className="px-3 py-2.5 text-left text-xs font-medium text-muted-foreground uppercase tracking-wide">{t("district")}</th>
+                  <th className="px-3 py-2.5 text-left text-xs font-medium text-muted-foreground uppercase tracking-wide">{t("state")}</th>
+                  <th className="px-3 py-2.5 text-left text-xs font-medium text-muted-foreground uppercase tracking-wide">{t("status")}</th>
+                  <th className="px-3 py-2.5 text-left text-xs font-medium text-muted-foreground uppercase tracking-wide">{t("added")}</th>
                   <th className="px-3 py-2.5 w-32" />
                 </tr>
               </thead>
@@ -234,15 +239,15 @@ export default function AdminGeographyPage() {
                     <td className="px-3 py-2.5">
                       {d.is_active ? (
                         <Badge className="bg-green-100 text-green-800 hover:bg-green-100 gap-1">
-                          <CheckCircle2 className="h-3 w-3" /> Active
+                          <CheckCircle2 className="h-3 w-3" /> {t("active")}
                         </Badge>
                       ) : (
                         <Badge variant="outline" className="border-gray-300 text-gray-600 gap-1">
-                          <XCircle className="h-3 w-3" /> Inactive
+                          <XCircle className="h-3 w-3" /> {t("inactive")}
                         </Badge>
                       )}
                     </td>
-                    <td className="px-3 py-2.5 text-xs text-muted-foreground">{fmtDate(d.created_at)}</td>
+                    <td className="px-3 py-2.5 text-xs text-muted-foreground">{fmtDate(d.created_at, locale)}</td>
                     <td className="px-3 py-2.5">
                       <div className="flex gap-1 justify-end">
                         <button
@@ -250,19 +255,19 @@ export default function AdminGeographyPage() {
                           disabled={toggleMut.isPending}
                           className="text-[11px] text-blue-700 hover:underline disabled:opacity-50 px-2"
                         >
-                          {d.is_active ? "Deactivate" : "Activate"}
+                          {d.is_active ? t("deactivate") : t("activate")}
                         </button>
                         <button
                           onClick={() => setEditTarget(d)}
                           className="p-1.5 rounded hover:bg-slate-100 text-muted-foreground hover:text-foreground"
-                          title="Rename"
+                          title={t("rename")}
                         >
                           <Pencil className="h-3.5 w-3.5" />
                         </button>
                         <button
                           onClick={() => setDeleteTarget(d)}
                           className="p-1.5 rounded hover:bg-red-50 text-muted-foreground hover:text-red-600"
-                          title="Delete"
+                          title={t("delete")}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>

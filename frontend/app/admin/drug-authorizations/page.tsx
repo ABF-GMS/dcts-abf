@@ -1,6 +1,7 @@
 "use client"
 
 import { useState } from "react"
+import { useLocale, useTranslations } from "next-intl"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { FileCheck2, FileText } from "lucide-react"
 import { toast } from "sonner"
@@ -32,6 +33,11 @@ const STATUS_COLOR: Record<MfrFormulationStatus, string> = {
 const FILTERS: MfrFormulationStatus[] = ["PENDING", "ACTIVE", "EXPIRED", "SUSPENDED", "REJECTED"]
 
 export default function DrugAuthorizationsReviewPage() {
+  const t = useTranslations("adminReview")
+  const tCommon = useTranslations("common")
+  const tStatus = useTranslations("status")
+  const tRoles = useTranslations("roles")
+  const locale = useLocale()
   const qc = useQueryClient()
   const [statusFilter, setStatusFilter] = useState<MfrFormulationStatus>("PENDING")
   const [reviewing, setReviewing] = useState<DrugAuthorization | null>(null)
@@ -55,7 +61,7 @@ export default function DrugAuthorizationsReviewPage() {
         `/v1/inspector/drug-authorizations/${row.authorization_id}/${action}`,
         { notes: notes || null },
       )
-      toast.success(`Authorization ${action}d`)
+      toast.success(t("actionSuccess"))
       refresh()
       setReviewing(null)
     } catch (err) {
@@ -84,10 +90,9 @@ export default function DrugAuthorizationsReviewPage() {
           <FileCheck2 className="h-5 w-5 text-white" />
         </div>
         <div>
-          <h1 className="text-xl font-semibold text-gray-900">Drug Authorizations</h1>
+          <h1 className="text-xl font-semibold text-gray-900">{t("drugTitle")}</h1>
           <p className="text-sm text-gray-500">
-            Per-drug authorizations from wholesalers and retailers. Approve to
-            allow them to receive and dispatch that drug.
+            {t("drugDescription")}
           </p>
         </div>
       </div>
@@ -103,7 +108,7 @@ export default function DrugAuthorizationsReviewPage() {
                 : "border-gray-200 text-gray-600 hover:bg-gray-50"
             }`}
           >
-            {f}
+            {tStatus(f.toLowerCase())}
           </button>
         ))}
       </div>
@@ -112,49 +117,49 @@ export default function DrugAuthorizationsReviewPage() {
         <table className="w-full text-sm">
           <thead className="bg-gray-50 border-b border-gray-200 text-left text-xs uppercase text-gray-500">
             <tr>
-              <th className="px-4 py-3">Firm</th>
-              <th className="px-4 py-3">Drug</th>
-              <th className="px-4 py-3">Doc expiry</th>
-              <th className="px-4 py-3">Submitted</th>
-              <th className="px-4 py-3 text-right">Actions</th>
+              <th className="px-4 py-3">{t("firm")}</th>
+              <th className="px-4 py-3">{t("drug")}</th>
+              <th className="px-4 py-3">{t("documentExpiry")}</th>
+              <th className="px-4 py-3">{t("submitted")}</th>
+              <th className="px-4 py-3 text-right">{t("actions")}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
             {isLoading && (
-              <tr><td className="px-4 py-6 text-gray-400" colSpan={5}>Loading…</td></tr>
+              <tr><td className="px-4 py-6 text-gray-400" colSpan={5}>{tCommon("loading")}</td></tr>
             )}
             {data?.items.length === 0 && (
               <tr><td className="px-4 py-6 text-gray-400" colSpan={5}>
-                No authorizations in this status.
+                {t("noAuthorizations")}
               </td></tr>
             )}
             {data?.items.map((row) => (
               <tr key={row.authorization_id} className="hover:bg-gray-50">
                 <td className="px-4 py-3">
                   <div className="text-gray-900">{row.trade_name ?? row.node_id}</div>
-                  <div className="text-xs text-gray-500">{row.node_type}</div>
+                  <div className="text-xs text-gray-500">{row.node_type ? tRoles(row.node_type) : "-"}</div>
                 </td>
                 <td className="px-4 py-3">
                   <div className="text-gray-900">{row.generic_name ?? row.drug_code}</div>
                   <div className="text-xs text-gray-500">
-                    {row.drug_code}{row.schedule_class && ` · Sched ${row.schedule_class}`}
+                    {row.drug_code}{row.schedule_class && ` - ${t("schedule", { value: row.schedule_class })}`}
                   </div>
                 </td>
                 <td className="px-4 py-3 text-gray-600">
-                  {new Date(row.doc_expires_at).toLocaleDateString("en-IN")}
+                  {new Date(row.doc_expires_at).toLocaleDateString(locale === "pa" ? "pa-IN" : "en-IN")}
                 </td>
                 <td className="px-4 py-3 text-xs text-gray-500">
-                  {new Date(row.created_at).toLocaleString("en-IN")}
+                  {new Date(row.created_at).toLocaleString(locale === "pa" ? "pa-IN" : "en-IN")}
                   <div className="mt-1">
-                    <Badge className={STATUS_COLOR[row.status]}>{row.status}</Badge>
+                    <Badge className={STATUS_COLOR[row.status]}>{tStatus(row.status.toLowerCase())}</Badge>
                   </div>
                 </td>
                 <td className="px-4 py-3 text-right space-x-1 whitespace-nowrap">
                   <Button size="sm" variant="outline" className="gap-1"
-                    onClick={() => viewDoc(row.doc_s3_key)} title="Open the authorization document">
-                    <FileText className="h-3.5 w-3.5" /> View document
+                    onClick={() => viewDoc(row.doc_s3_key)} title={t("openAuthorizationDocument")}>
+                    <FileText className="h-3.5 w-3.5" /> {t("viewDocument")}
                   </Button>
-                  <Button size="sm" onClick={() => setReviewing(row)}>Review</Button>
+                  <Button size="sm" onClick={() => setReviewing(row)}>{t("review")}</Button>
                 </td>
               </tr>
             ))}
@@ -180,6 +185,9 @@ function ReviewModal({
   onClose: () => void
   onAction: (action: "approve" | "reject" | "suspend" | "reinstate", notes: string) => void
 }) {
+  const t = useTranslations("adminReview")
+  const tCommon = useTranslations("common")
+  const tStatus = useTranslations("status")
   const [notes, setNotes] = useState("")
 
   const actions: Array<{
@@ -188,36 +196,36 @@ function ReviewModal({
     variant?: "default" | "outline" | "destructive"
   }> = []
   if (row.status === "PENDING") {
-    actions.push({ key: "approve", label: "Approve" })
-    actions.push({ key: "reject", label: "Reject", variant: "destructive" })
+    actions.push({ key: "approve", label: t("approve") })
+    actions.push({ key: "reject", label: t("reject"), variant: "destructive" })
   }
   if (row.status === "ACTIVE") {
-    actions.push({ key: "suspend", label: "Suspend", variant: "destructive" })
+    actions.push({ key: "suspend", label: t("suspend"), variant: "destructive" })
   }
   if (row.status === "SUSPENDED") {
-    actions.push({ key: "reinstate", label: "Reinstate" })
+    actions.push({ key: "reinstate", label: t("reinstate") })
   }
 
   return (
     <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
       <div className="bg-white rounded-lg w-full max-w-md">
         <div className="px-6 py-4 border-b border-gray-200">
-          <h2 className="text-lg font-semibold">Review drug authorization</h2>
+          <h2 className="text-lg font-semibold">{t("reviewDrug")}</h2>
           <p className="text-xs text-gray-500 mt-1">
             {row.trade_name} · {row.generic_name ?? row.drug_code}
           </p>
         </div>
         <div className="px-6 py-4">
-          <label className="text-sm font-medium">Notes (optional)</label>
+          <label className="text-sm font-medium">{t("notesOptional")}</label>
           <Textarea
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
-            placeholder="Reason / observations…"
+            placeholder={t("notesPlaceholder")}
             rows={3}
           />
         </div>
         <div className="px-6 py-4 border-t border-gray-100 flex justify-end gap-2">
-          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button variant="ghost" onClick={onClose}>{tCommon("cancel")}</Button>
           {actions.map(({ key, label, variant }) => (
             <Button key={key} variant={variant ?? "default"} onClick={() => onAction(key, notes)}>
               {label}
@@ -225,7 +233,7 @@ function ReviewModal({
           ))}
           {actions.length === 0 && (
             <span className="text-xs text-gray-500 self-center">
-              No actions available for {row.status}.
+              {t("noActions", { status: tStatus(row.status.toLowerCase()) })}
             </span>
           )}
         </div>

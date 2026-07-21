@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
+import { useTranslations } from "next-intl"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useForm, useFieldArray } from "react-hook-form"
@@ -108,35 +109,36 @@ async function checkGstin(gstin: string, legalName: string): Promise<GstinCheckS
 }
 
 function GstinStatusHint({ check }: { check: GstinCheckState }) {
+  const t = useTranslations("registration")
   if (check.state === "idle") return null
   if (check.state === "checking") return (
     <p className="text-xs text-muted-foreground flex items-center gap-1">
-      <Loader2 className="h-3 w-3 animate-spin" /> Verifying GSTIN…
+      <Loader2 className="h-3 w-3 animate-spin" /> {t("verifyingGstin")}
     </p>
   )
   const { status, registeredName, notes } = check
   if (status === "VERIFIED") return (
     <p className="text-xs text-green-700 flex items-center gap-1">
       <CheckCircle2 className="h-3.5 w-3.5" />
-      {registeredName ? `Verified — ${registeredName}` : "GSTIN verified"}
+      {registeredName ? t("gstinVerifiedName", { name: registeredName }) : t("gstinVerified")}
     </p>
   )
   if (status === "MISMATCH") return (
     <p className="text-xs text-amber-700 flex items-center gap-1">
       <AlertCircle className="h-3.5 w-3.5" />
-      Name mismatch — portal shows &quot;{registeredName}&quot;. Check your legal name.
+      {t("gstinMismatch", { name: registeredName ?? "" })}
     </p>
   )
   if (status === "INACTIVE") return (
     <p className="text-xs text-destructive flex items-center gap-1">
       <XCircle className="h-3.5 w-3.5" />
-      {notes ?? "GSTIN is not active on GST portal"}
+      {notes ?? t("gstinInactive")}
     </p>
   )
   if (status === "NOT_FOUND") return (
     <p className="text-xs text-destructive flex items-center gap-1">
       <XCircle className="h-3.5 w-3.5" />
-      GSTIN not found on GST portal
+      {t("gstinNotFound")}
     </p>
   )
   return null
@@ -157,10 +159,11 @@ function FilePicker({
   hasError?: boolean
   onChange: (f: File | null) => void
 }) {
+  const t = useTranslations("registration")
   const ref = useRef<HTMLInputElement>(null)
   const hint = currentKey
-    ? "Already uploaded — click to replace"
-    : "Click to select file (PDF / image)"
+    ? t("alreadyUploaded")
+    : t("selectFile")
 
   return (
     <div className="space-y-1.5">
@@ -203,6 +206,8 @@ function FilePicker({
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function ReapplyPage() {
+  const t = useTranslations("registration")
+  const tRoles = useTranslations("roles")
   const router = useRouter()
   const queryClient = useQueryClient()
   const { accessToken, isHydrated } = useAuthStore()
@@ -362,10 +367,10 @@ export default function ReapplyPage() {
       })
 
       queryClient.invalidateQueries({ queryKey: ["firm-profile"] })
-      toast.success("Reapplication submitted! Your updated application is under review.")
+      toast.success(t("reapplicationSubmitted"))
       router.push("/dashboard")
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : "Reapplication failed. Please try again."
+      const message = err instanceof Error ? err.message : t("reapplicationFailed")
       toast.error(message)
     } finally {
       setLoading(false)
@@ -396,21 +401,20 @@ export default function ReapplyPage() {
             className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground transition-colors"
           >
             <ChevronLeft className="h-4 w-4" />
-            Back to dashboard
+            {t("backDashboard")}
           </Link>
           <Separator orientation="vertical" className="h-4" />
           <div className="flex items-center gap-2">
             <Shield className="h-5 w-5" />
-            <span className="font-semibold">Reapply — DCTS</span>
+            <span className="font-semibold">{t("reapplyTitle")}</span>
           </div>
           <Badge variant="secondary">
-            {isCF ? "C&F Agent" : "Manufacturer"}
+            {isCF ? tRoles("CF_AGENT") : tRoles("MANUFACTURER")}
           </Badge>
         </div>
 
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-          Update your details below and resubmit. Your email address cannot be changed.
-          Documents already on file are kept unless you upload a replacement.
+          {t("reapplyNotice")}
         </div>
 
         <form onSubmit={handleSubmit(onSubmit)}>
@@ -419,36 +423,36 @@ export default function ReapplyPage() {
             {/* Firm details */}
             <Card>
               <CardHeader>
-                <CardTitle className="text-base">Firm details</CardTitle>
-                <CardDescription>Legal and trade information about your firm</CardDescription>
+                <CardTitle className="text-base">{t("firmDetails")}</CardTitle>
+                <CardDescription>{t("firmDetailsDescription")}</CardDescription>
               </CardHeader>
               <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
-                  <Label htmlFor="trade_name">Trade name *</Label>
+                  <Label htmlFor="trade_name">{t("tradeName")}</Label>
                   <Input id="trade_name" {...register("trade_name")} />
                   {formErrors.trade_name && <p className="text-xs text-destructive">{formErrors.trade_name.message}</p>}
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label htmlFor="legal_name">Legal name *</Label>
+                  <Label htmlFor="legal_name">{t("legalName")}</Label>
                   <Input id="legal_name" {...register("legal_name")} />
                   {formErrors.legal_name && <p className="text-xs text-destructive">{formErrors.legal_name.message}</p>}
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label htmlFor="license_no">Drug license number *</Label>
+                  <Label htmlFor="license_no">{t("drugLicenceNumber")}</Label>
                   <Input id="license_no" {...register("license_no")} />
                   {formErrors.license_no && <p className="text-xs text-destructive">{formErrors.license_no.message}</p>}
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label htmlFor="license_authority">Issuing authority *</Label>
+                  <Label htmlFor="license_authority">{t("issuingAuthority")}</Label>
                   <Input id="license_authority" {...register("license_authority")} />
                   {formErrors.license_authority && <p className="text-xs text-destructive">{formErrors.license_authority.message}</p>}
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label htmlFor="license_validity">License expiry date *</Label>
+                  <Label htmlFor="license_validity">{t("licenceExpiry")}</Label>
                   <Input id="license_validity" type="date" {...register("license_validity")} />
                   {formErrors.license_validity && <p className="text-xs text-destructive">{formErrors.license_validity.message}</p>}
                 </div>
@@ -493,23 +497,23 @@ export default function ReapplyPage() {
             {/* Address */}
             <Card>
               <CardHeader>
-                <CardTitle className="text-base">Address</CardTitle>
+                <CardTitle className="text-base">{t("address")}</CardTitle>
               </CardHeader>
               <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="sm:col-span-2 space-y-1.5">
-                  <Label htmlFor="address">Full address *</Label>
+                  <Label htmlFor="address">{t("fullAddress")}</Label>
                   <Input id="address" {...register("address")} />
                   {formErrors.address && <p className="text-xs text-destructive">{formErrors.address.message}</p>}
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label htmlFor="district_id">District *</Label>
+                  <Label htmlFor="district_id">{t("district")}</Label>
                   <select
                     id="district_id"
                     className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-base md:text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
                     {...register("district_id")}
                   >
-                    <option value="" disabled>Select district…</option>
+                    <option value="" disabled>{t("selectDistrict")}</option>
                     {districts.map((d) => (
                       <option key={d.district_id} value={d.district_id}>{d.name}</option>
                     ))}
@@ -518,7 +522,7 @@ export default function ReapplyPage() {
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label htmlFor="state">State *</Label>
+                  <Label htmlFor="state">{t("state")}</Label>
                   <select
                     id="state"
                     className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-base md:text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
@@ -532,13 +536,13 @@ export default function ReapplyPage() {
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label htmlFor="pincode">Pincode *</Label>
+                  <Label htmlFor="pincode">{t("pincode")}</Label>
                   <Input id="pincode" maxLength={6} {...register("pincode")} />
                   {formErrors.pincode && <p className="text-xs text-destructive">{formErrors.pincode.message}</p>}
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label htmlFor="police_station">Police station</Label>
+                  <Label htmlFor="police_station">{t("policeStation")}</Label>
                   <Input id="police_station" {...register("police_station")} />
                 </div>
               </CardContent>
@@ -547,24 +551,24 @@ export default function ReapplyPage() {
             {/* Contact */}
             <Card>
               <CardHeader>
-                <CardTitle className="text-base">Contact person</CardTitle>
-                <CardDescription>Email address is fixed and cannot be changed</CardDescription>
+                <CardTitle className="text-base">{t("contactPerson")}</CardTitle>
+                <CardDescription>{t("emailFixed")}</CardDescription>
               </CardHeader>
               <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
-                  <Label htmlFor="contact_name">Full name *</Label>
+                  <Label htmlFor="contact_name">{t("fullName")}</Label>
                   <Input id="contact_name" {...register("contact_name")} />
                   {formErrors.contact_name && <p className="text-xs text-destructive">{formErrors.contact_name.message}</p>}
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label htmlFor="contact_phone">Mobile number *</Label>
+                  <Label htmlFor="contact_phone">{t("mobile")}</Label>
                   <Input id="contact_phone" maxLength={10} {...register("contact_phone")} />
                   {formErrors.contact_phone && <p className="text-xs text-destructive">{formErrors.contact_phone.message}</p>}
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label>Email address</Label>
+                  <Label>{t("emailAddress")}</Label>
                   <Input value={profile?.contact_email ?? ""} disabled className="bg-slate-50 text-muted-foreground" />
                 </div>
               </CardContent>
@@ -573,13 +577,13 @@ export default function ReapplyPage() {
             {/* Documents */}
             <Card>
               <CardHeader>
-                <CardTitle className="text-base">Documents</CardTitle>
-                <CardDescription>Leave unchanged to keep existing documents on file</CardDescription>
+                <CardTitle className="text-base">{t("documents")}</CardTitle>
+                <CardDescription>{t("documentsKeep")}</CardDescription>
               </CardHeader>
               <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1">
                   <FilePicker
-                    label="Drug License *"
+                    label={t("drugLicence")}
                     currentKey={profile?.drug_license_doc}
                     file={drugLicenseFile}
                     hasError={docErrors.drugLicense}
@@ -589,12 +593,12 @@ export default function ReapplyPage() {
                     }}
                   />
                   {docErrors.drugLicense && (
-                    <p className="text-xs text-destructive">Drug license is required</p>
+                    <p className="text-xs text-destructive">{t("drugLicenceRequired")}</p>
                   )}
                 </div>
                 <div className="space-y-1">
                   <FilePicker
-                    label="GST Certificate *"
+                    label={t("gstCertificate")}
                     currentKey={profile?.gst_cert_doc}
                     file={gstCertFile}
                     hasError={docErrors.gstCert}
@@ -604,12 +608,12 @@ export default function ReapplyPage() {
                     }}
                   />
                   {docErrors.gstCert && (
-                    <p className="text-xs text-destructive">GST certificate is required</p>
+                    <p className="text-xs text-destructive">{t("gstCertificateRequired")}</p>
                   )}
                 </div>
                 <div className="space-y-1 sm:col-span-2">
                   <FilePicker
-                    label="CIN Certificate (optional)"
+                    label={t("cinCertificateOptional")}
                     currentKey={profile?.cin_doc_s3_key}
                     file={cinDocFile}
                     hasError={docErrors.cinDoc}
@@ -625,15 +629,15 @@ export default function ReapplyPage() {
             {/* Additional licenses */}
             <Card>
               <CardHeader>
-                <CardTitle className="text-base">Additional licenses</CardTitle>
+                <CardTitle className="text-base">{t("additionalLicences")}</CardTitle>
                 <CardDescription>
-                  FSSAI, narcotics, pollution, etc. — each license needs a title and a proof document.
+                  {t("additionalDescription")}
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
                 {fields.length === 0 && (
                   <p className="text-sm text-muted-foreground">
-                    No additional licenses on file.
+                    {t("noAdditional")}
                   </p>
                 )}
 
@@ -643,22 +647,22 @@ export default function ReapplyPage() {
                     className="rounded-lg border p-4 space-y-3 bg-slate-50/40"
                   >
                     <div className="flex items-center justify-between">
-                      <p className="text-sm font-medium">License #{idx + 1}</p>
+                      <p className="text-sm font-medium">{t("licenceNumbered", { number: idx + 1 })}</p>
                       <button
                         type="button"
                         onClick={() => removeLicense(idx)}
                         className="text-destructive hover:text-destructive/80 inline-flex items-center gap-1 text-xs"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
-                        Remove
+                        {t("remove")}
                       </button>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div className="space-y-1.5">
-                        <Label>Title *</Label>
+                        <Label>{t("licenceTitle")}</Label>
                         <Input
-                          placeholder="FSSAI, Narcotics, Pollution NOC..."
+                          placeholder={t("licenceTitlePlaceholder")}
                           {...register(`additional_licenses.${idx}.title` as const)}
                         />
                         {licenseErrors[idx]?.title && (
@@ -669,7 +673,7 @@ export default function ReapplyPage() {
                       </div>
 
                       <div className="space-y-1.5">
-                        <Label>License number *</Label>
+                        <Label>{t("licenceNumber")}</Label>
                         <Input
                           {...register(`additional_licenses.${idx}.license_no` as const)}
                         />
@@ -681,15 +685,15 @@ export default function ReapplyPage() {
                       </div>
 
                       <div className="space-y-1.5">
-                        <Label>Issuing authority</Label>
+                        <Label>{t("authorityOptional")}</Label>
                         <Input
-                          placeholder="Optional"
+                          placeholder={t("optional")}
                           {...register(`additional_licenses.${idx}.license_authority` as const)}
                         />
                       </div>
 
                       <div className="space-y-1.5">
-                        <Label>Expiry date</Label>
+                        <Label>{t("expiryDate")}</Label>
                         <Input
                           type="date"
                           {...register(`additional_licenses.${idx}.license_validity` as const)}
@@ -697,7 +701,7 @@ export default function ReapplyPage() {
                       </div>
 
                       <div className="sm:col-span-2 space-y-1">
-                        <Label>Proof document *</Label>
+                        <Label>{t("proofDocument")}</Label>
                         <FilePicker
                           currentKey={existingLicenseKeys[idx] ?? null}
                           file={licenseFiles[idx] ?? null}
@@ -719,7 +723,7 @@ export default function ReapplyPage() {
                         />
                         {licenseFileErrors[idx] && (
                           <p className="text-xs text-destructive">
-                            Proof document is required
+                            {t("proofRequired")}
                           </p>
                         )}
                       </div>
@@ -735,7 +739,7 @@ export default function ReapplyPage() {
                   className="w-full"
                 >
                   <Plus className="mr-2 h-4 w-4" />
-                  Add another license
+                  {t("addLicence")}
                 </Button>
               </CardContent>
             </Card>
@@ -744,7 +748,7 @@ export default function ReapplyPage() {
             <div className="flex flex-col gap-3">
               <Button type="submit" size="lg" disabled={loading} className="w-full">
                 {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                Submit reapplication
+                {t("submitReapplication")}
               </Button>
             </div>
           </div>

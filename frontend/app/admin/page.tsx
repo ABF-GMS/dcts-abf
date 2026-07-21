@@ -23,6 +23,7 @@ import type {
   AdminSearchResponse,
   NodeType,
 } from "@/types"
+import { useTranslations } from "next-intl"
 
 // ─── Data fetching ────────────────────────────────────────────────────────────
 
@@ -55,38 +56,11 @@ type NodeTypeFilter = "all" | "MANUFACTURER" | "CF_AGENT" | "WHOLESALER" | "RETA
 type StatusFilter = "all" | TxnStatus | "ANOMALIES"
 type SinceFilter = "all" | 1 | 7 | 30
 
-const STATUS_FILTER_LABEL: Record<StatusFilter, string> = {
-  all: "All statuses",
-  INITIATED: "Initiated",
-  CONFIRMED: "Confirmed",
-  REJECTED: "Rejected",
-  CANCELLED: "Cancelled",
-  ANOMALIES: "Anomalies (rejected + cancelled)",
-}
-
-const NODE_TYPE_LABEL: Partial<Record<NodeType, string>> = {
-  MANUFACTURER: "Manufacturer",
-  CF_AGENT: "C&F Agent",
-  WHOLESALER: "Wholesaler",
-  RETAILER: "Retailer",
-}
-
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 function fmt(n: number | undefined) {
   if (n === undefined) return "—"
   return n.toLocaleString("en-IN")
-}
-
-function timeAgo(iso: string): string {
-  const diffMs = Date.now() - new Date(iso).getTime()
-  const m = Math.floor(diffMs / 60_000)
-  if (m < 1) return "just now"
-  if (m < 60) return `${m}m ago`
-  const h = Math.floor(m / 60)
-  if (h < 24) return `${h}h ago`
-  const d = Math.floor(h / 24)
-  return `${d}d ago`
 }
 
 function Skeleton({ className }: { className?: string }) {
@@ -103,19 +77,6 @@ function useNow(intervalMs = 10_000) {
   return now
 }
 
-// Render "Updated 14s ago" / "Updated 3m ago" style label.
-function freshness(updatedAt: number, now: number): string {
-  if (!updatedAt) return "Loading…"
-  const diff = Math.max(0, now - updatedAt)
-  const s = Math.floor(diff / 1000)
-  if (s < 10) return "Just updated"
-  if (s < 60) return `Updated ${s}s ago`
-  const m = Math.floor(s / 60)
-  if (m < 60) return `Updated ${m}m ago`
-  const h = Math.floor(m / 60)
-  return `Updated ${h}h ago`
-}
-
 function SectionTitle({ children }: { children: React.ReactNode }) {
   return <h2 className="text-sm font-semibold text-gray-700 uppercase tracking-wide">{children}</h2>
 }
@@ -123,6 +84,7 @@ function SectionTitle({ children }: { children: React.ReactNode }) {
 // ─── Search bar ───────────────────────────────────────────────────────────────
 
 function SearchBar() {
+  const t = useTranslations("adminDashboard")
   const [q, setQ] = useState("")
   const [debounced, setDebounced] = useState("")
   const [open, setOpen] = useState(false)
@@ -169,6 +131,18 @@ function SearchBar() {
   const firms = data?.firms ?? []
   const txns = data?.transactions ?? []
   const hasResults = firms.length + txns.length > 0
+  const nodeTypeLabels: Partial<Record<NodeType, string>> = {
+    MANUFACTURER: t("manufacturer"),
+    CF_AGENT: t("cfAgent"),
+    WHOLESALER: t("wholesaler"),
+    RETAILER: t("retailer"),
+  }
+  const txnTypeLabels: Record<TxnType, string> = {
+    SALE: t("sale"), TRANSFER: t("transfer"), RETURN: t("return"), ADJUSTMENT: t("adjustment"),
+  }
+  const txnStatusLabels: Record<TxnStatus, string> = {
+    INITIATED: t("initiated"), CONFIRMED: t("confirmed"), REJECTED: t("rejected"), CANCELLED: t("cancelled"),
+  }
 
   return (
     <div ref={ref} className="relative">
@@ -180,7 +154,7 @@ function SearchBar() {
           onChange={(e) => { setQ(e.target.value); setOpen(true) }}
           onFocus={() => { setOpen(true); setFocused(true) }}
           onBlur={() => setFocused(false)}
-          placeholder="Search firms (name, UFID, license, GSTIN) or transactions (id, invoice no.)…"
+          placeholder={t("searchPlaceholder")}
           className="w-full pl-10 pr-14 py-2.5 text-sm bg-white border border-gray-200 rounded-xl shadow-sm focus:outline-none focus:ring-2 focus:ring-violet-500/30 focus:border-violet-400"
         />
         {q ? (
@@ -188,7 +162,7 @@ function SearchBar() {
             type="button"
             onClick={() => { setQ(""); setOpen(false) }}
             className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded hover:bg-gray-100"
-            aria-label="Clear search"
+            aria-label={t("clearSearch")}
           >
             <X className="h-3.5 w-3.5 text-gray-400" />
           </button>
@@ -202,14 +176,14 @@ function SearchBar() {
       {open && enabled && (
         <div className="absolute z-30 mt-2 w-full bg-white rounded-xl shadow-lg border border-gray-200 max-h-[480px] overflow-y-auto">
           {isLoading ? (
-            <div className="p-4 text-sm text-gray-400">Searching…</div>
+            <div className="p-4 text-sm text-gray-400">{t("searching")}</div>
           ) : !hasResults ? (
-            <div className="p-4 text-sm text-gray-400">No matches for &ldquo;{debounced}&rdquo;</div>
+            <div className="p-4 text-sm text-gray-400">{t("noMatches", { query: debounced })}</div>
           ) : (
             <>
               {firms.length > 0 && (
                 <div className="py-2">
-                  <p className="px-4 pb-1.5 text-[10px] uppercase tracking-wider text-gray-400 font-semibold">Firms · {firms.length}</p>
+                  <p className="px-4 pb-1.5 text-[10px] uppercase tracking-wider text-gray-400 font-semibold">{t("firms")} · {firms.length}</p>
                   {firms.map((f) => (
                     <Link
                       key={f.node_id}
@@ -225,7 +199,7 @@ function SearchBar() {
                         </p>
                       </div>
                       <span className="text-[10px] uppercase tracking-wide text-gray-400 shrink-0">
-                        {NODE_TYPE_LABEL[f.node_type as NodeType] ?? f.node_type}
+                        {nodeTypeLabels[f.node_type as NodeType] ?? f.node_type}
                       </span>
                     </Link>
                   ))}
@@ -233,21 +207,21 @@ function SearchBar() {
               )}
               {txns.length > 0 && (
                 <div className="py-2 border-t border-gray-100">
-                  <p className="px-4 pb-1.5 text-[10px] uppercase tracking-wider text-gray-400 font-semibold">Transactions · {txns.length}</p>
-                  {txns.map((t) => (
-                    <div key={t.txn_id} className="flex items-start gap-3 px-4 py-2 hover:bg-gray-50">
+                  <p className="px-4 pb-1.5 text-[10px] uppercase tracking-wider text-gray-400 font-semibold">{t("transactions")} · {txns.length}</p>
+                  {txns.map((txn) => (
+                    <div key={txn.txn_id} className="flex items-start gap-3 px-4 py-2 hover:bg-gray-50">
                       <Receipt className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${TXN_TYPE_STYLE[t.txn_type]}`}>{t.txn_type}</span>
-                          <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${TXN_STATUS_STYLE[t.status]}`}>{t.status}</span>
-                          <span className="font-mono text-[10px] text-gray-400 truncate">{t.txn_id}</span>
+                          <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${TXN_TYPE_STYLE[txn.txn_type]}`}>{txnTypeLabels[txn.txn_type]}</span>
+                          <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${TXN_STATUS_STYLE[txn.status]}`}>{txnStatusLabels[txn.status]}</span>
+                          <span className="font-mono text-[10px] text-gray-400 truncate">{txn.txn_id}</span>
                         </div>
                         <p className="text-[11px] text-gray-600 truncate mt-0.5">
-                          {t.from_trade_name ?? "—"} → {t.to_trade_name ?? "—"}
+                          {txn.from_trade_name ?? "—"} → {txn.to_trade_name ?? "—"}
                         </p>
                         <p className="text-[11px] text-gray-400 truncate">
-                          {t.drug_generic_name ?? "—"} · {fmt(t.qty)} units · invoice {t.invoice_no}
+                          {txn.drug_generic_name ?? "—"} · {fmt(txn.qty)} {t("units")} · {t("invoice")} {txn.invoice_no}
                         </p>
                       </div>
                     </div>
@@ -305,6 +279,7 @@ function ActionCenterCard({
 // ─── Compliance Watch card ────────────────────────────────────────────────────
 
 function ComplianceWatchCard({ alerts }: { alerts: AdminAlerts | undefined }) {
+  const t = useTranslations("adminDashboard")
   if (!alerts) {
     return (
       <div className="bg-white rounded-xl border border-gray-200 p-5">
@@ -321,21 +296,21 @@ function ComplianceWatchCard({ alerts }: { alerts: AdminAlerts | undefined }) {
   }[] = [
     {
       icon: Trash2,
-      label: "Expired stock not destroyed",
+      label: t("expiredStockNotDestroyed"),
       count: alerts.expired_stock_not_destroyed,
       tone: "urgent",
       // No admin batches page yet — no destination to link to.
     },
     {
       icon: FileWarning,
-      label: "Firms with rejected documents",
+      label: t("firmsRejectedDocuments"),
       count: alerts.firms_with_bad_docs,
       tone: "warn",
       href: "/admin/nodes?docs=bad",
     },
     {
       icon: AlertTriangle,
-      label: "Batches expiring within 30 days",
+      label: t("batchesExpiring30Days"),
       count: alerts.expiring_soon_batches,
       tone: "warn",
     },
@@ -345,11 +320,11 @@ function ComplianceWatchCard({ alerts }: { alerts: AdminAlerts | undefined }) {
     <div className="bg-white rounded-xl border border-gray-200 p-5">
       <div className="flex items-center gap-2 mb-3">
         <ShieldAlert className="h-4 w-4 text-amber-600" />
-        <SectionTitle>Compliance Watch</SectionTitle>
+        <SectionTitle>{t("complianceWatch")}</SectionTitle>
       </div>
       {allClear ? (
         <div className="flex items-center gap-2 text-sm text-emerald-700 py-6">
-          <Shield className="h-4 w-4" /> All clear
+          <Shield className="h-4 w-4" /> {t("allClear")}
         </div>
       ) : (
         <div className="space-y-1.5">
@@ -388,6 +363,7 @@ const MFR_COLOR = "#7c3aed"
 const CFA_COLOR = "#2563eb"
 
 function FirmMixCard({ enrolled }: { enrolled: AdminEnrolledStats | undefined }) {
+  const t = useTranslations("adminDashboard")
   if (!enrolled) {
     return (
       <div className="bg-white rounded-xl border border-gray-200 p-5">
@@ -400,19 +376,19 @@ function FirmMixCard({ enrolled }: { enrolled: AdminEnrolledStats | undefined })
   const total = mfr + cfa
 
   const slices = [
-    { name: "Manufacturers", value: mfr, color: MFR_COLOR },
-    { name: "C&F Agents", value: cfa, color: CFA_COLOR },
+    { name: t("manufacturers"), value: mfr, color: MFR_COLOR },
+    { name: t("cfAgents"), value: cfa, color: CFA_COLOR },
   ].filter((s) => s.value > 0)
 
   return (
     <div className="bg-white rounded-xl border border-gray-200 p-5">
       <div className="flex items-center gap-2 mb-3">
         <Users className="h-4 w-4 text-violet-600" />
-        <SectionTitle>Firm Mix</SectionTitle>
+        <SectionTitle>{t("firmMix")}</SectionTitle>
       </div>
 
       {total === 0 ? (
-        <p className="text-sm text-gray-400 py-6 text-center">No firms enrolled yet</p>
+        <p className="text-sm text-gray-400 py-6 text-center">{t("noFirmsEnrolled")}</p>
       ) : (
         <div className="flex items-center gap-4">
           <div className="relative shrink-0">
@@ -436,13 +412,13 @@ function FirmMixCard({ enrolled }: { enrolled: AdminEnrolledStats | undefined })
             </ResponsiveContainer>
             <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
               <p className="text-xl font-bold text-gray-900 tabular-nums leading-none">{total}</p>
-              <p className="text-[10px] text-gray-500 mt-0.5">firms</p>
+              <p className="text-[10px] text-gray-500 mt-0.5">{t("firmCount")}</p>
             </div>
           </div>
 
           <div className="flex-1 space-y-2 min-w-0">
-            <FirmMixLegendRow color={MFR_COLOR} label="Manufacturers" value={mfr} total={total} />
-            <FirmMixLegendRow color={CFA_COLOR} label="C&F Agents" value={cfa} total={total} />
+            <FirmMixLegendRow color={MFR_COLOR} label={t("manufacturers")} value={mfr} total={total} />
+            <FirmMixLegendRow color={CFA_COLOR} label={t("cfAgents")} value={cfa} total={total} />
           </div>
         </div>
       )}
@@ -471,6 +447,7 @@ function FirmMixLegendRow({ color, label, value, total }: {
 // ─── Onboarding Progress ──────────────────────────────────────────────────────
 
 function OnboardingCard({ enrolled }: { enrolled: AdminEnrolledStats | undefined }) {
+  const t = useTranslations("adminDashboard")
   if (!enrolled) {
     return (
       <div className="bg-white rounded-xl border border-gray-200 p-5">
@@ -486,18 +463,19 @@ function OnboardingCard({ enrolled }: { enrolled: AdminEnrolledStats | undefined
     <div className="bg-white rounded-xl border border-gray-200 p-5">
       <div className="flex items-center gap-2 mb-3">
         <UserPlus className="h-4 w-4 text-emerald-600" />
-        <SectionTitle>Onboarding Progress</SectionTitle>
+        <SectionTitle>{t("onboarding")}</SectionTitle>
       </div>
 
       <div className="space-y-5 mt-5">
-        <OnboardingRow label="Manufacturers" stat={mfr} color="bg-violet-600" />
-        <OnboardingRow label="C&F Agents" stat={cfa} color="bg-blue-600" />
+        <OnboardingRow label={t("manufacturers")} stat={mfr} color="bg-violet-600" />
+        <OnboardingRow label={t("cfAgents")} stat={cfa} color="bg-blue-600" />
       </div>
     </div>
   )
 }
 
 function OnboardingRow({ label, stat, color }: { label: string; stat?: AdminOnboardingStat; color: string }) {
+  const t = useTranslations("adminDashboard")
   const approved = stat?.approved ?? 0
   const total = stat?.total ?? 0
   const pct = total > 0 ? Math.round((approved / total) * 100) : 0
@@ -505,7 +483,7 @@ function OnboardingRow({ label, stat, color }: { label: string; stat?: AdminOnbo
     <div>
       <div className="flex justify-between text-xs mb-1.5">
         <span className="font-medium text-gray-700">{label}</span>
-        <span className="text-gray-500"><strong className="text-gray-900">{approved}</strong> of {total}</span>
+        <span className="text-gray-500">{t("approvedOfTotal", { approved, total })}</span>
       </div>
       <div className="h-2 w-full bg-gray-100 rounded-full overflow-hidden">
         <div className={`h-full ${color} rounded-full transition-all`} style={{ width: `${pct}%` }} />
@@ -517,15 +495,32 @@ function OnboardingRow({ label, stat, color }: { label: string; stat?: AdminOnbo
 // ─── Recent transactions widget (filterable) ──────────────────────────────────
 
 function RecentTxnRow({ txn }: { txn: RecentTransaction }) {
+  const t = useTranslations("adminDashboard")
+  const now = useNow(10_000)
+  const typeLabels: Record<TxnType, string> = {
+    SALE: t("sale"), TRANSFER: t("transfer"), RETURN: t("return"), ADJUSTMENT: t("adjustment"),
+  }
+  const statusLabels: Record<TxnStatus, string> = {
+    INITIATED: t("initiated"), CONFIRMED: t("confirmed"), REJECTED: t("rejected"), CANCELLED: t("cancelled"),
+  }
+  const diffMs = now - new Date(txn.logged_at).getTime()
+  const minutes = Math.floor(diffMs / 60_000)
+  const relativeTime = minutes < 1
+    ? t("justNow")
+    : minutes < 60
+      ? t("minutesAgo", { count: minutes })
+      : Math.floor(minutes / 60) < 24
+        ? t("hoursAgo", { count: Math.floor(minutes / 60) })
+        : t("daysAgo", { count: Math.floor(minutes / 1_440) })
   return (
     <div className="flex items-center gap-3 py-2.5 border-b border-gray-50 last:border-b-0 text-xs">
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2 flex-wrap">
           <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${TXN_TYPE_STYLE[txn.txn_type] ?? "bg-gray-100 text-gray-600"}`}>
-            {txn.txn_type}
+            {typeLabels[txn.txn_type]}
           </span>
           <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${TXN_STATUS_STYLE[txn.status] ?? "bg-gray-100 text-gray-600"}`}>
-            {txn.status}
+            {statusLabels[txn.status]}
           </span>
           <span className="font-mono text-[10px] text-gray-400 truncate">{txn.txn_id.slice(0, 8)}</span>
         </div>
@@ -535,10 +530,10 @@ function RecentTxnRow({ txn }: { txn: RecentTransaction }) {
           <span className="font-medium">{txn.to_trade_name ?? "—"}</span>
         </p>
         <p className="text-gray-500 mt-0.5 truncate">
-          {txn.drug_generic_name ?? "—"} · {fmt(txn.qty)} units
+          {txn.drug_generic_name ?? "—"} · {fmt(txn.qty)} {t("units")}
         </p>
       </div>
-      <span className="text-gray-400 shrink-0">{timeAgo(txn.logged_at)}</span>
+      <span className="text-gray-400 shrink-0">{relativeTime}</span>
     </div>
   )
 }
@@ -550,6 +545,7 @@ function RecentTransactionsWidget({
   initialStatus?: StatusFilter
   initialSince?: SinceFilter
 }) {
+  const t = useTranslations("adminDashboard")
   const [status, setStatus] = useState<StatusFilter>(initialStatus)
   const [since, setSince] = useState<SinceFilter>(initialSince)
 
@@ -570,19 +566,27 @@ function RecentTransactionsWidget({
     refetchInterval: 60_000,
   })
   const items = data?.items ?? []
+  const statusFilterLabels: Record<StatusFilter, string> = {
+    all: t("allStatuses"),
+    INITIATED: t("initiated"),
+    CONFIRMED: t("confirmed"),
+    REJECTED: t("rejected"),
+    CANCELLED: t("cancelled"),
+    ANOMALIES: t("anomalyFilter"),
+  }
 
   return (
     <div id="recent-txns" className="lg:col-span-2 bg-white rounded-xl border border-gray-200 p-5 scroll-mt-6">
       <div className="flex items-center justify-between mb-3 gap-2 flex-wrap">
-        <SectionTitle>Recent transactions</SectionTitle>
+        <SectionTitle>{t("recentTransactions")}</SectionTitle>
         <div className="flex items-center gap-2 ml-auto">
           <select
             className="text-xs border border-gray-200 rounded-md px-2 py-1 bg-white"
             value={status}
             onChange={(e) => setStatus(e.target.value as StatusFilter)}
           >
-            {(Object.keys(STATUS_FILTER_LABEL) as StatusFilter[]).map((k) => (
-              <option key={k} value={k}>{STATUS_FILTER_LABEL[k]}</option>
+            {(Object.keys(statusFilterLabels) as StatusFilter[]).map((k) => (
+              <option key={k} value={k}>{statusFilterLabels[k]}</option>
             ))}
           </select>
           <select
@@ -593,20 +597,20 @@ function RecentTransactionsWidget({
               setSince(v === "all" ? "all" : (Number(v) as 1 | 7 | 30))
             }}
           >
-            <option value="all">All time</option>
-            <option value="1">Last 24 hours</option>
-            <option value="7">Last 7 days</option>
-            <option value="30">Last 30 days</option>
+            <option value="all">{t("allTime")}</option>
+            <option value="1">{t("last24Hours")}</option>
+            <option value="7">{t("last7Days")}</option>
+            <option value="30">{t("last30Days")}</option>
           </select>
         </div>
       </div>
       {isLoading ? (
         <Skeleton className="h-52" />
       ) : items.length === 0 ? (
-        <p className="text-sm text-gray-400 py-10 text-center">No transactions match these filters</p>
+        <p className="text-sm text-gray-400 py-10 text-center">{t("noTransactionsFiltered")}</p>
       ) : (
         <>
-          <p className="text-[11px] text-gray-400 mb-1">Showing {items.length}</p>
+          <p className="text-[11px] text-gray-400 mb-1">{t("showingCount", { count: items.length })}</p>
           <div>
             {items.map((t) => <RecentTxnRow key={t.txn_id} txn={t} />)}
           </div>
@@ -619,6 +623,7 @@ function RecentTransactionsWidget({
 // ─── Firm list widget (filterable) ────────────────────────────────────────────
 
 function FirmListWidget() {
+  const t = useTranslations("adminDashboard")
   const [region, setRegion] = useState<Region>("all")
   const [nodeType, setNodeType] = useState<NodeTypeFilter>("all")
 
@@ -649,43 +654,43 @@ function FirmListWidget() {
   return (
     <div className="bg-white rounded-xl border border-gray-200 p-5">
       <div className="flex items-center justify-between mb-3 gap-2 flex-wrap">
-        <SectionTitle>Firms</SectionTitle>
+        <SectionTitle>{t("firms")}</SectionTitle>
         <div className="flex items-center gap-2 ml-auto">
           <select
             className="text-xs border border-gray-200 rounded-md px-2 py-1 bg-white"
             value={region}
             onChange={(e) => setRegion(e.target.value as Region)}
           >
-            <option value="all">All India</option>
-            <option value="punjab">Punjab</option>
-            <option value="other">Out of Punjab</option>
+            <option value="all">{t("allIndia")}</option>
+            <option value="punjab">{t("punjab")}</option>
+            <option value="other">{t("outsidePunjab")}</option>
           </select>
           <select
             className="text-xs border border-gray-200 rounded-md px-2 py-1 bg-white"
             value={nodeType}
             onChange={(e) => setNodeType(e.target.value as NodeTypeFilter)}
           >
-            <option value="all">All types</option>
-            <option value="MANUFACTURER">Manufacturer</option>
-            <option value="CF_AGENT">C&F Agent</option>
-            <option value="WHOLESALER">Wholesaler</option>
-            <option value="RETAILER">Retailer</option>
+            <option value="all">{t("allTypes")}</option>
+            <option value="MANUFACTURER">{t("manufacturer")}</option>
+            <option value="CF_AGENT">{t("cfAgent")}</option>
+            <option value="WHOLESALER">{t("wholesaler")}</option>
+            <option value="RETAILER">{t("retailer")}</option>
           </select>
         </div>
       </div>
       {isLoading ? (
         <Skeleton className="h-52" />
       ) : items.length === 0 ? (
-        <p className="text-sm text-gray-400 py-10 text-center">No firms match these filters</p>
+        <p className="text-sm text-gray-400 py-10 text-center">{t("noFirmsFiltered")}</p>
       ) : (
         <>
-          <p className="text-[11px] text-gray-400 mb-2">Showing {items.length} of {total}</p>
+          <p className="text-[11px] text-gray-400 mb-2">{t("showingOf", { shown: items.length, total })}</p>
           <div className="max-h-[420px] overflow-y-auto -mx-2">
             {items.map((f) => <FirmRow key={f.node_id} firm={f} />)}
           </div>
           {total > items.length && (
             <Link href={viewAllHref} className="block mt-3 text-xs text-violet-700 hover:text-violet-900 font-medium text-center">
-              View all {total} →
+              {t("viewAll", { total })} →
             </Link>
           )}
         </>
@@ -695,7 +700,11 @@ function FirmListWidget() {
 }
 
 function FirmRow({ firm }: { firm: FirmListItem }) {
+  const t = useTranslations("adminDashboard")
   const isCfa = firm.node_type === "CF_AGENT"
+  const nodeTypeLabels: Partial<Record<NodeType, string>> = {
+    MANUFACTURER: t("manufacturer"), CF_AGENT: t("cfAgent"), WHOLESALER: t("wholesaler"), RETAILER: t("retailer"),
+  }
   return (
     <Link
       href={`/admin/nodes?search=${encodeURIComponent(firm.ufid ?? firm.trade_name)}`}
@@ -707,7 +716,7 @@ function FirmRow({ firm }: { firm: FirmListItem }) {
       <div className="flex-1 min-w-0">
         <p className="text-gray-900 font-medium truncate">{firm.trade_name}</p>
         <p className="text-gray-400 text-[11px] truncate">
-          {firm.ufid ?? "—"} · {NODE_TYPE_LABEL[firm.node_type as NodeType] ?? firm.node_type}
+          {firm.ufid ?? "—"} · {nodeTypeLabels[firm.node_type as NodeType] ?? firm.node_type}
         </p>
       </div>
       <div className="text-right shrink-0">
@@ -737,6 +746,7 @@ function DrugRow({
   low: number | null
   high: number | null
 }) {
+  const t = useTranslations("adminDashboard")
   const pct = max > 0 ? (qty / max) * 100 : 0
   const below = low !== null && qty < low
   const above = high !== null && qty > high
@@ -748,7 +758,7 @@ function DrugRow({
       <span className="text-gray-700 font-medium truncate w-36 shrink-0" title={name}>{name}</span>
       <div
         className="relative flex-1 h-1.5 bg-gray-100 rounded-full"
-        title={`${name} · ${fmt(qty)} units`}
+        title={`${name} · ${fmt(qty)} ${t("units")}`}
       >
         <div
           className={`h-full ${fill} rounded-full transition-all`}
@@ -758,14 +768,14 @@ function DrugRow({
           <div
             className="absolute -top-1 h-3.5 w-0.5 bg-red-600 rounded-full"
             style={{ left: `${lowPct}%` }}
-            title={`Low threshold · ${fmt(low!)}`}
+            title={`${t("lowThreshold")} · ${fmt(low!)}`}
           />
         )}
         {highPct !== null && highPct <= 100 && (
           <div
             className="absolute -top-1 h-3.5 w-0.5 bg-green-600 rounded-full"
             style={{ left: `${highPct}%` }}
-            title={`High threshold · ${fmt(high!)}`}
+            title={`${t("highThreshold")} · ${fmt(high!)}`}
           />
         )}
       </div>
@@ -779,6 +789,7 @@ function DrugRow({
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function AdminDashboardPage() {
+  const t = useTranslations("adminDashboard")
   const { data, isLoading, dataUpdatedAt, refetch, isFetching } = useAdminDashboard()
   const queryClient = useQueryClient()
   const searchParams = useSearchParams()
@@ -786,6 +797,15 @@ export default function AdminDashboardPage() {
 
   const stockByMolecule = data?.stock.by_molecule ?? []
   const stockMax = stockByMolecule.reduce((m, d) => Math.max(m, d.qty), 0)
+  const freshnessLabel = (() => {
+    if (!dataUpdatedAt) return t("loading")
+    const seconds = Math.floor(Math.max(0, now - dataUpdatedAt) / 1000)
+    if (seconds < 10) return t("justUpdated")
+    if (seconds < 60) return t("updatedSecondsAgo", { count: seconds })
+    const minutes = Math.floor(seconds / 60)
+    if (minutes < 60) return t("updatedMinutesAgo", { count: minutes })
+    return t("updatedHoursAgo", { count: Math.floor(minutes / 60) })
+  })()
 
   // Dashboard-level deep-link state: pre-fill recent-txns widget filters
   // when the user clicks e.g. "Anomalies" on the Action Center.
@@ -819,20 +839,20 @@ export default function AdminDashboardPage() {
       {/* ── Header ────────────────────────────────────────────────────────── */}
       <div className="flex items-start justify-between gap-4 flex-wrap">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">Admin Dashboard</h1>
-          <p className="text-sm text-gray-500 mt-1">Punjab Drug Tracking System</p>
+          <h1 className="text-2xl font-bold text-gray-900">{t("title")}</h1>
+          <p className="text-sm text-gray-500 mt-1">{t("subtitle")}</p>
         </div>
         <div className="flex items-center gap-3 text-xs text-gray-500">
-          <span className="tabular-nums">{freshness(dataUpdatedAt, now)}</span>
+          <span className="tabular-nums">{freshnessLabel}</span>
           <button
             type="button"
             onClick={handleRefreshAll}
             disabled={isFetching}
             className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-gray-200 bg-white hover:bg-gray-50 disabled:opacity-50 transition-colors"
-            aria-label="Refresh dashboard"
+            aria-label={t("refreshDashboard")}
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`} />
-            Refresh
+            {t("refresh")}
           </button>
         </div>
       </div>
@@ -846,12 +866,10 @@ export default function AdminDashboardPage() {
           <Shield className="h-5 w-5 text-violet-700 shrink-0 mt-0.5" />
           <div className="flex-1">
             <p className="text-sm font-semibold text-violet-900">
-              No firms registered yet
+              {t("noFirms")}
             </p>
             <p className="text-xs text-violet-800 mt-1 max-w-3xl">
-              The dashboard will fill in as firms self-register and start trading. For a
-              development demo, run the seed script — it generates a year of synthetic
-              activity across all three districts.
+              {t("noFirmsDescription")}
             </p>
             <code className="mt-2 inline-block text-[11px] bg-white border border-violet-200 px-2 py-1 rounded text-violet-900">
               docker compose exec backend uv run python scripts/seed_demo.py --reset --yes
@@ -863,23 +881,23 @@ export default function AdminDashboardPage() {
       {/* ── Drug-wise quantity ───────────────────────────────────────────── */}
       <div className="bg-white rounded-xl border border-gray-200 p-5">
         <div className="flex items-center justify-between mb-3">
-          <SectionTitle>Drug-wise quantity</SectionTitle>
+          <SectionTitle>{t("drugQuantity")}</SectionTitle>
           <div className="flex items-center gap-3 text-xs text-gray-400">
             <span className="flex items-center gap-1">
-              <span className="inline-block h-3 w-0.5 bg-red-600 rounded-full" /> Low threshold
+              <span className="inline-block h-3 w-0.5 bg-red-600 rounded-full" /> {t("lowThreshold")}
             </span>
             <span className="flex items-center gap-1">
-              <span className="inline-block h-3 w-0.5 bg-green-600 rounded-full" /> High threshold
+              <span className="inline-block h-3 w-0.5 bg-green-600 rounded-full" /> {t("highThreshold")}
             </span>
             <span className="flex items-center gap-1">
-              <Pill className="h-3 w-3" /> {stockByMolecule.length} molecule{stockByMolecule.length === 1 ? "" : "s"}
+              <Pill className="h-3 w-3" /> {t("moleculeCount", { count: stockByMolecule.length })}
             </span>
           </div>
         </div>
         {isLoading ? (
           <Skeleton className="h-40" />
         ) : stockByMolecule.length === 0 ? (
-          <p className="text-sm text-gray-400 py-8 text-center">No stock recorded yet</p>
+          <p className="text-sm text-gray-400 py-8 text-center">{t("noStock")}</p>
         ) : (
           <div className="max-h-[280px] overflow-y-auto pr-1">
             {stockByMolecule.map((d) => (
@@ -914,7 +932,7 @@ export default function AdminDashboardPage() {
       {/* ── Action Center ────────────────────────────────────────────────── */}
       <div>
         <div className="mb-3">
-          <SectionTitle>Action Center</SectionTitle>
+          <SectionTitle>{t("actionCenter")}</SectionTitle>
         </div>
         <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
           {isLoading ? (
@@ -923,43 +941,43 @@ export default function AdminDashboardPage() {
             <>
               <ActionCenterCard
                 icon={Clock}
-                label="Pending firm approvals"
+                label={t("pendingFirms")}
                 count={data?.alerts.pending_approvals ?? 0}
                 href="/admin/nodes?status=PENDING"
                 tone="urgent"
-                sub="firms waiting to trade"
+                sub={t("firmsWaitingToTrade")}
               />
               <ActionCenterCard
                 icon={AlertCircle}
-                label="Pending destructions"
+                label={t("pendingDestructions")}
                 count={data?.alerts.pending_destructions ?? 0}
                 href="/admin/destruction"
                 tone="urgent"
-                sub="awaiting two-phase review"
+                sub={t("awaitingTwoPhaseReview")}
               />
               <ActionCenterCard
                 icon={FileBadge}
-                label="License renewals"
+                label={t("licenceRenewals")}
                 count={data?.alerts.pending_license_renewals ?? 0}
                 href="/admin/license-renewals"
                 tone="urgent"
-                sub="firm submitted, awaiting review"
+                sub={t("firmAwaitingReview")}
               />
               <ActionCenterCard
                 icon={FileWarning}
-                label="Licenses expiring ≤30 days"
+                label={t("licencesExpiring")}
                 count={data?.alerts.licenses_expiring_30d ?? 0}
                 href="/admin/nodes?expiring_days=30"
                 tone="warn"
-                sub="warn firm before it expires"
+                sub={t("warnBeforeExpiry")}
               />
               <ActionCenterCard
                 icon={AlertTriangle}
-                label="Anomalies (24h)"
+                label={t("anomalies")}
                 count={data?.alerts.anomalies_24h ?? 0}
                 href="/admin?recent_status=ANOMALIES&recent_since=1#recent-txns"
                 tone="warn"
-                sub="rejected or cancelled txns"
+                sub={t("rejectedCancelledTransactions")}
               />
             </>
           )}

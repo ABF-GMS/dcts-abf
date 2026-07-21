@@ -1,6 +1,7 @@
 "use client"
 
 import { useRef, useState } from "react"
+import { useLocale, useTranslations } from "next-intl"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import axios from "axios"
 import { toast } from "sonner"
@@ -26,8 +27,8 @@ function daysUntil(iso: string): number {
   return Math.ceil(ms / 86_400_000)
 }
 
-function fmtDate(iso: string): string {
-  return new Date(iso).toLocaleDateString("en-IN", {
+function fmtDate(iso: string, locale: string): string {
+  return new Date(iso).toLocaleDateString(locale === "pa" ? "pa-IN" : "en-IN", {
     day: "numeric", month: "short", year: "numeric",
   })
 }
@@ -48,6 +49,7 @@ function RenewLicenseModal({
   profile: FirmProfile
   onClose: () => void
 }) {
+  const t = useTranslations("licenceRenewal")
   const queryClient = useQueryClient()
   const fileRef = useRef<HTMLInputElement>(null)
   const [licenseNo, setLicenseNo] = useState(profile.license_no)
@@ -58,8 +60,8 @@ function RenewLicenseModal({
 
   const submit = useMutation({
     mutationFn: async () => {
-      if (!file) throw new Error("Upload the renewed drug-license document.")
-      if (!validity) throw new Error("Pick the new expiry date.")
+      if (!file) throw new Error(t("uploadDocumentRequired"))
+      if (!validity) throw new Error(t("expiryRequired"))
       setUploading(true)
       let key: string
       try {
@@ -75,7 +77,7 @@ function RenewLicenseModal({
       })
     },
     onSuccess: () => {
-      toast.success("Renewal submitted — admin will review shortly")
+      toast.success(t("submitted"))
       queryClient.invalidateQueries({ queryKey: ["my-renewals"] })
       onClose()
     },
@@ -86,28 +88,27 @@ function RenewLicenseModal({
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4">
       <div className="bg-white rounded-xl shadow-xl w-full max-w-md p-6 space-y-4">
         <div>
-          <p className="font-semibold">Renew drug license</p>
+          <p className="font-semibold">{t("renewTitle")}</p>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Submit the renewed license details. An admin will verify and apply the
-            update to your firm profile.
+            {t("renewDescription")}
           </p>
         </div>
 
         <div className="space-y-3">
           <div className="space-y-1">
-            <Label className="text-xs font-medium">New license number *</Label>
+            <Label className="text-xs font-medium">{t("newNumber")}</Label>
             <Input value={licenseNo} onChange={(e) => setLicenseNo(e.target.value)} />
           </div>
           <div className="space-y-1">
-            <Label className="text-xs font-medium">Issuing authority *</Label>
+            <Label className="text-xs font-medium">{t("issuingAuthority")}</Label>
             <Input value={authority} onChange={(e) => setAuthority(e.target.value)} />
           </div>
           <div className="space-y-1">
-            <Label className="text-xs font-medium">New expiry date *</Label>
+            <Label className="text-xs font-medium">{t("newExpiry")}</Label>
             <Input type="date" value={validity} onChange={(e) => setValidity(e.target.value)} />
           </div>
           <div className="space-y-1">
-            <Label className="text-xs font-medium">Renewed license document *</Label>
+            <Label className="text-xs font-medium">{t("renewedDocument")}</Label>
             <input
               ref={fileRef}
               type="file"
@@ -123,14 +124,14 @@ function RenewLicenseModal({
 
         <div className="flex gap-2 justify-end pt-2">
           <Button variant="outline" onClick={onClose} disabled={submit.isPending}>
-            Cancel
+            {t("cancelled")}
           </Button>
           <Button
             onClick={() => submit.mutate()}
             disabled={submit.isPending || !file || !validity}
           >
             {(submit.isPending || uploading) && <RefreshCw className="mr-2 h-3 w-3 animate-spin" />}
-            {uploading ? "Uploading…" : "Submit for review"}
+            {uploading ? t("uploading") : t("submitReview")}
           </Button>
         </div>
       </div>
@@ -139,6 +140,7 @@ function RenewLicenseModal({
 }
 
 function RenewalDocLink({ s3Key, label }: { s3Key: string | null; label: string }) {
+  const t = useTranslations("licenceRenewal")
   const [loading, setLoading] = useState(false)
   if (!s3Key) return null
   const open = async () => {
@@ -149,7 +151,7 @@ function RenewalDocLink({ s3Key, label }: { s3Key: string | null; label: string 
       )
       window.open(data.url, "_blank", "noopener,noreferrer")
     } catch {
-      toast.error("Could not load document")
+      toast.error(t("loadDocumentError"))
     } finally {
       setLoading(false)
     }
@@ -168,6 +170,8 @@ function RenewalDocLink({ s3Key, label }: { s3Key: string | null; label: string 
 }
 
 export function LicenseRenewalCard({ profile }: { profile: FirmProfile }) {
+  const t = useTranslations("licenceRenewal")
+  const locale = useLocale()
   const queryClient = useQueryClient()
   const [showModal, setShowModal] = useState(false)
 
@@ -184,7 +188,7 @@ export function LicenseRenewalCard({ profile }: { profile: FirmProfile }) {
   const cancelMut = useMutation({
     mutationFn: (id: string) => api.patch(`/v1/firms/me/license-renewals/${id}/cancel`, {}),
     onSuccess: () => {
-      toast.success("Renewal cancelled")
+      toast.success(t("cancelledMessage"))
       queryClient.invalidateQueries({ queryKey: ["my-renewals"] })
     },
     onError: (err: Error) => toast.error(err.message),
@@ -196,7 +200,7 @@ export function LicenseRenewalCard({ profile }: { profile: FirmProfile }) {
       <CardHeader className="flex-row items-center justify-between space-y-0 pb-3">
         <div className="flex items-center gap-2">
           <FileBadge className="h-4 w-4 text-slate-600" />
-          <CardTitle className="text-base">Drug license</CardTitle>
+          <CardTitle className="text-base">{t("drugLicence")}</CardTitle>
         </div>
         <Button
           size="sm"
@@ -205,28 +209,28 @@ export function LicenseRenewalCard({ profile }: { profile: FirmProfile }) {
           onClick={() => setShowModal(true)}
         >
           <Upload className="h-3.5 w-3.5 mr-1.5" />
-          {pending ? "Renewal pending" : "Renew license"}
+          {pending ? t("renewalPending") : t("renewLicence")}
         </Button>
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-3">
           <div className="space-y-0.5">
-            <p className="text-xs text-muted-foreground">Current expiry</p>
+            <p className="text-xs text-muted-foreground">{t("currentExpiry")}</p>
             <p className="text-sm font-medium">
-              {profile.license_validity ? fmtDate(profile.license_validity) : "—"}
+              {profile.license_validity ? fmtDate(profile.license_validity, locale) : "-"}
             </p>
             {daysLeft !== null && (
               <p className={`text-[11px] ${daysLeft < 30 ? "text-red-700" : daysLeft < 90 ? "text-amber-700" : "text-muted-foreground"}`}>
-                {daysLeft >= 0 ? `${daysLeft} days remaining` : `Expired ${-daysLeft} days ago`}
+                {daysLeft >= 0 ? t("daysRemaining", { count: daysLeft }) : t("expiredDaysAgo", { count: -daysLeft })}
               </p>
             )}
           </div>
           <div className="space-y-0.5">
-            <p className="text-xs text-muted-foreground">License number</p>
+            <p className="text-xs text-muted-foreground">{t("licenceNumber")}</p>
             <p className="text-sm font-medium">{profile.license_no}</p>
           </div>
           <div className="space-y-0.5">
-            <p className="text-xs text-muted-foreground">Authority</p>
+            <p className="text-xs text-muted-foreground">{t("authority")}</p>
             <p className="text-sm font-medium">{profile.license_authority}</p>
           </div>
         </div>
@@ -235,7 +239,7 @@ export function LicenseRenewalCard({ profile }: { profile: FirmProfile }) {
           <div className="rounded-md bg-amber-50 border border-amber-200 px-3 py-2 text-xs">
             <div className="flex items-center justify-between gap-2">
               <p className="text-amber-900 font-medium">
-                Renewal under review — new expiry {fmtDate(pending.new_license_validity)}
+                {t("underReview", { date: fmtDate(pending.new_license_validity, locale) })}
               </p>
               <button
                 type="button"
@@ -243,12 +247,12 @@ export function LicenseRenewalCard({ profile }: { profile: FirmProfile }) {
                 disabled={cancelMut.isPending}
                 className="text-[11px] text-red-700 hover:underline disabled:opacity-50"
               >
-                Cancel
+                {t("cancelled")}
               </button>
             </div>
             <p className="text-amber-700 mt-1">
-              Submitted {fmtDate(pending.submitted_at)} ·{" "}
-              <RenewalDocLink s3Key={pending.new_doc_s3_key} label="View submitted doc" />
+              {t("submittedOn", { date: fmtDate(pending.submitted_at, locale) })}{" "}
+              <RenewalDocLink s3Key={pending.new_doc_s3_key} label={t("viewSubmitted")} />
             </p>
           </div>
         )}
@@ -256,21 +260,21 @@ export function LicenseRenewalCard({ profile }: { profile: FirmProfile }) {
         {!isLoading && recent.length > 0 && (
           <div className="space-y-1.5">
             <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
-              Recent renewals
+              {t("recent")}
             </p>
             <div className="space-y-1">
               {recent.map((r) => (
                 <div key={r.renewal_id} className="flex items-center justify-between gap-2 text-xs py-1 border-b border-slate-50 last:border-b-0">
                   <div className="flex items-center gap-2 min-w-0">
                     <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${RENEWAL_STATUS_STYLE[r.status]}`}>
-                      {r.status}
+                      {t(r.status.toLowerCase() as "pending" | "approved" | "rejected" | "cancelled")}
                     </span>
                     <span className="text-slate-700 truncate">
-                      → {fmtDate(r.new_license_validity)}
+                      - {fmtDate(r.new_license_validity, locale)}
                     </span>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
-                    <span className="text-muted-foreground">{fmtDate(r.submitted_at)}</span>
+                    <span className="text-muted-foreground">{fmtDate(r.submitted_at, locale)}</span>
                     {r.review_notes && (
                       <span className="text-muted-foreground italic truncate max-w-[160px]" title={r.review_notes}>
                         “{r.review_notes}”

@@ -1,8 +1,9 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
+import { useTranslations } from "next-intl"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   ArrowLeft,
@@ -40,7 +41,6 @@ import { useAuthStore } from "@/store/auth"
 import { api, apiGet } from "@/lib/api"
 import {
   expiryBadgeClass,
-  expiryBadgeLabel,
   expiryRowClass,
   expiryStatus,
   expiryTextClass,
@@ -49,8 +49,6 @@ import {
   inventoryApi,
   ACK_REASON_LABELS,
   RETURN_REASON_LABELS,
-  TXN_STATUS_LABELS,
-  fmtPacks,
   packsOf,
 } from "@/lib/inventory"
 import { uploadDestructionCert, uploadTxnDoc } from "@/lib/manufacturer"
@@ -68,8 +66,9 @@ import type {
 } from "@/types"
 
 function ExpiryBadge({ date, forceExpired = false }: { date: string; forceExpired?: boolean }) {
+  const t = useTranslations("status")
   const status = forceExpired ? "expired" : expiryStatus(date)
-  const label = expiryBadgeLabel(status)
+  const label = status === "expired" ? t("expired") : status === "soon" ? t("nearExpiry") : null
   if (!label) return null
   return (
     <Badge variant="outline" className={`ml-1.5 text-[10px] px-1 ${expiryBadgeClass(status)}`}>
@@ -89,11 +88,15 @@ function fmtDate(iso: string): string {
 }
 
 function StatusPill({ status }: { status: TxnStatus }) {
+  const t = useTranslations("status")
+  const label = status === "CONFIRMED" ? t("confirmed")
+    : status === "REJECTED" ? t("rejected")
+      : status === "CANCELLED" ? t("cancelled") : t("initiated")
   if (status === "CONFIRMED") {
     return (
       <Badge className="bg-green-100 text-green-800 hover:bg-green-100 gap-1">
         <CheckCircle2 className="h-3 w-3" />
-        {TXN_STATUS_LABELS[status]}
+        {label}
       </Badge>
     )
   }
@@ -101,7 +104,7 @@ function StatusPill({ status }: { status: TxnStatus }) {
     return (
       <Badge variant="destructive" className="gap-1">
         <XCircle className="h-3 w-3" />
-        {TXN_STATUS_LABELS[status]}
+        {label}
       </Badge>
     )
   }
@@ -109,14 +112,14 @@ function StatusPill({ status }: { status: TxnStatus }) {
     return (
       <Badge variant="secondary" className="gap-1">
         <Ban className="h-3 w-3" />
-        {TXN_STATUS_LABELS[status]}
+        {label}
       </Badge>
     )
   }
   return (
     <Badge variant="outline" className="gap-1 border-amber-300 text-amber-800 bg-amber-50">
       <Clock className="h-3 w-3" />
-      {TXN_STATUS_LABELS[status]}
+      {label}
     </Badge>
   )
 }
@@ -128,10 +131,9 @@ function getApiErrorMessage(err: unknown): string {
 
 // ─── Page ──────────────────────────────────────────────────────────────────
 
-type ManufacturerTab = "stock" | "batches" | "outward" | "returns_received" | "destruction"
-type CfTab = "stock" | "inbound" | "outbound" | "returns"
-
 export default function InventoryPage() {
+  const t = useTranslations("inventory")
+  const tNav = useTranslations("nav")
   const router = useRouter()
   const { accessToken, isHydrated } = useAuthStore()
 
@@ -162,16 +164,14 @@ export default function InventoryPage() {
           <CardContent className="p-6 space-y-3">
             <div className="flex items-center gap-2 text-amber-700">
               <AlertTriangle className="h-5 w-5" />
-              <span className="font-medium">Inventory unavailable</span>
+              <span className="font-medium">{t("unavailable")}</span>
             </div>
             <p className="text-sm text-muted-foreground">
-              Your firm registration is currently <b>{profile.status}</b>. Inventory
-              actions become available once your firm is approved by a Drug
-              Inspector.
+              {t("unavailableDescription", { status: profile.status })}
             </p>
             <Link href="/dashboard">
               <Button variant="outline" size="sm" className="gap-1">
-                <ArrowLeft className="h-3.5 w-3.5" /> Back to dashboard
+                <ArrowLeft className="h-3.5 w-3.5" /> {t("backToDashboard")}
               </Button>
             </Link>
           </CardContent>
@@ -188,33 +188,33 @@ export default function InventoryPage() {
   const tabs: { key: string; label: string; icon: React.ReactNode }[] =
     isManufacturer
       ? [
-          { key: "stock", label: "Stock", icon: <Layers className="h-3.5 w-3.5" /> },
-          { key: "batches", label: "Batches", icon: <Package className="h-3.5 w-3.5" /> },
-          { key: "outward", label: "Outward", icon: <Truck className="h-3.5 w-3.5" /> },
-          { key: "returns_received", label: "Returns received", icon: <Inbox className="h-3.5 w-3.5" /> },
-          { key: "destruction", label: "Destruction", icon: <Flame className="h-3.5 w-3.5" /> },
+          { key: "stock", label: t("stock"), icon: <Layers className="h-3.5 w-3.5" /> },
+          { key: "batches", label: t("batches"), icon: <Package className="h-3.5 w-3.5" /> },
+          { key: "outward", label: t("outward"), icon: <Truck className="h-3.5 w-3.5" /> },
+          { key: "returns_received", label: t("returnsReceived"), icon: <Inbox className="h-3.5 w-3.5" /> },
+          { key: "destruction", label: t("destruction"), icon: <Flame className="h-3.5 w-3.5" /> },
         ]
       : isCf
         ? [
-            { key: "stock", label: "Stock", icon: <Layers className="h-3.5 w-3.5" /> },
-            { key: "inbound", label: "Inbound", icon: <Inbox className="h-3.5 w-3.5" /> },
-            { key: "outbound", label: "Dispatch", icon: <Truck className="h-3.5 w-3.5" /> },
-            { key: "returns", label: "Returns", icon: <Undo2 className="h-3.5 w-3.5" /> },
+            { key: "stock", label: t("stock"), icon: <Layers className="h-3.5 w-3.5" /> },
+            { key: "inbound", label: t("inbound"), icon: <Inbox className="h-3.5 w-3.5" /> },
+            { key: "outbound", label: t("dispatch"), icon: <Truck className="h-3.5 w-3.5" /> },
+            { key: "returns", label: t("returns"), icon: <Undo2 className="h-3.5 w-3.5" /> },
           ]
         : isWholesaler
           ? [
-              { key: "stock", label: "Stock", icon: <Layers className="h-3.5 w-3.5" /> },
-              { key: "inbound", label: "Inbound", icon: <Inbox className="h-3.5 w-3.5" /> },
-              { key: "outbound", label: "Dispatch", icon: <Truck className="h-3.5 w-3.5" /> },
-              { key: "returns", label: "Returns", icon: <Undo2 className="h-3.5 w-3.5" /> },
+              { key: "stock", label: t("stock"), icon: <Layers className="h-3.5 w-3.5" /> },
+              { key: "inbound", label: t("inbound"), icon: <Inbox className="h-3.5 w-3.5" /> },
+              { key: "outbound", label: t("dispatch"), icon: <Truck className="h-3.5 w-3.5" /> },
+              { key: "returns", label: t("returns"), icon: <Undo2 className="h-3.5 w-3.5" /> },
             ]
           : isRetailer
             ? [
-                { key: "stock", label: "Stock", icon: <Layers className="h-3.5 w-3.5" /> },
-                { key: "inbound", label: "Inbound", icon: <Inbox className="h-3.5 w-3.5" /> },
-                { key: "outbound", label: "Dispatch", icon: <Truck className="h-3.5 w-3.5" /> },
-                { key: "customer_sales", label: "Customer sales", icon: <Store className="h-3.5 w-3.5" /> },
-                { key: "returns", label: "Returns", icon: <Undo2 className="h-3.5 w-3.5" /> },
+                { key: "stock", label: t("stock"), icon: <Layers className="h-3.5 w-3.5" /> },
+                { key: "inbound", label: t("inbound"), icon: <Inbox className="h-3.5 w-3.5" /> },
+                { key: "outbound", label: t("dispatch"), icon: <Truck className="h-3.5 w-3.5" /> },
+                { key: "customer_sales", label: t("customerSales"), icon: <Store className="h-3.5 w-3.5" /> },
+                { key: "returns", label: t("returns"), icon: <Undo2 className="h-3.5 w-3.5" /> },
               ]
             : []
 
@@ -224,11 +224,11 @@ export default function InventoryPage() {
         <div className="max-w-6xl mx-auto px-4 h-14 flex items-center gap-4">
           <Link href="/dashboard">
             <Button variant="ghost" size="sm" className="gap-1">
-              <ArrowLeft className="h-3.5 w-3.5" /> Dashboard
+              <ArrowLeft className="h-3.5 w-3.5" /> {tNav("dashboard")}
             </Button>
           </Link>
           <div className="flex-1">
-            <p className="text-sm font-semibold leading-tight">Inventory</p>
+            <p className="text-sm font-semibold leading-tight">{tNav("inventory")}</p>
             <p className="text-xs text-muted-foreground leading-tight">
               {profile.trade_name} · {profile.ufid}
             </p>
@@ -284,6 +284,7 @@ export default function InventoryPage() {
 // ─── Stock section (both roles) ────────────────────────────────────────────
 
 function StockSection() {
+  const t = useTranslations("inventory")
   const { data, isLoading, refetch } = useQuery<StockLedgerRow[]>({
     queryKey: ["inventory", "stock"],
     queryFn: () => inventoryApi.getStock(),
@@ -297,7 +298,7 @@ function StockSection() {
         <CardContent className="p-10 text-center">
           <Layers className="h-10 w-10 mx-auto text-muted-foreground/50" />
           <p className="text-sm text-muted-foreground mt-3">
-            No stock on hand yet.
+            {t("noStockOnHand")}
           </p>
         </CardContent>
       </Card>
@@ -307,7 +308,7 @@ function StockSection() {
   return (
     <Card>
       <CardHeader className="flex-row items-center justify-between">
-        <CardTitle className="text-base">Current stock</CardTitle>
+        <CardTitle className="text-base">{t("currentStock")}</CardTitle>
         <Button variant="ghost" size="sm" onClick={() => refetch()}>
           <RefreshCw className="h-3.5 w-3.5" />
         </Button>
@@ -316,13 +317,13 @@ function StockSection() {
         <table className="w-full text-sm">
           <thead className="bg-slate-50 text-xs uppercase tracking-wide text-muted-foreground">
             <tr>
-              <th className="text-left font-medium px-4 py-2">Drug</th>
-              <th className="text-left font-medium px-4 py-2">Batch</th>
-              <th className="text-left font-medium px-4 py-2">Expiry</th>
-              <th className="text-right font-medium px-4 py-2">Pack size</th>
-              <th className="text-right font-medium px-4 py-2">In hand</th>
-              <th className="text-right font-medium px-4 py-2">In transit ↑</th>
-              <th className="text-right font-medium px-4 py-2">In transit ↓</th>
+              <th className="text-left font-medium px-4 py-2">{t("drug")}</th>
+              <th className="text-left font-medium px-4 py-2">{t("batch")}</th>
+              <th className="text-left font-medium px-4 py-2">{t("expiry")}</th>
+              <th className="text-right font-medium px-4 py-2">{t("packSizeShort")}</th>
+              <th className="text-right font-medium px-4 py-2">{t("inHand")}</th>
+              <th className="text-right font-medium px-4 py-2">{t("inTransitIn")}</th>
+              <th className="text-right font-medium px-4 py-2">{t("inTransitOut")}</th>
             </tr>
           </thead>
           <tbody>
@@ -333,7 +334,7 @@ function StockSection() {
                 <td className="px-4 py-2">
                   <div className="font-medium">{r.drug_generic_name}</div>
                   <div className="text-xs text-muted-foreground">
-                    {r.drug_code} · Schedule {r.drug_schedule}
+                    {r.drug_code} · {t("scheduleValue", { schedule: r.drug_schedule })}
                   </div>
                 </td>
                 <td className="px-4 py-2 font-mono text-xs">{r.batch_no}</td>
@@ -342,22 +343,22 @@ function StockSection() {
                   <ExpiryBadge date={r.expiry_date} />
                 </td>
                 <td className="px-4 py-2 text-right text-xs text-muted-foreground">
-                  {r.pack_size} / pack
+                  {r.pack_size} / {t("perPack")}
                 </td>
                 <td className="px-4 py-2 text-right font-medium">
-                  {packsOf(r.qty_in_hand, r.pack_size)} packs
+                  {packsOf(r.qty_in_hand, r.pack_size)} {t("packs")}
                   <div className="text-xs font-normal text-muted-foreground">
-                    {r.qty_in_hand} units
+                    {r.qty_in_hand} {t("units")}
                   </div>
                 </td>
                 <td className="px-4 py-2 text-right text-muted-foreground">
                   {r.qty_in_transit_in
-                    ? `${packsOf(r.qty_in_transit_in, r.pack_size)} packs`
+                    ? `${packsOf(r.qty_in_transit_in, r.pack_size)} ${t("packs")}`
                     : "—"}
                 </td>
                 <td className="px-4 py-2 text-right text-muted-foreground">
                   {r.qty_in_transit_out
-                    ? `${packsOf(r.qty_in_transit_out, r.pack_size)} packs`
+                    ? `${packsOf(r.qty_in_transit_out, r.pack_size)} ${t("packs")}`
                     : "—"}
                 </td>
               </tr>
@@ -373,6 +374,8 @@ function StockSection() {
 // ─── Batches section (manufacturer) ────────────────────────────────────────
 
 function BatchesSection() {
+  const t = useTranslations("inventory")
+  const tCommon = useTranslations("common")
   const qc = useQueryClient()
   const { data, isLoading } = useQuery<BatchSummary[]>({
     queryKey: ["inventory", "batches"],
@@ -412,7 +415,7 @@ function BatchesSection() {
         num_packs: Number(form.num_packs),
       }),
     onSuccess: () => {
-      toast.success("Batch registered")
+      toast.success(t("batchRegistered"))
       setShowForm(false)
       setForm({
         mfr_sku_id: "",
@@ -449,7 +452,7 @@ function BatchesSection() {
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <h2 className="text-sm font-medium text-muted-foreground">
-          Batches you have produced
+          {t("producedBatches")}
         </h2>
         <Button
           size="sm"
@@ -457,63 +460,62 @@ function BatchesSection() {
           className="gap-1"
         >
           <PlusCircle className="h-3.5 w-3.5" />
-          {showForm ? "Cancel" : "Register batch"}
+          {showForm ? tCommon("cancel") : t("registerBatch")}
         </Button>
       </div>
 
       {showForm && (
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">New batch</CardTitle>
+            <CardTitle className="text-base">{t("newBatch")}</CardTitle>
           </CardHeader>
           <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="md:col-span-2">
-              <Label>SKU</Label>
+              <Label>{t("sku")}</Label>
               <Select
                 value={form.mfr_sku_id}
                 onValueChange={(v) => setForm({ ...form, mfr_sku_id: v })}
               >
                 <SelectTrigger>
-                  <SelectValue placeholder="Select a SKU under one of your active molecule approvals" />
+                  <SelectValue placeholder={t("selectSku")} />
                 </SelectTrigger>
                 <SelectContent>
                   {(activeSkus.data?.items ?? []).map((opt) => (
                     <SelectItem key={opt.sku_id} value={opt.sku_id}>
-                      {opt.label} · Sched. {opt.schedule_class}
+                      {opt.label} · {t("scheduleShort", { schedule: opt.schedule_class })}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
               {activeSkus.data && activeSkus.data.total === 0 && (
                 <p className="text-xs text-amber-700 mt-1">
-                  No active SKUs yet. Get a molecule approved (and add at least one
-                  dosage/strength SKU under it) from
-                  {" "}<a className="underline" href="/dashboard/molecule-approvals">My Molecule Approvals</a>.
+                  {t("noActiveSkus")}{" "}
+                  <a className="underline" href="/dashboard/molecule-approvals">{t("moleculeApprovals")}</a>
                 </p>
               )}
             </div>
             {licenseExpired && (
               <div className="md:col-span-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                Your drug licence expired on {fmtDate(profile!.license_validity)}. New stock cannot be added until the licence is renewed; existing stock transactions can continue.
+                {t("licenceExpiredStock", { date: fmtDate(profile!.license_validity) })}
               </div>
             )}
             <div>
-              <Label>Batch number</Label>
+              <Label>{t("batchNumber")}</Label>
               <Input
                 value={form.batch_no}
                 onChange={(e) => setForm({ ...form, batch_no: e.target.value })}
-                placeholder="Internal batch ref, e.g. BT-2026-001"
+                placeholder={t("batchPlaceholder")}
               />
             </div>
             <div>
-              <Label>Brand name (optional)</Label>
+              <Label>{t("brandOptional")}</Label>
               <Input
                 value={form.brand_name}
                 onChange={(e) => setForm({ ...form, brand_name: e.target.value })}
               />
             </div>
             <div>
-              <Label>Manufacture date</Label>
+              <Label>{t("manufactureDate")}</Label>
               <Input
                 type="date"
                 value={form.mfg_date}
@@ -521,7 +523,7 @@ function BatchesSection() {
               />
             </div>
             <div>
-              <Label>Expiry date</Label>
+              <Label>{t("expiryDate")}</Label>
               <Input
                 type="date"
                 value={form.expiry_date}
@@ -529,7 +531,7 @@ function BatchesSection() {
               />
             </div>
             <div>
-              <Label>Pack size (units per pack)</Label>
+              <Label>{t("packSize")}</Label>
               <Input
                 type="number"
                 min={1}
@@ -537,11 +539,11 @@ function BatchesSection() {
                 onChange={(e) =>
                   setForm({ ...form, pack_size: e.target.value })
                 }
-                placeholder="e.g. 10 tablets per strip"
+                placeholder={t("packSizePlaceholder")}
               />
             </div>
             <div>
-              <Label>Number of packs produced</Label>
+              <Label>{t("packsProduced")}</Label>
               <Input
                 type="number"
                 min={1}
@@ -549,14 +551,14 @@ function BatchesSection() {
                 onChange={(e) =>
                   setForm({ ...form, num_packs: e.target.value })
                 }
-                placeholder="e.g. 10"
+                placeholder={t("numberExample")}
               />
             </div>
             {totalUnits > 0 && (
               <div className="md:col-span-2 text-sm text-muted-foreground">
-                Total produced:{" "}
+                {t("totalProduced")}{" "}
                 <span className="font-medium text-foreground">
-                  {form.num_packs} packs × {form.pack_size} = {totalUnits} units
+                  {t("productionCalculation", { packs: form.num_packs, size: form.pack_size, units: totalUnits })}
                 </span>
               </div>
             )}
@@ -565,7 +567,7 @@ function BatchesSection() {
                 onClick={() => create.mutate()}
                 disabled={licenseExpired || !formValid || create.isPending}
               >
-                {create.isPending ? "Registering…" : "Register batch"}
+                {create.isPending ? tCommon("registering") : t("registerBatch")}
               </Button>
             </div>
           </CardContent>
@@ -577,7 +579,7 @@ function BatchesSection() {
           <CardContent className="p-10 text-center">
             <Package className="h-10 w-10 mx-auto text-muted-foreground/50" />
             <p className="text-sm text-muted-foreground mt-3">
-              No batches yet. Register your first production run to start.
+              {t("noBatches")}
             </p>
           </CardContent>
         </Card>
@@ -587,13 +589,13 @@ function BatchesSection() {
             <table className="w-full text-sm">
               <thead className="bg-slate-50 text-xs uppercase tracking-wide text-muted-foreground">
                 <tr>
-                  <th className="text-left font-medium px-4 py-2">Drug</th>
-                  <th className="text-left font-medium px-4 py-2">Batch</th>
-                  <th className="text-left font-medium px-4 py-2">Mfg / Exp</th>
-                  <th className="text-right font-medium px-4 py-2">Pack size</th>
-                  <th className="text-right font-medium px-4 py-2">Produced</th>
-                  <th className="text-right font-medium px-4 py-2">Released</th>
-                  <th className="text-right font-medium px-4 py-2">In hand</th>
+                  <th className="text-left font-medium px-4 py-2">{t("drug")}</th>
+                  <th className="text-left font-medium px-4 py-2">{t("batch")}</th>
+                  <th className="text-left font-medium px-4 py-2">{t("mfgExpiry")}</th>
+                  <th className="text-right font-medium px-4 py-2">{t("packSizeShort")}</th>
+                  <th className="text-right font-medium px-4 py-2">{t("produced")}</th>
+                  <th className="text-right font-medium px-4 py-2">{t("released")}</th>
+                  <th className="text-right font-medium px-4 py-2">{t("inHand")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -614,21 +616,21 @@ function BatchesSection() {
                       <ExpiryBadge date={b.expiry_date} />
                     </td>
                     <td className="px-4 py-2 text-right text-xs text-muted-foreground">
-                      {b.pack_size} / pack
+                      {b.pack_size} / {t("perPack")}
                     </td>
                     <td className="px-4 py-2 text-right">
-                      {packsOf(b.qty_produced, b.pack_size)} packs
+                      {packsOf(b.qty_produced, b.pack_size)} {t("packs")}
                       <div className="text-xs text-muted-foreground">
-                        {b.qty_produced} units
+                        {b.qty_produced} {t("units")}
                       </div>
                     </td>
                     <td className="px-4 py-2 text-right text-muted-foreground">
-                      {packsOf(b.qty_released, b.pack_size)} packs
+                      {packsOf(b.qty_released, b.pack_size)} {t("packs")}
                     </td>
                     <td className="px-4 py-2 text-right font-medium">
-                      {packsOf(b.qty_in_hand, b.pack_size)} packs
+                      {packsOf(b.qty_in_hand, b.pack_size)} {t("packs")}
                       <div className="text-xs font-normal text-muted-foreground">
-                        {b.qty_in_hand} units
+                        {b.qty_in_hand} {t("units")}
                       </div>
                     </td>
                   </tr>
@@ -646,22 +648,24 @@ function BatchesSection() {
 // ─── Outward (manufacturer) ───────────────────────────────────────────────
 
 function OutwardSection() {
+  const t = useTranslations("inventory")
   return (
     <DispatchSection
       direction="outbound"
-      title="Outward dispatches"
-      description="Goods you have shipped to C&F agents"
+      title={t("outwardDispatches")}
+      description={t("outwardToAgents")}
       formMode="dispatch"
     />
   )
 }
 
 function OutboundSection() {
+  const t = useTranslations("inventory")
   return (
     <DispatchSection
       direction="outbound"
-      title="Outward dispatches"
-      description="Goods you have shipped downstream"
+      title={t("outwardDispatches")}
+      description={t("outwardDownstream")}
       formMode="dispatch"
       onlyType="SALE"
     />
@@ -671,11 +675,12 @@ function OutboundSection() {
 // ─── Inbound (incoming shipments & returns awaiting acknowledgement) ───────
 
 function InboundSection() {
+  const t = useTranslations("inventory")
   return (
     <DispatchSection
       direction="inbound"
-      title="Inbound"
-      description="Shipments and returns sent to you, awaiting your acknowledgement"
+      title={t("inboundTitle")}
+      description={t("inboundDescription")}
       formMode="ack"
     />
   )
@@ -684,11 +689,12 @@ function InboundSection() {
 // ─── Returns received (manufacturer: incoming from C&F) ───────────────────
 
 function ReturnsReceivedSection() {
+  const t = useTranslations("inventory")
   return (
     <DispatchSection
       direction="inbound"
-      title="Returns received"
-      description="Stock C&F agents have returned to you"
+      title={t("returnsReceivedTitle")}
+      description={t("returnsReceivedDescription")}
       formMode="ack"
       onlyType="RETURN"
     />
@@ -698,11 +704,12 @@ function ReturnsReceivedSection() {
 // ─── Returns (C&F: outgoing returns to manufacturer) ──────────────────────
 
 function ReturnsSection() {
+  const t = useTranslations("inventory")
   return (
     <DispatchSection
       direction="outbound"
-      title="Returns to supplier"
-      description="Stock you have returned upstream to a supplier"
+      title={t("returnsToSupplier")}
+      description={t("returnsToSupplierDescription")}
       formMode="return"
       onlyType="RETURN"
     />
@@ -712,11 +719,12 @@ function ReturnsSection() {
 // ─── Retailer dispatch (retailer → hospital / de-addiction centre) ─────────
 
 function RetailerDispatchSection() {
+  const t = useTranslations("inventory")
   return (
     <DispatchSection
       direction="outbound"
-      title="Outward dispatches"
-      description="Goods you have shipped to hospitals and de-addiction centres"
+      title={t("outwardDispatches")}
+      description={t("outwardToFacilities")}
       formMode="dispatch"
       onlyType="SALE"
     />
@@ -726,6 +734,7 @@ function RetailerDispatchSection() {
 // ─── Customer sales (retailer → walk-in consumer, terminal) ────────────────
 
 function CustomerSalesSection() {
+  const t = useTranslations("inventory")
   const sales = useQuery<CustomerSale[]>({
     queryKey: ["inventory", "customer-sales"],
     queryFn: () => inventoryApi.listCustomerSales({ limit: 100 }),
@@ -735,21 +744,20 @@ function CustomerSalesSection() {
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-base font-semibold">Customer sales</h2>
+          <h2 className="text-base font-semibold">{t("customerSalesTitle")}</h2>
           <p className="text-sm text-muted-foreground">
-            Sales to walk-in customers. These are final — stock leaves the chain
-            and there is no acknowledgement.
+            {t("customerSalesDescription")}
           </p>
         </div>
         <NewCustomerSaleForm refetch={() => sales.refetch()} />
       </div>
 
       {sales.isLoading ? (
-        <p className="text-sm text-muted-foreground">Loading…</p>
+        <p className="text-sm text-muted-foreground">{t("loading")}</p>
       ) : (sales.data?.length ?? 0) === 0 ? (
         <Card>
           <CardContent className="py-10 text-center text-sm text-muted-foreground">
-            No customer sales logged yet.
+            {t("noCustomerSales")}
           </CardContent>
         </Card>
       ) : (
@@ -758,12 +766,12 @@ function CustomerSalesSection() {
             <table className="w-full text-sm">
               <thead className="border-b bg-slate-50/60">
                 <tr className="text-left text-xs text-muted-foreground">
-                  <th className="px-4 py-2 font-medium">Date</th>
-                  <th className="px-4 py-2 font-medium">Customer</th>
-                  <th className="px-4 py-2 font-medium">Drug</th>
-                  <th className="px-4 py-2 font-medium">Batch</th>
-                  <th className="px-4 py-2 font-medium">Qty</th>
-                  <th className="px-4 py-2 font-medium">Invoice</th>
+                  <th className="px-4 py-2 font-medium">{t("date")}</th>
+                  <th className="px-4 py-2 font-medium">{t("customer")}</th>
+                  <th className="px-4 py-2 font-medium">{t("drug")}</th>
+                  <th className="px-4 py-2 font-medium">{t("batch")}</th>
+                  <th className="px-4 py-2 font-medium">{t("quantityShort")}</th>
+                  <th className="px-4 py-2 font-medium">{t("invoice")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -773,7 +781,7 @@ function CustomerSalesSection() {
                     <td className="px-4 py-2 font-medium">{s.customer_name}</td>
                     <td className="px-4 py-2">{s.drug_generic_name ?? s.drug_code}</td>
                     <td className="px-4 py-2">{s.batch_no ?? "—"}</td>
-                    <td className="px-4 py-2">{s.qty} units</td>
+                    <td className="px-4 py-2">{s.qty} {t("units")}</td>
                     <td className="px-4 py-2">{s.invoice_no}</td>
                   </tr>
                 ))}
@@ -787,6 +795,8 @@ function CustomerSalesSection() {
 }
 
 function NewCustomerSaleForm({ refetch }: { refetch: () => void }) {
+  const t = useTranslations("inventory")
+  const tCommon = useTranslations("common")
   const qc = useQueryClient()
   const [open, setOpen] = useState(false)
   const [form, setForm] = useState({
@@ -822,7 +832,7 @@ function NewCustomerSaleForm({ refetch }: { refetch: () => void }) {
         invoice_date: form.invoice_date,
       }),
     onSuccess: () => {
-      toast.success("Sale recorded")
+      toast.success(t("saleRecorded"))
       setOpen(false)
       resetForm()
       qc.invalidateQueries({ queryKey: ["inventory"] })
@@ -847,7 +857,7 @@ function NewCustomerSaleForm({ refetch }: { refetch: () => void }) {
     return (
       <Button size="sm" onClick={() => setOpen(true)} className="gap-1">
         <PlusCircle className="h-3.5 w-3.5" />
-        New sale
+        {t("newSale")}
       </Button>
     )
   }
@@ -855,20 +865,20 @@ function NewCustomerSaleForm({ refetch }: { refetch: () => void }) {
   return (
     <Card className="w-full">
       <CardHeader>
-        <CardTitle className="text-base">New customer sale</CardTitle>
+        <CardTitle className="text-base">{t("newCustomerSale")}</CardTitle>
         <CardDescription>
-          Record a sale to a walk-in customer. This is final and cannot be reversed.
+          {t("newCustomerSaleDescription")}
         </CardDescription>
       </CardHeader>
       <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div className="md:col-span-2">
-          <Label>Batch</Label>
+          <Label>{t("batch")}</Label>
           <Select
             value={form.batch_id}
             onValueChange={(v) => setForm({ ...form, batch_id: v })}
           >
             <SelectTrigger>
-              <SelectValue placeholder="Pick a batch you hold" />
+              <SelectValue placeholder={t("pickHeldBatch")} />
             </SelectTrigger>
             <SelectContent>
               {(stock.data ?? [])
@@ -876,14 +886,14 @@ function NewCustomerSaleForm({ refetch }: { refetch: () => void }) {
                 .map((b) => (
                   <SelectItem key={b.batch_id} value={b.batch_id}>
                     {b.batch_no} — {b.drug_generic_name} ·{" "}
-                    {packsOf(b.qty_in_hand, b.pack_size)} packs avail.
+                    {t("packsAvailable", { count: packsOf(b.qty_in_hand, b.pack_size) })}
                   </SelectItem>
                 ))}
             </SelectContent>
           </Select>
         </div>
         <div>
-          <Label>Number of packs</Label>
+          <Label>{t("numberOfPacks")}</Label>
           <Input
             type="number"
             min={1}
@@ -893,28 +903,28 @@ function NewCustomerSaleForm({ refetch }: { refetch: () => void }) {
           />
           {selectedBatch && (
             <p className="text-xs text-muted-foreground mt-1">
-              {availablePacks} packs available
+              {t("packsAvailable", { count: availablePacks })}
             </p>
           )}
         </div>
         <div>
-          <Label>Customer name</Label>
+          <Label>{t("customerName")}</Label>
           <Input
             value={form.customer_name}
             onChange={(e) => setForm({ ...form, customer_name: e.target.value })}
-            placeholder="Walk-in customer"
+            placeholder={t("walkInCustomer")}
           />
         </div>
         <div>
-          <Label>Invoice / bill no.</Label>
+          <Label>{t("invoiceBillNumber")}</Label>
           <Input
             value={form.invoice_no}
             onChange={(e) => setForm({ ...form, invoice_no: e.target.value })}
-            placeholder="e.g. CS-0001"
+            placeholder={t("saleInvoiceExample")}
           />
         </div>
         <div>
-          <Label>Invoice date</Label>
+          <Label>{t("invoiceDate")}</Label>
           <Input
             type="date"
             value={form.invoice_date}
@@ -928,14 +938,14 @@ function NewCustomerSaleForm({ refetch }: { refetch: () => void }) {
             onClick={() => { setOpen(false); resetForm() }}
             disabled={submit.isPending}
           >
-            Cancel
+            {tCommon("cancel")}
           </Button>
           <Button
             size="sm"
             onClick={() => submit.mutate()}
             disabled={!formValid || submit.isPending}
           >
-            {submit.isPending ? "Recording…" : "Record sale"}
+            {submit.isPending ? t("recording") : t("recordSale")}
           </Button>
         </div>
       </CardContent>
@@ -945,46 +955,37 @@ function NewCustomerSaleForm({ refetch }: { refetch: () => void }) {
 
 // ─── Destruction section (manufacturer) ───────────────────────────────────
 
-const DESTRUCTION_STATUS_LABELS: Record<DestructionStatus, string> = {
-  PENDING:     "Awaiting review",
-  APPROVED:    "Phase 1 approved — upload cert",
-  REJECTED:    "Rejected",
-  CANCELLED:   "Cancelled",
-  DOC_PENDING: "Cert submitted — under review",
-  COMPLETED:   "Completed — stock written off",
-  DOC_REJECTED:"Cert rejected — re-upload",
-}
-
 function DestructionStatusBadge({ status }: { status: DestructionStatus }) {
+  const t = useTranslations("inventory")
   if (status === "COMPLETED") return (
     <Badge className="bg-green-100 text-green-800 hover:bg-green-100 gap-1 shrink-0">
-      <CheckCircle2 className="h-3 w-3" /> Completed
+      <CheckCircle2 className="h-3 w-3" /> {t("completed")}
     </Badge>
   )
   if (status === "APPROVED") return (
     <Badge className="bg-blue-100 text-blue-800 hover:bg-blue-100 gap-1 shrink-0">
-      <CheckCircle2 className="h-3 w-3" /> Phase 1 approved
+      <CheckCircle2 className="h-3 w-3" /> {t("phase1Approved")}
     </Badge>
   )
   if (status === "REJECTED" || status === "CANCELLED") return (
     <Badge variant="destructive" className="gap-1 shrink-0">
-      <XCircle className="h-3 w-3" /> {status === "REJECTED" ? "Rejected" : "Cancelled"}
+      <XCircle className="h-3 w-3" /> {status === "REJECTED" ? t("rejected") : t("cancelled")}
     </Badge>
   )
   if (status === "DOC_PENDING") return (
     <Badge variant="outline" className="border-amber-300 text-amber-800 bg-amber-50 gap-1 shrink-0">
-      <Clock className="h-3 w-3" /> Cert under review
+      <Clock className="h-3 w-3" /> {t("certUnderReview")}
     </Badge>
   )
   if (status === "DOC_REJECTED") return (
     <Badge variant="outline" className="border-red-300 text-red-700 bg-red-50 gap-1 shrink-0">
-      <XCircle className="h-3 w-3" /> Cert rejected
+      <XCircle className="h-3 w-3" /> {t("certRejected")}
     </Badge>
   )
   // PENDING
   return (
     <Badge variant="secondary" className="gap-1 shrink-0">
-      <Clock className="h-3 w-3" /> Pending review
+      <Clock className="h-3 w-3" /> {t("pendingReview")}
     </Badge>
   )
 }
@@ -996,6 +997,8 @@ function RequestDestructionModal({
   batch: StockLedgerRow
   onClose: () => void
 }) {
+  const t = useTranslations("inventory")
+  const tCommon = useTranslations("common")
   const queryClient = useQueryClient()
   const packsInHand = packsOf(batch.qty_in_hand, batch.pack_size)
   const [reason, setReason] = useState("")
@@ -1009,7 +1012,7 @@ function RequestDestructionModal({
         reason,
       }),
     onSuccess: () => {
-      toast.success("Destruction request submitted")
+      toast.success(t("destructionSubmitted"))
       queryClient.invalidateQueries({ queryKey: ["destruction-requests"] })
       onClose()
     },
@@ -1026,15 +1029,15 @@ function RequestDestructionModal({
         <div className="flex items-start gap-2">
           <Flame className="h-4 w-4 text-destructive mt-0.5 shrink-0" />
           <div>
-            <p className="font-semibold">Request destruction</p>
+            <p className="font-semibold">{t("requestDestruction")}</p>
             <p className="text-xs text-muted-foreground mt-0.5">
-              {batch.drug_generic_name} · Batch {batch.batch_no}
+              {batch.drug_generic_name} · {t("batchValue", { batch: batch.batch_no })}
             </p>
           </div>
         </div>
 
         <div className="space-y-1.5">
-          <Label>Packs to destroy *</Label>
+          <Label>{t("packsToDestroy")}</Label>
           <Input
             type="number"
             min={1}
@@ -1043,15 +1046,15 @@ function RequestDestructionModal({
             onChange={(e) => setNumPacks(e.target.value)}
           />
           <p className="text-xs text-muted-foreground">
-            {packsInHand} packs in hand ({batch.pack_size} units / pack)
-            {numPacksNum > 0 && ` · destroying ${numPacksNum * batch.pack_size} units`}
+            {t("destructionAvailability", { packs: packsInHand, size: batch.pack_size })}
+            {numPacksNum > 0 && ` · ${t("destroyingUnits", { count: numPacksNum * batch.pack_size })}`}
           </p>
         </div>
 
         <div className="space-y-1.5">
-          <Label>Reason *</Label>
+          <Label>{t("reasonRequired")}</Label>
           <Textarea
-            placeholder="Expired stock, damaged goods, etc. (min 5 chars)"
+            placeholder={t("destructionReasonPlaceholder")}
             value={reason}
             onChange={(e) => setReason(e.target.value)}
             className="min-h-[80px]"
@@ -1059,14 +1062,14 @@ function RequestDestructionModal({
         </div>
 
         <div className="flex gap-2 justify-end">
-          <Button variant="outline" onClick={onClose} disabled={mutation.isPending}>Cancel</Button>
+          <Button variant="outline" onClick={onClose} disabled={mutation.isPending}>{tCommon("cancel")}</Button>
           <Button
             variant="destructive"
             disabled={!valid || mutation.isPending}
             onClick={() => mutation.mutate()}
           >
             {mutation.isPending && <RefreshCw className="mr-2 h-3 w-3 animate-spin" />}
-            Submit request
+            {t("submitRequest")}
           </Button>
         </div>
       </div>
@@ -1083,13 +1086,15 @@ function UploadCertModal({
   request: DestructionRequest
   onClose: () => void
 }) {
+  const t = useTranslations("inventory")
+  const tCommon = useTranslations("common")
   const queryClient = useQueryClient()
   const [file, setFile] = useState<File | null>(null)
   const [uploading, setUploading] = useState(false)
 
   const mutation = useMutation({
     mutationFn: async () => {
-      if (!file) throw new Error("Please select a file")
+      if (!file) throw new Error(t("selectFile"))
       setUploading(true)
       const s3Key = await uploadDestructionCert(file)
       setUploading(false)
@@ -1098,7 +1103,7 @@ function UploadCertModal({
       })
     },
     onSuccess: () => {
-      toast.success("Destruction certificate submitted")
+      toast.success(t("certificateSubmitted"))
       queryClient.invalidateQueries({ queryKey: ["destruction-requests"] })
       onClose()
     },
@@ -1112,19 +1117,19 @@ function UploadCertModal({
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4">
       <div className="bg-white rounded-xl shadow-xl w-full max-w-md p-6 space-y-4">
         <div>
-          <p className="font-semibold">Upload destruction certificate</p>
+          <p className="font-semibold">{t("uploadCertificate")}</p>
           <p className="text-xs text-muted-foreground mt-0.5">
-            {request.drug_generic_name} · Batch {request.batch_no} ·{" "}
-            {fmtPacks(request.qty_to_destroy, request.pack_size)}
+            {request.drug_generic_name} · {t("batchValue", { batch: request.batch_no ?? "—" })} ·{" "}
+            {t("packQuantity", { packs: packsOf(request.qty_to_destroy, request.pack_size), units: request.qty_to_destroy })}
           </p>
           {request.status === "DOC_REJECTED" && request.phase2_review_notes && (
             <p className="mt-2 text-xs text-red-700 bg-red-50 border border-red-200 rounded p-2">
-              <b>Inspector notes: </b>{request.phase2_review_notes}
+              <b>{t("inspectorNotes")} </b>{request.phase2_review_notes}
             </p>
           )}
         </div>
         <div className="space-y-1.5">
-          <Label>Certificate document (PDF / image) *</Label>
+          <Label>{t("certificateDocument")}</Label>
           <input
             type="file"
             accept="application/pdf,image/jpeg,image/jpg,image/png"
@@ -1133,23 +1138,23 @@ function UploadCertModal({
           />
           {file && <p className="text-xs text-green-700">✓ {file.name}</p>}
           <p className="text-xs text-muted-foreground">
-            Upload the destruction certificate on company letterhead with photographs.
+            {t("certificateHelp")}
           </p>
         </div>
         <div className="flex gap-2 justify-end">
           <Button variant="outline" onClick={onClose} disabled={mutation.isPending || uploading}>
-            Cancel
+            {tCommon("cancel")}
           </Button>
           <Button
             disabled={!file || mutation.isPending || uploading}
             onClick={() => mutation.mutate()}
           >
             {uploading ? (
-              <><RefreshCw className="mr-2 h-3 w-3 animate-spin" /> Uploading…</>
+              <><RefreshCw className="mr-2 h-3 w-3 animate-spin" /> {t("uploading")}</>
             ) : mutation.isPending ? (
-              <><RefreshCw className="mr-2 h-3 w-3 animate-spin" /> Submitting…</>
+              <><RefreshCw className="mr-2 h-3 w-3 animate-spin" /> {t("submitting")}</>
             ) : (
-              "Submit certificate"
+              t("submitCertificate")
             )}
           </Button>
         </div>
@@ -1159,6 +1164,7 @@ function UploadCertModal({
 }
 
 function DestructionSection() {
+  const t = useTranslations("inventory")
   const { accessToken, isHydrated } = useAuthStore()
   const queryClient = useQueryClient()
   const [selectedBatch, setSelectedBatch] = useState<StockLedgerRow | null>(null)
@@ -1184,7 +1190,7 @@ function DestructionSection() {
     mutationFn: (id: string) =>
       api.patch(`/v1/inventory/destruction-requests/${id}/cancel`, {}),
     onSuccess: () => {
-      toast.success("Destruction request cancelled")
+      toast.success(t("destructionCancelled"))
       queryClient.invalidateQueries({ queryKey: ["destruction-requests"] })
     },
     onError: (err: Error) => toast.error(err.message),
@@ -1214,7 +1220,7 @@ function DestructionSection() {
         <CardHeader>
           <CardTitle className="text-sm flex items-center gap-2">
             <Flame className="h-4 w-4 text-destructive" />
-            Expired stock in hand
+            {t("expiredStockTitle")}
           </CardTitle>
         </CardHeader>
         <CardContent>
@@ -1224,17 +1230,17 @@ function DestructionSection() {
             </div>
           ) : expiredStock.length === 0 ? (
             <p className="text-sm text-muted-foreground py-4 text-center">
-              No expired stock in hand — nothing to destroy.
+              {t("noExpiredStock")}
             </p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead className="border-b bg-slate-50">
                   <tr>
-                    <th className="px-4 py-2.5 text-left text-xs font-medium text-muted-foreground">Drug</th>
-                    <th className="px-4 py-2.5 text-left text-xs font-medium text-muted-foreground">Batch</th>
-                    <th className="px-4 py-2.5 text-left text-xs font-medium text-muted-foreground">Expired on</th>
-                    <th className="px-4 py-2.5 text-right text-xs font-medium text-muted-foreground">In hand</th>
+                    <th className="px-4 py-2.5 text-left text-xs font-medium text-muted-foreground">{t("drug")}</th>
+                    <th className="px-4 py-2.5 text-left text-xs font-medium text-muted-foreground">{t("batch")}</th>
+                    <th className="px-4 py-2.5 text-left text-xs font-medium text-muted-foreground">{t("expiredOn")}</th>
+                    <th className="px-4 py-2.5 text-right text-xs font-medium text-muted-foreground">{t("inHand")}</th>
                     <th className="px-4 py-2.5" />
                   </tr>
                 </thead>
@@ -1245,7 +1251,7 @@ function DestructionSection() {
                     <tr key={r.ledger_id} className={expiryRowClass(status)}>
                       <td className="px-4 py-2.5">
                         <div className="font-medium">{r.drug_generic_name}</div>
-                        <div className="text-xs text-muted-foreground">{r.drug_code} · Sch {r.drug_schedule}</div>
+                        <div className="text-xs text-muted-foreground">{r.drug_code} · {t("scheduleShort", { schedule: r.drug_schedule })}</div>
                       </td>
                       <td className="px-4 py-2.5 font-mono text-xs">{r.batch_no}</td>
                       <td className={`px-4 py-2.5 text-xs ${expiryTextClass(status)}`}>
@@ -1253,9 +1259,9 @@ function DestructionSection() {
                         <ExpiryBadge date={r.expiry_date} />
                       </td>
                       <td className="px-4 py-2.5 text-right font-medium">
-                        {packsOf(r.qty_in_hand, r.pack_size)} packs
+                        {packsOf(r.qty_in_hand, r.pack_size)} {t("packs")}
                         <div className="text-xs font-normal text-muted-foreground">
-                          {r.qty_in_hand} units
+                          {r.qty_in_hand} {t("units")}
                         </div>
                       </td>
                       <td className="px-4 py-2.5 text-right">
@@ -1265,7 +1271,7 @@ function DestructionSection() {
                           className="h-7 text-xs border-destructive text-destructive hover:bg-red-50"
                           onClick={() => setSelectedBatch(r)}
                         >
-                          <Flame className="h-3 w-3 mr-1" /> Request destruction
+                          <Flame className="h-3 w-3 mr-1" /> {t("requestDestruction")}
                         </Button>
                       </td>
                     </tr>
@@ -1282,7 +1288,7 @@ function DestructionSection() {
       <Card>
         <CardHeader>
           <div className="flex items-center justify-between">
-            <CardTitle className="text-sm">Destruction requests</CardTitle>
+            <CardTitle className="text-sm">{t("destructionRequests")}</CardTitle>
             <Select
               value={statusFilter}
               onValueChange={(v) => setStatusFilter(v as DestructionStatus | "ALL")}
@@ -1291,14 +1297,14 @@ function DestructionSection() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="ALL">All</SelectItem>
-                <SelectItem value="PENDING">Pending review</SelectItem>
-                <SelectItem value="APPROVED">Phase 1 approved</SelectItem>
-                <SelectItem value="DOC_PENDING">Cert under review</SelectItem>
-                <SelectItem value="COMPLETED">Completed</SelectItem>
-                <SelectItem value="REJECTED">Rejected</SelectItem>
-                <SelectItem value="CANCELLED">Cancelled</SelectItem>
-                <SelectItem value="DOC_REJECTED">Cert rejected</SelectItem>
+                <SelectItem value="ALL">{t("all")}</SelectItem>
+                <SelectItem value="PENDING">{t("pendingReview")}</SelectItem>
+                <SelectItem value="APPROVED">{t("phase1Approved")}</SelectItem>
+                <SelectItem value="DOC_PENDING">{t("certUnderReview")}</SelectItem>
+                <SelectItem value="COMPLETED">{t("completed")}</SelectItem>
+                <SelectItem value="REJECTED">{t("rejected")}</SelectItem>
+                <SelectItem value="CANCELLED">{t("cancelled")}</SelectItem>
+                <SelectItem value="DOC_REJECTED">{t("certRejected")}</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -1309,17 +1315,17 @@ function DestructionSection() {
               <RefreshCw className="h-5 w-5 animate-spin text-muted-foreground" />
             </div>
           ) : (requests.data ?? []).length === 0 ? (
-            <p className="text-sm text-muted-foreground py-4 text-center">No destruction requests yet.</p>
+            <p className="text-sm text-muted-foreground py-4 text-center">{t("noDestructionRequests")}</p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead className="border-b bg-slate-50">
                   <tr>
-                    <th className="px-4 py-2.5 text-left text-xs font-medium text-muted-foreground">Drug / Batch</th>
-                    <th className="px-4 py-2.5 text-right text-xs font-medium text-muted-foreground">Qty</th>
-                    <th className="px-4 py-2.5 text-left text-xs font-medium text-muted-foreground">Reason</th>
-                    <th className="px-4 py-2.5 text-left text-xs font-medium text-muted-foreground">Status</th>
-                    <th className="px-4 py-2.5 text-left text-xs font-medium text-muted-foreground">Requested</th>
+                    <th className="px-4 py-2.5 text-left text-xs font-medium text-muted-foreground">{t("drugBatch")}</th>
+                    <th className="px-4 py-2.5 text-right text-xs font-medium text-muted-foreground">{t("quantityShort")}</th>
+                    <th className="px-4 py-2.5 text-left text-xs font-medium text-muted-foreground">{t("reason")}</th>
+                    <th className="px-4 py-2.5 text-left text-xs font-medium text-muted-foreground">{t("status")}</th>
+                    <th className="px-4 py-2.5 text-left text-xs font-medium text-muted-foreground">{t("requested")}</th>
                     <th className="px-4 py-2.5" />
                   </tr>
                 </thead>
@@ -1331,9 +1337,9 @@ function DestructionSection() {
                         <div className="text-xs text-muted-foreground font-mono">{r.batch_no ?? r.drug_code}</div>
                       </td>
                       <td className="px-4 py-2.5 text-right font-medium">
-                        {packsOf(r.qty_to_destroy, r.pack_size)} packs
+                        {packsOf(r.qty_to_destroy, r.pack_size)} {t("packs")}
                         <div className="text-xs font-normal text-muted-foreground">
-                          {r.qty_to_destroy} units
+                          {r.qty_to_destroy} {t("units")}
                         </div>
                       </td>
                       <td className="px-4 py-2.5 text-xs max-w-[160px] truncate" title={r.reason}>{r.reason}</td>
@@ -1341,12 +1347,12 @@ function DestructionSection() {
                         <DestructionStatusBadge status={r.status} />
                         {r.phase1_review_notes && (
                           <p className="text-xs text-muted-foreground mt-0.5 max-w-[200px]">
-                            P1: {r.phase1_review_notes}
+                            {t("phase1Notes", { notes: r.phase1_review_notes })}
                           </p>
                         )}
                         {r.phase2_review_notes && (
                           <p className="text-xs text-red-700 mt-0.5 max-w-[200px]">
-                            P2: {r.phase2_review_notes}
+                            {t("phase2Notes", { notes: r.phase2_review_notes })}
                           </p>
                         )}
                       </td>
@@ -1363,7 +1369,7 @@ function DestructionSection() {
                               className="h-7 text-xs"
                               onClick={() => setUploadTarget(r)}
                             >
-                              Upload cert
+                              {t("uploadCert")}
                             </Button>
                           )}
                           {/* PENDING → can cancel */}
@@ -1375,7 +1381,7 @@ function DestructionSection() {
                               disabled={cancelMutation.isPending}
                               onClick={() => cancelMutation.mutate(r.destruction_id)}
                             >
-                              <Ban className="h-3 w-3 mr-1" /> Cancel
+                              <Ban className="h-3 w-3 mr-1" /> {t("cancel")}
                             </Button>
                           )}
                         </div>
@@ -1409,6 +1415,7 @@ function DispatchSection({
   formMode,
   onlyType,
 }: DispatchSectionProps) {
+  const t = useTranslations("inventory")
   const qc = useQueryClient()
   const { data: profile } = useQuery<FirmProfile>({
     queryKey: ["firm-profile"],
@@ -1446,7 +1453,7 @@ function DispatchSection({
           <CardContent className="p-10 text-center">
             <Truck className="h-10 w-10 mx-auto text-muted-foreground/50" />
             <p className="text-sm text-muted-foreground mt-3">
-              Nothing to show.
+              {t("nothingToShow")}
             </p>
           </CardContent>
         </Card>
@@ -1481,6 +1488,7 @@ function TxnRow({
   callerNodeId: string
   onUpdated: () => void
 }) {
+  const t = useTranslations("inventory")
   const isReceiver = txn.to_node_id === callerNodeId
   const isSender = txn.from_node_id === callerNodeId
   const isInitiated = txn.status === "INITIATED"
@@ -1488,7 +1496,7 @@ function TxnRow({
   const accept = useMutation({
     mutationFn: () => inventoryApi.accept(txn.txn_id),
     onSuccess: () => {
-      toast.success("Accepted — stock credited")
+      toast.success(t("acceptedStockCredited"))
       onUpdated()
     },
     onError: (e) => toast.error(getApiErrorMessage(e)),
@@ -1505,7 +1513,7 @@ function TxnRow({
         note: reasonNote || null,
       }),
     onSuccess: () => {
-      toast.success("Rejected — stock reverted to sender")
+      toast.success(t("rejectedStockReverted"))
       setReasonOpen(null)
       setReasonNote("")
       onUpdated()
@@ -1520,7 +1528,7 @@ function TxnRow({
         note: reasonNote || null,
       }),
     onSuccess: () => {
-      toast.success("Cancelled — stock returned to your ledger")
+      toast.success(t("cancelledStockReturned"))
       setReasonOpen(null)
       setReasonNote("")
       onUpdated()
@@ -1534,8 +1542,8 @@ function TxnRow({
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-sm font-medium">
-              {txn.txn_type === "RETURN" ? "Return" : "Dispatch"} ·{" "}
-              {fmtPacks(txn.qty, txn.pack_size)}
+              {txn.txn_type === "RETURN" ? t("return") : t("dispatchLabel")} ·{" "}
+              {t("packQuantity", { packs: packsOf(txn.qty, txn.pack_size), units: txn.qty })}
             </span>
             <StatusPill status={txn.status} />
             {txn.drug_generic_name && (
@@ -1545,25 +1553,29 @@ function TxnRow({
             )}
           </div>
           <div className="text-xs text-muted-foreground mt-1">
-            <span className="font-mono">{txn.batch_no ?? "—"}</span> · From{" "}
+            <span className="font-mono">{txn.batch_no ?? "—"}</span> · {t("from")}{" "}
             <b>{txn.from_trade_name ?? txn.from_ufid ?? txn.from_node_id}</b>{" "}
-            → To <b>{txn.to_trade_name ?? txn.to_ufid ?? txn.to_node_id}</b>
+            → {t("to")} <b>{txn.to_trade_name ?? txn.to_ufid ?? txn.to_node_id}</b>
           </div>
           <div className="text-xs text-muted-foreground mt-0.5">
-            Invoice {txn.invoice_no} · {fmtDate(txn.invoice_date)} · Logged{" "}
+            {t("invoice")} {txn.invoice_no} · {fmtDate(txn.invoice_date)} · {t("logged")}{" "}
             {fmtDate(txn.logged_at)}
           </div>
           {(txn.vehicle_no || txn.logistics_partner) && (
             <div className="text-xs text-muted-foreground mt-0.5">
-              Transport: {txn.logistics_partner ?? "—"}
-              {txn.vehicle_no ? ` · Vehicle ${txn.vehicle_no}` : ""}
+              {t("transport")} {txn.logistics_partner ?? "—"}
+              {txn.vehicle_no ? ` · ${t("vehicleValue", { number: txn.vehicle_no })}` : ""}
               {txn.logistics_phone ? ` · ${txn.logistics_phone}` : ""}
             </div>
           )}
           {txn.latest_acknowledgement?.reason_code && (
             <div className="text-xs text-muted-foreground mt-1">
-              <b>Reason:</b>{" "}
-              {ACK_REASON_LABELS[txn.latest_acknowledgement.reason_code]}
+              <b>{t("reasonLabel")}</b>{" "}
+              {{
+                NEVER_RECEIVED: t("ackNeverReceived"), DAMAGED: t("ackDamaged"), WRONG_BATCH: t("ackWrongBatch"),
+                WRONG_QTY: t("ackWrongQuantity"), EXPIRED: t("ackExpired"), DUPLICATE: t("ackDuplicate"),
+                DATA_ENTRY_ERROR: t("ackDataError"), OTHER: t("other"),
+              }[txn.latest_acknowledgement.reason_code]}
               {txn.latest_acknowledgement.reason_note
                 ? ` — ${txn.latest_acknowledgement.reason_note}`
                 : ""}
@@ -1583,7 +1595,7 @@ function TxnRow({
                   className="gap-1"
                 >
                   <CheckCircle2 className="h-3.5 w-3.5 text-green-600" />
-                  Accept
+                  {t("accept")}
                 </Button>
                 <Button
                   size="sm"
@@ -1592,7 +1604,7 @@ function TxnRow({
                   className="gap-1"
                 >
                   <XCircle className="h-3.5 w-3.5 text-red-600" />
-                  Reject
+                  {t("reject")}
                 </Button>
               </>
             )}
@@ -1604,7 +1616,7 @@ function TxnRow({
                 className="gap-1 text-muted-foreground"
               >
                 <Ban className="h-3.5 w-3.5" />
-                Cancel
+                {t("cancel")}
               </Button>
             )}
           </div>
@@ -1613,7 +1625,7 @@ function TxnRow({
 
       {reasonOpen && (
         <div className="mt-3 rounded-md border bg-slate-50 p-3 space-y-2">
-          <Label className="text-xs">Reason</Label>
+          <Label className="text-xs">{t("reason")}</Label>
           <Select
             value={reasonCode}
             onValueChange={(v) => setReasonCode(v as AckReasonCode)}
@@ -1624,13 +1636,17 @@ function TxnRow({
             <SelectContent>
               {(Object.keys(ACK_REASON_LABELS) as AckReasonCode[]).map((c) => (
                 <SelectItem key={c} value={c}>
-                  {ACK_REASON_LABELS[c]}
+                  {{
+                    NEVER_RECEIVED: t("ackNeverReceived"), DAMAGED: t("ackDamaged"), WRONG_BATCH: t("ackWrongBatch"),
+                    WRONG_QTY: t("ackWrongQuantity"), EXPIRED: t("ackExpired"), DUPLICATE: t("ackDuplicate"),
+                    DATA_ENTRY_ERROR: t("ackDataError"), OTHER: t("other"),
+                  }[c]}
                 </SelectItem>
               ))}
             </SelectContent>
           </Select>
           <Textarea
-            placeholder="Add a note (optional)"
+            placeholder={t("addNote")}
             value={reasonNote}
             onChange={(e) => setReasonNote(e.target.value)}
             className="min-h-[60px]"
@@ -1641,7 +1657,7 @@ function TxnRow({
               variant="ghost"
               onClick={() => setReasonOpen(null)}
             >
-              Close
+              {t("close")}
             </Button>
             <Button
               size="sm"
@@ -1651,7 +1667,7 @@ function TxnRow({
               }
               disabled={reject.isPending || cancel.isPending}
             >
-              {reasonOpen === "reject" ? "Confirm reject" : "Confirm cancel"}
+              {reasonOpen === "reject" ? t("confirmReject") : t("confirmCancel")}
             </Button>
           </div>
         </div>
@@ -1663,6 +1679,9 @@ function TxnRow({
 // ─── New dispatch form (manufacturer) ────────────────────────────────────
 
 function NewDispatchForm({ refetch }: { refetch: () => void }) {
+  const t = useTranslations("inventory")
+  const tCommon = useTranslations("common")
+  const tRoles = useTranslations("roles")
   const qc = useQueryClient()
   const [open, setOpen] = useState(false)
   const [form, setForm] = useState({
@@ -1689,14 +1708,14 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
   // What this node may dispatch to (mirrors backend SUPPLY_EDGES) — for labels.
   const destHint =
     profile?.node_type === "MANUFACTURER"
-      ? "C&F / Wholesaler"
+      ? t("destCfWholesaler")
       : profile?.node_type === "CF_AGENT"
-        ? "Wholesaler / Retailer"
+        ? t("destWholesalerRetailer")
         : profile?.node_type === "WHOLESALER"
-          ? "Retailer"
+          ? t("destRetailer")
           : profile?.node_type === "RETAILER"
-            ? "Hospital / De-addiction centre"
-            : "downstream firm"
+            ? t("destFacilities")
+            : t("destDownstream")
 
   // Manufacturers dispatch their own production batches; resellers (C&F,
   // wholesaler) dispatch whatever they hold in their ledger.
@@ -1763,7 +1782,7 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
 
   const submit = useMutation({
     mutationFn: async () => {
-      if (!invoiceFile) throw new Error("Invoice document is required")
+      if (!invoiceFile) throw new Error(t("invoiceRequired"))
       setUploading(true)
       const [invoiceKey, ewayKey] = await Promise.all([
         uploadTxnDoc(invoiceFile, "invoice"),
@@ -1786,7 +1805,7 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
       })
     },
     onSuccess: () => {
-      toast.success("Dispatch logged — awaiting acknowledgement")
+      toast.success(t("dispatchLogged"))
       setOpen(false)
       resetForm()
       qc.invalidateQueries({ queryKey: ["inventory"] })
@@ -1817,7 +1836,7 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
     return (
       <Button size="sm" onClick={() => setOpen(true)} className="gap-1">
         <PlusCircle className="h-3.5 w-3.5" />
-        New dispatch
+        {t("newDispatch")}
       </Button>
     )
   }
@@ -1825,11 +1844,11 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-base">New outward dispatch</CardTitle>
+        <CardTitle className="text-base">{t("newDispatch")}</CardTitle>
       </CardHeader>
       <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div>
-          <Label>Destination ({destHint})</Label>
+          <Label>{t("destination", { hint: destHint })}</Label>
           {/* Manufacturer: quick-pick from approved C&F agents */}
           {isManufacturer && (approvedAgents.data?.length ?? 0) > 0 && (
             <div className="flex flex-wrap gap-1 mb-1.5 mt-1">
@@ -1853,7 +1872,7 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
           <Input
             value={nameQuery}
             onChange={(e) => setNameQuery(e.target.value)}
-            placeholder="Search by name, or paste a UFID below"
+            placeholder={t("searchFirm")}
             className="mb-1.5"
           />
           {(nameSearch.data?.length ?? 0) > 0 && (
@@ -1865,7 +1884,7 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
                   onClick={() => { setForm({ ...form, to_ufid: a.ufid ?? "" }); setNameQuery("") }}
                   className="text-xs px-2 py-0.5 rounded border bg-white text-slate-700 border-slate-300 hover:border-slate-500 transition-colors"
                 >
-                  {a.trade_name} · {a.node_type}
+                  {a.trade_name} · {tRoles(a.node_type)}
                 </button>
               ))}
             </div>
@@ -1881,17 +1900,17 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
             </p>
           )}
           {lookup.isError && form.to_ufid.length > 4 && (
-            <p className="text-xs text-red-700 mt-1">No firm found with this UFID</p>
+            <p className="text-xs text-red-700 mt-1">{t("noFirmUfid")}</p>
           )}
         </div>
         <div>
-          <Label>Batch</Label>
+          <Label>{t("batch")}</Label>
           <Select
             value={form.batch_id}
             onValueChange={(v) => setForm({ ...form, batch_id: v })}
           >
             <SelectTrigger>
-              <SelectValue placeholder="Pick a batch you hold" />
+              <SelectValue placeholder={t("selectBatch")} />
             </SelectTrigger>
             <SelectContent>
               {batchOptions
@@ -1899,14 +1918,14 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
                 .map((b) => (
                   <SelectItem key={b.batch_id} value={b.batch_id}>
                     {b.batch_no} — {b.drug_generic_name} ·{" "}
-                    {packsOf(b.qty_in_hand, b.pack_size)} packs avail.
+                    {t("packsAvailable", { count: packsOf(b.qty_in_hand, b.pack_size) })}
                   </SelectItem>
                 ))}
             </SelectContent>
           </Select>
         </div>
         <div>
-          <Label>Number of packs</Label>
+          <Label>{t("numberOfPacks")}</Label>
           <Input
             type="number"
             min={1}
@@ -1915,26 +1934,26 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
           />
           {selectedBatch && (
             <p className="text-xs text-muted-foreground mt-1">
-              {availablePacks} packs available · {selectedBatch.pack_size} units / pack
+              {t("availablePackDetails", { packs: availablePacks, size: selectedBatch.pack_size })}
               {Number(form.num_packs) > 0 &&
-                ` · dispatching ${Number(form.num_packs) * selectedBatch.pack_size} units`}
+                ` · ${t("dispatchingUnits", { count: Number(form.num_packs) * selectedBatch.pack_size })}`}
             </p>
           )}
           {selectedBatch && Number(form.num_packs) > availablePacks && (
             <p className="text-xs text-red-700 mt-1">
-              Exceeds available ({availablePacks} packs)
+              {t("exceedsAvailable", { count: availablePacks })}
             </p>
           )}
         </div>
         <div>
-          <Label>Invoice number</Label>
+          <Label>{t("invoiceNumber")}</Label>
           <Input
             value={form.invoice_no}
             onChange={(e) => setForm({ ...form, invoice_no: e.target.value })}
           />
         </div>
         <div>
-          <Label>Invoice date</Label>
+          <Label>{t("invoiceDate")}</Label>
           <Input
             type="date"
             value={form.invoice_date}
@@ -1942,39 +1961,39 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
           />
         </div>
         <div>
-          <Label>Challan ref (optional)</Label>
+          <Label>{t("challanOptional")}</Label>
           <Input
             value={form.challan_ref}
             onChange={(e) => setForm({ ...form, challan_ref: e.target.value })}
           />
         </div>
         <div>
-          <Label>Vehicle number *</Label>
+          <Label>{t("vehicleNumber")}</Label>
           <Input
             value={form.vehicle_no}
             onChange={(e) => setForm({ ...form, vehicle_no: e.target.value })}
-            placeholder="e.g. PB10AB1234"
+            placeholder={t("vehiclePlaceholder")}
           />
         </div>
         <div>
-          <Label>Logistics partner *</Label>
+          <Label>{t("logisticsPartner")}</Label>
           <Input
             value={form.logistics_partner}
             onChange={(e) => setForm({ ...form, logistics_partner: e.target.value })}
-            placeholder="Transporter / courier name"
+            placeholder={t("logisticsPlaceholder")}
           />
         </div>
         <div>
-          <Label>Logistics phone</Label>
+          <Label>{t("logisticsPhone")}</Label>
           <Input
             value={form.logistics_phone}
             onChange={(e) => setForm({ ...form, logistics_phone: e.target.value })}
-            placeholder="Transport contact number"
+            placeholder={t("phonePlaceholder")}
           />
         </div>
         <div>
           <Label>
-            Invoice document <span className="text-red-500">*</span>
+            {t("invoiceDocument")} <span className="text-red-500">*</span>
           </Label>
           <input
             type="file"
@@ -1987,7 +2006,7 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
           )}
         </div>
         <div>
-          <Label>E-way bill (optional)</Label>
+          <Label>{t("ewayOptional")}</Label>
           <input
             type="file"
             accept="application/pdf,image/jpeg,image/jpg,image/png"
@@ -1998,11 +2017,11 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
             <p className="text-xs text-green-700 mt-1">✓ {ewayFile.name}</p>
           )}
           <p className="text-xs text-muted-foreground mt-1">
-            Not required for shipments below ₹50,000
+            {t("ewayNotRequired")}
           </p>
         </div>
         <div className="md:col-span-2">
-          <Label>Note (optional)</Label>
+          <Label>{t("noteOptional")}</Label>
           <Textarea
             value={form.reason_note}
             onChange={(e) => setForm({ ...form, reason_note: e.target.value })}
@@ -2010,13 +2029,13 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
         </div>
         <div className="md:col-span-2 flex justify-end gap-2">
           <Button variant="ghost" onClick={() => { setOpen(false); resetForm() }} disabled={submit.isPending || uploading}>
-            Cancel
+            {tCommon("cancel")}
           </Button>
           <Button
             onClick={() => submit.mutate()}
             disabled={!formValid || submit.isPending || uploading}
           >
-            {uploading ? "Uploading docs…" : submit.isPending ? "Logging…" : "Log dispatch"}
+            {uploading ? tCommon("uploading") : submit.isPending ? tCommon("processing") : t("submitDispatch")}
           </Button>
         </div>
       </CardContent>
@@ -2027,6 +2046,8 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
 // ─── New return form (C&F) ───────────────────────────────────────────────
 
 function NewReturnForm({ refetch }: { refetch: () => void }) {
+  const t = useTranslations("inventory")
+  const tCommon = useTranslations("common")
   const qc = useQueryClient()
   const [open, setOpen] = useState(false)
   const [form, setForm] = useState({
@@ -2053,7 +2074,7 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
   // and the server validates the edge on submit.
   const returnDestType =
     profile?.node_type === "CF_AGENT" ? "MANUFACTURER" : undefined
-  const destNoun = returnDestType === "MANUFACTURER" ? "manufacturer" : "supplier"
+  const destinationLabel = returnDestType === "MANUFACTURER" ? t("manufacturer") : t("supplier")
 
   const stock = useQuery<StockLedgerRow[]>({
     queryKey: ["inventory", "stock"],
@@ -2090,7 +2111,7 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
         reason_note: form.reason_note.trim() || null,
       }),
     onSuccess: () => {
-      toast.success("Return logged — awaiting acknowledgement")
+      toast.success(t("returnLogged"))
       setOpen(false)
       setForm({
         to_ufid: "",
@@ -2129,7 +2150,7 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
     return (
       <Button size="sm" onClick={() => setOpen(true)} className="gap-1">
         <PlusCircle className="h-3.5 w-3.5" />
-        New return
+        {t("newReturn")}
       </Button>
     )
   }
@@ -2137,12 +2158,12 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-base">Return stock to {destNoun}</CardTitle>
+        <CardTitle className="text-base">{t("returnStock", { destination: destinationLabel })}</CardTitle>
       </CardHeader>
       <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div className="md:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-4">
         <div>
-          <Label>Destination {destNoun} (UFID)</Label>
+          <Label>{t("destinationUfid", { destination: destinationLabel })}</Label>
           <Input
             value={form.to_ufid}
             onChange={(e) => setForm({ ...form, to_ufid: e.target.value })}
@@ -2154,16 +2175,16 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
             </p>
           )}
           {lookup.isError && form.to_ufid.length > 4 && (
-            <p className="text-xs text-red-700 mt-1">No firm found</p>
+            <p className="text-xs text-red-700 mt-1">{t("noFirmFound")}</p>
           )}
         </div>
         <div>
-          <Label>…or search by name</Label>
+          <Label>{t("searchByName")}</Label>
           <div className="relative">
             <Input
               value={nameQuery}
               onChange={(e) => setNameQuery(e.target.value)}
-              placeholder={`Start typing ${destNoun} name`}
+              placeholder={t("startTypingDestination", { destination: destinationLabel })}
             />
             {nameQuery.trim().length >= 2 && (nameSearch.data?.length ?? 0) > 0 && (
               <div className="absolute z-10 mt-1 w-full max-h-56 overflow-auto rounded-md border bg-white shadow-sm">
@@ -2189,20 +2210,20 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
               !nameSearch.isFetching &&
               (nameSearch.data?.length ?? 0) === 0 && (
                 <p className="text-xs text-muted-foreground mt-1">
-                  No {destNoun}s match “{nameQuery.trim()}”
+                  {t("noDestinationMatches", { destination: destinationLabel, query: nameQuery.trim() })}
                 </p>
               )}
           </div>
         </div>
       </div>
         <div>
-          <Label>Batch (from your stock)</Label>
+          <Label>{t("batchFromStock")}</Label>
           <Select
             value={form.batch_id}
             onValueChange={(v) => setForm({ ...form, batch_id: v })}
           >
             <SelectTrigger>
-              <SelectValue placeholder="Pick a batch you hold" />
+              <SelectValue placeholder={t("selectBatch")} />
             </SelectTrigger>
             <SelectContent>
               {(stock.data ?? [])
@@ -2210,14 +2231,14 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
                 .map((r) => (
                   <SelectItem key={r.batch_id} value={r.batch_id}>
                     {r.batch_no} — {r.drug_generic_name} ·{" "}
-                    {packsOf(r.qty_in_hand, r.pack_size)} packs avail.
+                    {t("packsAvailable", { count: packsOf(r.qty_in_hand, r.pack_size) })}
                   </SelectItem>
                 ))}
             </SelectContent>
           </Select>
         </div>
         <div>
-          <Label>Number of packs</Label>
+          <Label>{t("numberOfPacks")}</Label>
           <Input
             type="number"
             min={1}
@@ -2226,19 +2247,19 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
           />
           {selectedRow && (
             <p className="text-xs text-muted-foreground mt-1">
-              {availablePacks} packs available · {selectedRow.pack_size} units / pack
+              {t("availablePackDetails", { packs: availablePacks, size: selectedRow.pack_size })}
               {Number(form.num_packs) > 0 &&
-                ` · returning ${Number(form.num_packs) * selectedRow.pack_size} units`}
+                ` · ${t("returningUnits", { count: Number(form.num_packs) * selectedRow.pack_size })}`}
             </p>
           )}
           {selectedRow && Number(form.num_packs) > availablePacks && (
             <p className="text-xs text-red-700 mt-1">
-              Exceeds available ({availablePacks} packs)
+              {t("exceedsAvailable", { count: availablePacks })}
             </p>
           )}
         </div>
         <div>
-          <Label>Reason</Label>
+          <Label>{t("reason")}</Label>
           <Select
             value={form.return_reason_code}
             onValueChange={(v) =>
@@ -2252,7 +2273,10 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
               {(Object.keys(RETURN_REASON_LABELS) as ReturnReasonCode[]).map(
                 (c) => (
                   <SelectItem key={c} value={c}>
-                    {RETURN_REASON_LABELS[c]}
+                    {{
+                      EXPIRED: t("returnExpired"), DAMAGED: t("returnDamaged"), WRONG_SHIPMENT: t("returnWrongShipment"),
+                      OVERSTOCK: t("returnOverstock"), QUALITY_ISSUE: t("returnQuality"), OTHER: t("other"),
+                    }[c]}
                   </SelectItem>
                 ),
               )}
@@ -2260,14 +2284,14 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
           </Select>
         </div>
         <div>
-          <Label>Return-doc / debit-note ref</Label>
+          <Label>{t("returnReference")}</Label>
           <Input
             value={form.invoice_no}
             onChange={(e) => setForm({ ...form, invoice_no: e.target.value })}
           />
         </div>
         <div>
-          <Label>Date</Label>
+          <Label>{t("date")}</Label>
           <Input
             type="date"
             value={form.invoice_date}
@@ -2277,31 +2301,31 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
           />
         </div>
         <div>
-          <Label>Vehicle number *</Label>
+          <Label>{t("vehicleNumber")}</Label>
           <Input
             value={form.vehicle_no}
             onChange={(e) => setForm({ ...form, vehicle_no: e.target.value })}
-            placeholder="e.g. PB10AB1234"
+            placeholder={t("vehiclePlaceholder")}
           />
         </div>
         <div>
-          <Label>Logistics partner *</Label>
+          <Label>{t("logisticsPartner")}</Label>
           <Input
             value={form.logistics_partner}
             onChange={(e) => setForm({ ...form, logistics_partner: e.target.value })}
-            placeholder="Transporter / courier name"
+            placeholder={t("logisticsPlaceholder")}
           />
         </div>
         <div>
-          <Label>Logistics phone</Label>
+          <Label>{t("logisticsPhone")}</Label>
           <Input
             value={form.logistics_phone}
             onChange={(e) => setForm({ ...form, logistics_phone: e.target.value })}
-            placeholder="Transport contact number"
+            placeholder={t("phonePlaceholder")}
           />
         </div>
         <div className="md:col-span-2">
-          <Label>Note (optional)</Label>
+          <Label>{t("noteOptional")}</Label>
           <Textarea
             value={form.reason_note}
             onChange={(e) => setForm({ ...form, reason_note: e.target.value })}
@@ -2309,13 +2333,13 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
         </div>
         <div className="md:col-span-2 flex justify-end gap-2">
           <Button variant="ghost" onClick={() => setOpen(false)}>
-            Cancel
+            {tCommon("cancel")}
           </Button>
           <Button
             onClick={() => submit.mutate()}
             disabled={!formValid || submit.isPending}
           >
-            {submit.isPending ? "Submitting…" : "Submit return"}
+            {submit.isPending ? tCommon("submitting") : t("submitReturn")}
           </Button>
         </div>
       </CardContent>

@@ -3,6 +3,7 @@
 import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { useSearchParams } from "next/navigation"
+import { useLocale, useTranslations } from "next-intl"
 import {
   ChevronLeft, ChevronRight, Receipt, Search, X, MapPin, Pill, Building2, AlertOctagon, CheckCircle2, Clock, CalendarDays
 } from "lucide-react"
@@ -13,28 +14,16 @@ import { AdminMonitoringTabs } from "@/components/PortalSectionTabs"
 import { apiGet } from "@/lib/api"
 import type { AdminTransactionsResponse, TxnStatus, TxnType } from "@/types"
 
-const STATUS_LABELS: Record<TxnStatus, string> = {
-  CONFIRMED: "Confirmed",
-  INITIATED: "Initiated",
-  REJECTED: "Rejected",
-  CANCELLED: "Cancelled",
-}
-
-const TYPE_LABELS: Record<TxnType, string> = {
-  SALE: "Sale",
-  TRANSFER: "Transfer",
-  RETURN: "Return",
-  ADJUSTMENT: "Adjustment",
-}
-
-function StatusBadge({ status }: { status: TxnStatus }) {
-  if (status === "CONFIRMED") return <Badge className="bg-green-100 text-green-800 hover:bg-green-100 text-[10px]"><CheckCircle2 className="h-3 w-3 mr-1"/> Confirmed</Badge>
-  if (status === "REJECTED") return <Badge variant="destructive" className="text-[10px]"><AlertOctagon className="h-3 w-3 mr-1"/> Rejected</Badge>
-  if (status === "CANCELLED") return <Badge variant="secondary" className="bg-gray-100 text-gray-600 hover:bg-gray-100 text-[10px]"><X className="h-3 w-3 mr-1"/> Cancelled</Badge>
-  return <Badge variant="secondary" className="bg-blue-100 text-blue-800 hover:bg-blue-100 text-[10px]"><Clock className="h-3 w-3 mr-1"/> Initiated</Badge>
+function StatusBadge({ status, label }: { status: TxnStatus; label: string }) {
+  if (status === "CONFIRMED") return <Badge className="bg-green-100 text-green-800 hover:bg-green-100 text-[10px]"><CheckCircle2 className="h-3 w-3 mr-1"/> {label}</Badge>
+  if (status === "REJECTED") return <Badge variant="destructive" className="text-[10px]"><AlertOctagon className="h-3 w-3 mr-1"/> {label}</Badge>
+  if (status === "CANCELLED") return <Badge variant="secondary" className="bg-gray-100 text-gray-600 hover:bg-gray-100 text-[10px]"><X className="h-3 w-3 mr-1"/> {label}</Badge>
+  return <Badge variant="secondary" className="bg-blue-100 text-blue-800 hover:bg-blue-100 text-[10px]"><Clock className="h-3 w-3 mr-1"/> {label}</Badge>
 }
 
 export default function AdminTransactionsPage() {
+  const t = useTranslations("transactionPage")
+  const locale = useLocale()
   const searchParams = useSearchParams()
   const [page, setPage] = useState(1)
   
@@ -91,6 +80,12 @@ export default function AdminTransactionsPage() {
   const items = data?.items ?? []
   const total = data?.total ?? 0
   const pages = Math.ceil(total / PAGE_SIZE)
+  const typeLabels: Record<TxnType, string> = {
+    SALE: t("sale"), TRANSFER: t("transfer"), RETURN: t("return"), ADJUSTMENT: t("adjustment"),
+  }
+  const statusLabels: Record<TxnStatus, string> = {
+    CONFIRMED: t("confirmed"), INITIATED: t("initiated"), REJECTED: t("rejected"), CANCELLED: t("cancelled"),
+  }
 
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-6">
@@ -98,10 +93,10 @@ export default function AdminTransactionsPage() {
       <div className="flex items-start justify-between">
         <div>
           <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2">
-            <Receipt className="h-6 w-6 text-violet-600" /> Transactions
+            <Receipt className="h-6 w-6 text-violet-600" /> {t("title")}
           </h1>
           <p className="text-sm text-gray-500 mt-1">
-            Global view of all system transactions.
+            {t("adminDescription")}
           </p>
         </div>
       </div>
@@ -109,47 +104,47 @@ export default function AdminTransactionsPage() {
       {/* Filters */}
       <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm space-y-4">
         <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-gray-900">Filters</h2>
+          <h2 className="text-sm font-semibold text-gray-900">{t("filters")}</h2>
           <Button variant="ghost" size="sm" onClick={clearFilters} className="text-xs h-7 text-gray-500 hover:text-gray-900">
-            Clear all
+            {t("clearAll")}
           </Button>
         </div>
         <div className="flex flex-wrap gap-3">
           <div className="w-40">
-            <label className="text-[10px] uppercase font-semibold text-gray-500 tracking-wide mb-1 block">Status</label>
+            <label className="text-[10px] uppercase font-semibold text-gray-500 tracking-wide mb-1 block">{t("status")}</label>
             <select
               className="w-full border border-gray-200 rounded-md px-2 py-1.5 text-xs text-gray-700 bg-white"
               value={statusFilter}
               onChange={(e) => { setStatusFilter(e.target.value); setPage(1) }}
             >
-              <option value="">All statuses</option>
-              <option value="CONFIRMED">Confirmed</option>
-              <option value="INITIATED">Initiated</option>
-              <option value="REJECTED">Rejected</option>
-              <option value="CANCELLED">Cancelled</option>
+              <option value="">{t("allStatuses")}</option>
+              <option value="CONFIRMED">{t("confirmed")}</option>
+              <option value="INITIATED">{t("initiated")}</option>
+              <option value="REJECTED">{t("rejected")}</option>
+              <option value="CANCELLED">{t("cancelled")}</option>
             </select>
           </div>
           <div className="w-40">
-            <label className="text-[10px] uppercase font-semibold text-gray-500 tracking-wide mb-1 block">Type</label>
+            <label className="text-[10px] uppercase font-semibold text-gray-500 tracking-wide mb-1 block">{t("type")}</label>
             <select
               className="w-full border border-gray-200 rounded-md px-2 py-1.5 text-xs text-gray-700 bg-white"
               value={typeFilter}
               onChange={(e) => { setTypeFilter(e.target.value); setPage(1) }}
             >
-              <option value="">All types</option>
-              <option value="SALE">Sale</option>
-              <option value="TRANSFER">Transfer</option>
-              <option value="RETURN">Return</option>
-              <option value="ADJUSTMENT">Adjustment</option>
+              <option value="">{t("allTypes")}</option>
+              <option value="SALE">{t("sale")}</option>
+              <option value="TRANSFER">{t("transfer")}</option>
+              <option value="RETURN">{t("return")}</option>
+              <option value="ADJUSTMENT">{t("adjustment")}</option>
             </select>
           </div>
           <div className="w-48 relative">
             <label className="text-[10px] uppercase font-semibold text-gray-500 tracking-wide mb-1 block flex items-center gap-1">
-              <Pill className="h-3 w-3"/> Drug Code
+              <Pill className="h-3 w-3"/> {t("drugCode")}
             </label>
             <Input
               className="text-xs h-8 pr-8"
-              placeholder="e.g. D-123"
+              placeholder={t("drugCodePlaceholder")}
               value={drugCodeInput}
               onChange={(e) => setDrugCodeInput(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter") { setDrugCode(drugCodeInput); setPage(1) } }}
@@ -163,11 +158,11 @@ export default function AdminTransactionsPage() {
           </div>
           <div className="w-48 relative">
             <label className="text-[10px] uppercase font-semibold text-gray-500 tracking-wide mb-1 block flex items-center gap-1">
-              <Building2 className="h-3 w-3"/> Batch No.
+              <Building2 className="h-3 w-3"/> {t("batchNo")}
             </label>
             <Input
               className="text-xs h-8 pr-8"
-              placeholder="e.g. BT-2026-001"
+              placeholder={t("batchPlaceholder")}
               value={batchNoInput}
               onChange={(e) => setBatchNoInput(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter") { setBatchNo(batchNoInput); setPage(1) } }}
@@ -181,11 +176,11 @@ export default function AdminTransactionsPage() {
           </div>
           <div className="w-48 relative">
             <label className="text-[10px] uppercase font-semibold text-gray-500 tracking-wide mb-1 block flex items-center gap-1">
-              <MapPin className="h-3 w-3"/> District
+              <MapPin className="h-3 w-3"/> {t("district")}
             </label>
             <Input
               className="text-xs h-8 pr-8"
-              placeholder="Any side district"
+              placeholder={t("districtPlaceholder")}
               value={districtInput}
               onChange={(e) => setDistrictInput(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter") { setDistrict(districtInput); setPage(1) } }}
@@ -199,11 +194,11 @@ export default function AdminTransactionsPage() {
           </div>
           <div className="w-48 relative">
             <label className="text-[10px] uppercase font-semibold text-gray-500 tracking-wide mb-1 block flex items-center gap-1">
-              <Building2 className="h-3 w-3"/> Firm Node ID
+              <Building2 className="h-3 w-3"/> {t("firmNodeId")}
             </label>
             <Input
               className="text-xs h-8 pr-8"
-              placeholder="Any side node ID"
+              placeholder={t("firmPlaceholder")}
               value={firmInput}
               onChange={(e) => setFirmInput(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter") { setFirmNodeId(firmInput); setPage(1) } }}
@@ -217,7 +212,7 @@ export default function AdminTransactionsPage() {
           </div>
           <div className="w-40">
             <label className="text-[10px] uppercase font-semibold text-gray-500 tracking-wide mb-1 block flex items-center gap-1">
-              <CalendarDays className="h-3 w-3"/> From
+              <CalendarDays className="h-3 w-3"/> {t("from")}
             </label>
             <Input
               className="text-xs h-8"
@@ -229,7 +224,7 @@ export default function AdminTransactionsPage() {
           </div>
           <div className="w-40">
             <label className="text-[10px] uppercase font-semibold text-gray-500 tracking-wide mb-1 block flex items-center gap-1">
-              <CalendarDays className="h-3 w-3"/> To
+              <CalendarDays className="h-3 w-3"/> {t("to")}
             </label>
             <Input
               className="text-xs h-8"
@@ -248,27 +243,27 @@ export default function AdminTransactionsPage() {
           <table className="w-full text-left text-sm text-gray-600 whitespace-nowrap">
             <thead className="bg-gray-50 text-xs text-gray-500 uppercase font-semibold sticky top-0 border-b border-gray-200 z-10">
               <tr>
-                <th className="px-4 py-3">Txn ID / Date</th>
-                <th className="px-4 py-3">Type & Status</th>
-                <th className="px-4 py-3">Drug</th>
-                <th className="px-4 py-3">Batch</th>
-                <th className="px-4 py-3">Qty</th>
-                <th className="px-4 py-3">Transport</th>
-                <th className="px-4 py-3">From Firm (Sender)</th>
-                <th className="px-4 py-3">To Firm (Receiver)</th>
+                <th className="px-4 py-3">{t("txnIdDate")}</th>
+                <th className="px-4 py-3">{t("typeStatus")}</th>
+                <th className="px-4 py-3">{t("drug")}</th>
+                <th className="px-4 py-3">{t("batch")}</th>
+                <th className="px-4 py-3">{t("quantity")}</th>
+                <th className="px-4 py-3">{t("transport")}</th>
+                <th className="px-4 py-3">{t("sender")}</th>
+                <th className="px-4 py-3">{t("receiver")}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
               {isLoading ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-8 text-center text-gray-400">Loading…</td>
+                  <td colSpan={8} className="px-4 py-8 text-center text-gray-400">{t("loading")}</td>
                 </tr>
               ) : items.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="px-4 py-12 text-center text-gray-500 bg-gray-50/50">
                     <Search className="h-8 w-8 mx-auto text-gray-300 mb-2" />
-                    <p className="font-medium">No transactions found</p>
-                    <p className="text-xs mt-1">Try adjusting the filters</p>
+                    <p className="font-medium">{t("empty")}</p>
+                    <p className="text-xs mt-1">{t("adjustFilters")}</p>
                   </td>
                 </tr>
               ) : (
@@ -276,7 +271,7 @@ export default function AdminTransactionsPage() {
                   <tr key={txn.txn_id} className="hover:bg-gray-50 transition-colors">
                     <td className="px-4 py-3">
                       <p className="font-mono text-xs text-gray-900 truncate max-w-[120px]" title={txn.txn_id}>{txn.txn_id.split("-")[0]}</p>
-                      <p className="text-[11px] text-gray-500 mt-0.5">{new Date(txn.logged_at).toLocaleString("en-IN")}</p>
+                      <p className="text-[11px] text-gray-500 mt-0.5">{new Date(txn.logged_at).toLocaleString(locale === "pa" ? "pa-IN" : "en-IN")}</p>
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex flex-col gap-1.5 items-start">
@@ -285,8 +280,8 @@ export default function AdminTransactionsPage() {
                           txn.txn_type === "TRANSFER" ? "bg-sky-100 text-sky-700" :
                           txn.txn_type === "RETURN" ? "bg-amber-100 text-amber-800" :
                           "bg-slate-100 text-slate-700"
-                        }`}>{TYPE_LABELS[txn.txn_type] ?? txn.txn_type}</span>
-                        <StatusBadge status={txn.status} />
+                        }`}>{typeLabels[txn.txn_type] ?? txn.txn_type}</span>
+                        <StatusBadge status={txn.status} label={statusLabels[txn.status]} />
                       </div>
                     </td>
                     <td className="px-4 py-3">
@@ -339,8 +334,8 @@ export default function AdminTransactionsPage() {
         <div className="bg-gray-50 px-4 py-3 border-t border-gray-200 flex items-center justify-between mt-auto">
           <p className="text-xs text-gray-500">
             {total > 0 ? (
-              <>Showing <strong>{(page - 1) * PAGE_SIZE + 1}</strong> to <strong>{Math.min(page * PAGE_SIZE, total)}</strong> of <strong>{total}</strong></>
-            ) : "No results"}
+              t("showing", { from: (page - 1) * PAGE_SIZE + 1, to: Math.min(page * PAGE_SIZE, total), total })
+            ) : t("noResults")}
           </p>
           <div className="flex items-center gap-1">
             <Button
@@ -353,7 +348,7 @@ export default function AdminTransactionsPage() {
               <ChevronLeft className="h-4 w-4" />
             </Button>
             <span className="text-xs font-medium px-3 text-gray-700">
-              Page {page} of {Math.max(1, pages)}
+              {t("page", { page, pages: Math.max(1, pages) })}
             </span>
             <Button
               variant="outline"

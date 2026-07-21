@@ -37,6 +37,7 @@ import { api, apiGet, apiPost } from "@/lib/api"
 import { INDIAN_STATES, DEFAULT_STATE } from "@/lib/states"
 import type { DistrictListResponse, GeographyDistrict, GstinVerificationStatus, NodeType } from "@/types"
 import { DOSAGE_FORMS, NODE_TYPE_LABELS, STRENGTH_UNITS } from "@/types"
+import { useTranslations } from "next-intl"
 
 // CIN format: U17110MH2020PTC123456 (21 chars)
 const CIN_REGEX = /^[LU][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}$/
@@ -164,35 +165,36 @@ async function checkGstin(gstin: string, legalName: string): Promise<GstinCheckS
 }
 
 function GstinStatusHint({ check }: { check: GstinCheckState }) {
+  const t = useTranslations("registration")
   if (check.state === "idle") return null
   if (check.state === "checking") return (
     <p className="text-xs text-muted-foreground flex items-center gap-1">
-      <Loader2 className="h-3 w-3 animate-spin" /> Verifying GSTIN…
+      <Loader2 className="h-3 w-3 animate-spin" /> {t("verifyingGstin")}
     </p>
   )
   const { status, registeredName, notes } = check
   if (status === "VERIFIED") return (
     <p className="text-xs text-green-700 flex items-center gap-1">
       <CheckCircle2 className="h-3.5 w-3.5" />
-      {registeredName ? `Verified — ${registeredName}` : "GSTIN verified"}
+      {registeredName ? t("gstinVerifiedName", { name: registeredName }) : t("gstinVerified")}
     </p>
   )
   if (status === "MISMATCH") return (
     <p className="text-xs text-amber-700 flex items-center gap-1">
       <AlertCircle className="h-3.5 w-3.5" />
-      Name mismatch — portal shows &quot;{registeredName}&quot;. Check your legal name.
+      {t("gstinMismatch", { name: registeredName ?? "" })}
     </p>
   )
   if (status === "INACTIVE") return (
     <p className="text-xs text-destructive flex items-center gap-1">
       <XCircle className="h-3.5 w-3.5" />
-      {notes ?? "GSTIN is not active on GST portal"}
+      {notes ?? t("gstinInactive")}
     </p>
   )
   if (status === "NOT_FOUND") return (
     <p className="text-xs text-destructive flex items-center gap-1">
       <XCircle className="h-3.5 w-3.5" />
-      GSTIN not found on GST portal
+      {t("gstinNotFound")}
     </p>
   )
   // UNAVAILABLE or PENDING — show nothing, don't alarm the user
@@ -214,6 +216,7 @@ function FilePicker({
   file: File | null
   hasError?: boolean
 }) {
+  const t = useTranslations("registration")
   const ref = useRef<HTMLInputElement>(null)
 
   return (
@@ -234,7 +237,7 @@ function FilePicker({
         ) : (
           <>
             <Upload className="h-4 w-4 text-muted-foreground shrink-0" />
-            <span className="text-muted-foreground">{hint ?? "Click to select file"}</span>
+            <span className="text-muted-foreground">{hint ?? t("clickSelect")}</span>
           </>
         )}
       </button>
@@ -275,6 +278,7 @@ function FormulationRow({
   control: RhfControl
   formErrors: RhfErrors
 }) {
+  const t = useTranslations("registration")
   const { fields, append, remove } = useFieldArray({
     control,
     name: `formulations.${idx}.skus`,
@@ -284,29 +288,29 @@ function FormulationRow({
   return (
     <div className="rounded-lg border p-4 space-y-3 bg-slate-50/40">
       <div className="flex items-center justify-between">
-        <p className="text-sm font-medium">Molecule #{idx + 1}</p>
+        <p className="text-sm font-medium">{t("moleculeNumbered", { number: idx + 1 })}</p>
         <button
           type="button"
           onClick={onRemove}
           className="text-destructive hover:text-destructive/80 inline-flex items-center gap-1 text-xs"
         >
           <Trash2 className="h-3.5 w-3.5" />
-          Remove
+          {t("remove")}
         </button>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div className="space-y-1.5">
-          <Label>Molecule *</Label>
+          <Label>{t("moleculeRequired")}</Label>
           <select
             {...register(`formulations.${idx}.drug_code` as const)}
             className="w-full h-9 px-3 border border-input rounded-md text-sm bg-background"
             defaultValue=""
           >
-            <option value="" disabled>Pick a molecule…</option>
+            <option value="" disabled>{t("pickMolecule")}</option>
             {products.map((p) => (
               <option key={p.drug_code} value={p.drug_code}>
-                {p.generic_name} · Sched {p.schedule_class}
+                {p.generic_name} - {t("scheduleShort", { value: p.schedule_class })}
               </option>
             ))}
           </select>
@@ -316,7 +320,7 @@ function FormulationRow({
         </div>
 
         <div className="space-y-1.5">
-          <Label>Document expiry</Label>
+          <Label>{t("documentExpiry")}</Label>
           <Input
             type="date"
             {...register(`formulations.${idx}.doc_expires_at` as const)}
@@ -327,16 +331,16 @@ function FormulationRow({
         </div>
 
         <div className="space-y-1.5 sm:col-span-1">
-          <Label>Drug document *</Label>
+          <Label>{t("drugDocument")}</Label>
           <FilePicker
-            hint="Upload the approval certificate (PDF / image)"
+            hint={t("uploadApproval")}
             file={file}
             hasError={fileError}
             onChange={onFileChange}
           />
           {fileError && (
             <p className="text-xs text-destructive">
-              Drug document is required for this molecule
+              {t("drugDocumentRequired")}
             </p>
           )}
         </div>
@@ -344,7 +348,7 @@ function FormulationRow({
         <div className="sm:col-span-2 space-y-2 pt-2 border-t border-slate-200/70">
           <div className="flex items-center justify-between">
             <Label className="text-xs uppercase tracking-wide text-muted-foreground">
-              SKUs (dosage + strength)
+              {t("skuHeading")}
             </Label>
             <Button
               type="button"
@@ -356,12 +360,12 @@ function FormulationRow({
               className="h-7 px-2 text-xs"
             >
               <Plus className="h-3 w-3 mr-1" />
-              Add SKU
+              {t("addSku")}
             </Button>
           </div>
           {fields.length === 0 ? (
             <p className="text-xs text-muted-foreground">
-              No SKUs yet — you can also add them later.
+              {t("noSkusSignup")}
             </p>
           ) : (
             <div className="space-y-2">
@@ -371,7 +375,7 @@ function FormulationRow({
                   className="grid grid-cols-12 gap-2 items-end"
                 >
                   <div className="col-span-4">
-                    <Label className="text-[11px]">Dosage form</Label>
+                    <Label className="text-[11px]">{t("dosageForm")}</Label>
                     <select
                       {...register(
                         `formulations.${idx}.skus.${sIdx}.dosage_form` as const,
@@ -384,7 +388,7 @@ function FormulationRow({
                     </select>
                   </div>
                   <div className="col-span-4">
-                    <Label className="text-[11px]">Strength</Label>
+                    <Label className="text-[11px]">{t("strength")}</Label>
                     <Input
                       type="number"
                       step="0.0001"
@@ -396,7 +400,7 @@ function FormulationRow({
                     />
                   </div>
                   <div className="col-span-3">
-                    <Label className="text-[11px]">Unit</Label>
+                    <Label className="text-[11px]">{t("unit")}</Label>
                     <select
                       {...register(
                         `formulations.${idx}.skus.${sIdx}.strength_unit` as const,
@@ -432,6 +436,10 @@ function FormulationRow({
 // ─── Main page ────────────────────────────────────────────────────────────────
 
 export default function SignUpPage() {
+  const t = useTranslations("registration")
+  const tAuth = useTranslations("auth")
+  const tCommon = useTranslations("common")
+  const tRoles = useTranslations("roles")
   const router = useRouter()
   const [step, setStep] = useState<1 | 2>(1)
   const [nodeType, setNodeType] = useState<NodeType | null>(null)
@@ -669,7 +677,7 @@ export default function SignUpPage() {
         drug_authorizations,
       })
 
-      toast.success("Registration submitted! Sign in to track your application.")
+      toast.success(t("registrationSubmitted"))
       router.push("/sign-in")
     } catch (err: unknown) {
       const message =
@@ -692,9 +700,9 @@ export default function SignUpPage() {
                 <Shield className="w-6 h-6 text-white" />
               </div>
             </div>
-            <h1 className="text-2xl font-bold tracking-tight">Register your firm</h1>
+            <h1 className="text-2xl font-bold tracking-tight">{t("title")}</h1>
             <p className="text-sm text-muted-foreground">
-              Select your firm type to get started
+              {t("selectType")}
             </p>
           </div>
 
@@ -708,8 +716,8 @@ export default function SignUpPage() {
                 <Building2 className="w-5 h-5 text-slate-600 group-hover:text-white transition-colors" />
               </div>
               <div className="text-center">
-                <p className="font-medium text-sm">Manufacturer</p>
-                <p className="text-xs text-muted-foreground mt-0.5">Drug manufacturer in Punjab</p>
+                <p className="font-medium text-sm">{tRoles("MANUFACTURER")}</p>
+                <p className="text-xs text-muted-foreground mt-0.5">{t("manufacturerDescription")}</p>
               </div>
             </button>
 
@@ -722,8 +730,8 @@ export default function SignUpPage() {
                 <Truck className="w-5 h-5 text-slate-600 group-hover:text-white transition-colors" />
               </div>
               <div className="text-center">
-                <p className="font-medium text-sm">C&amp;F Agent</p>
-                <p className="text-xs text-muted-foreground mt-0.5">Carrying &amp; forwarding agent</p>
+                <p className="font-medium text-sm">{tRoles("CF_AGENT")}</p>
+                <p className="text-xs text-muted-foreground mt-0.5">{t("cfDescription")}</p>
               </div>
             </button>
 
@@ -736,8 +744,8 @@ export default function SignUpPage() {
                 <Warehouse className="w-5 h-5 text-slate-600 group-hover:text-white transition-colors" />
               </div>
               <div className="text-center">
-                <p className="font-medium text-sm">Wholesaler</p>
-                <p className="text-xs text-muted-foreground mt-0.5">Pharma wholesaler / distributor</p>
+                <p className="font-medium text-sm">{tRoles("WHOLESALER")}</p>
+                <p className="text-xs text-muted-foreground mt-0.5">{t("wholesalerDescription")}</p>
               </div>
             </button>
 
@@ -750,8 +758,8 @@ export default function SignUpPage() {
                 <Store className="w-5 h-5 text-slate-600 group-hover:text-white transition-colors" />
               </div>
               <div className="text-center">
-                <p className="font-medium text-sm">Retailer</p>
-                <p className="text-xs text-muted-foreground mt-0.5">Pharmacy / chemist / retail outlet</p>
+                <p className="font-medium text-sm">{tRoles("RETAILER")}</p>
+                <p className="text-xs text-muted-foreground mt-0.5">{t("retailerDescription")}</p>
               </div>
             </button>
 
@@ -764,8 +772,8 @@ export default function SignUpPage() {
                 <Hospital className="w-5 h-5 text-slate-600 group-hover:text-white transition-colors" />
               </div>
               <div className="text-center">
-                <p className="font-medium text-sm">Hospital</p>
-                <p className="text-xs text-muted-foreground mt-0.5">Hospital pharmacy / dispensary</p>
+                <p className="font-medium text-sm">{tRoles("HOSPITAL")}</p>
+                <p className="text-xs text-muted-foreground mt-0.5">{t("hospitalDescription")}</p>
               </div>
             </button>
 
@@ -778,16 +786,16 @@ export default function SignUpPage() {
                 <HeartPulse className="w-5 h-5 text-slate-600 group-hover:text-white transition-colors" />
               </div>
               <div className="text-center">
-                <p className="font-medium text-sm">De-addiction Centre</p>
-                <p className="text-xs text-muted-foreground mt-0.5">De-addiction / rehab facility</p>
+                <p className="font-medium text-sm">{tRoles("DE_ADDICTION_CENTER")}</p>
+                <p className="text-xs text-muted-foreground mt-0.5">{t("centreDescription")}</p>
               </div>
             </button>
           </div>
 
           <p className="text-center text-sm text-muted-foreground">
-            Already registered?{" "}
+            {t("alreadyRegistered")}{" "}
             <Link href="/sign-in" className="font-medium text-slate-900 hover:underline">
-              Sign in
+              {tAuth("signIn")}
             </Link>
           </p>
         </div>
@@ -813,12 +821,12 @@ export default function SignUpPage() {
             className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground transition-colors"
           >
             <ChevronLeft className="h-4 w-4" />
-            Back
+            {tCommon("back")}
           </button>
           <Separator orientation="vertical" className="h-4" />
           <div className="flex items-center gap-2">
             <Shield className="h-5 w-5" />
-            <span className="font-semibold">DCTS Registration</span>
+            <span className="font-semibold">{t("registrationHeader")}</span>
           </div>
           <Badge variant="secondary">
             {roleLabel}
@@ -831,36 +839,36 @@ export default function SignUpPage() {
             {/* Firm Details */}
             <Card>
               <CardHeader>
-                <CardTitle className="text-base">Firm details</CardTitle>
-                <CardDescription>Legal and trade information about your firm</CardDescription>
+                <CardTitle className="text-base">{t("firmDetails")}</CardTitle>
+                <CardDescription>{t("firmDetailsDescription")}</CardDescription>
               </CardHeader>
               <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
-                  <Label htmlFor="trade_name">Trade name *</Label>
-                  <Input id="trade_name" placeholder="Sun Pharma Punjab" {...register("trade_name")} />
+                  <Label htmlFor="trade_name">{t("tradeName")}</Label>
+                  <Input id="trade_name" placeholder={t("tradeNamePlaceholder")} {...register("trade_name")} />
                   {formErrors.trade_name && <p className="text-xs text-destructive">{formErrors.trade_name.message}</p>}
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label htmlFor="legal_name">Legal name *</Label>
-                  <Input id="legal_name" placeholder="Sun Pharmaceutical Industries Ltd" {...register("legal_name")} />
+                  <Label htmlFor="legal_name">{t("legalName")}</Label>
+                  <Input id="legal_name" placeholder={t("legalNamePlaceholder")} {...register("legal_name")} />
                   {formErrors.legal_name && <p className="text-xs text-destructive">{formErrors.legal_name.message}</p>}
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label htmlFor="license_no">Drug license number *</Label>
-                  <Input id="license_no" placeholder="PB/MFR/2024/001" {...register("license_no")} />
+                  <Label htmlFor="license_no">{t("drugLicenceNumber")}</Label>
+                  <Input id="license_no" placeholder={t("licencePlaceholder")} {...register("license_no")} />
                   {formErrors.license_no && <p className="text-xs text-destructive">{formErrors.license_no.message}</p>}
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label htmlFor="license_authority">Issuing authority *</Label>
-                  <Input id="license_authority" placeholder="Punjab State Drug Controller" {...register("license_authority")} />
+                  <Label htmlFor="license_authority">{t("issuingAuthority")}</Label>
+                  <Input id="license_authority" placeholder={t("authorityPlaceholder")} {...register("license_authority")} />
                   {formErrors.license_authority && <p className="text-xs text-destructive">{formErrors.license_authority.message}</p>}
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label htmlFor="license_validity">License expiry date *</Label>
+                  <Label htmlFor="license_validity">{t("licenceExpiry")}</Label>
                   <Input id="license_validity" type="date" {...register("license_validity")} />
                   {formErrors.license_validity && <p className="text-xs text-destructive">{formErrors.license_validity.message}</p>}
                 </div>
@@ -876,14 +884,14 @@ export default function SignUpPage() {
                       {...register("cin")}
                     />
                     <p className="text-xs text-muted-foreground">
-                      21-char Company Identification Number issued by MCA (optional)
+                      {t("cinHint")}
                     </p>
                     {formErrors.cin && <p className="text-xs text-destructive">{formErrors.cin.message}</p>}
                   </div>
                 )}
 
                 <div className="space-y-1.5">
-                  <Label htmlFor="gstin">GSTIN {requiresGst ? "*" : "(optional)"}</Label>
+                  <Label htmlFor="gstin">{requiresGst ? t("gstRequired") : t("gstOptional")}</Label>
                   <Input
                     id="gstin"
                     placeholder="03AABCU9603R1ZV"
@@ -903,7 +911,7 @@ export default function SignUpPage() {
                   {formErrors.gstin
                     ? <p className="text-xs text-destructive">{formErrors.gstin.message}</p>
                     : !requiresGst
-                      ? <p className="text-xs text-muted-foreground">Leave blank if your establishment is GST-exempt.</p>
+                      ? <p className="text-xs text-muted-foreground">{t("gstExemptHint")}</p>
                       : <GstinStatusHint check={gstinCheck} />
                   }
                 </div>
@@ -913,24 +921,24 @@ export default function SignUpPage() {
             {/* Address */}
             <Card>
               <CardHeader>
-                <CardTitle className="text-base">Address</CardTitle>
+                <CardTitle className="text-base">{t("address")}</CardTitle>
               </CardHeader>
               <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="sm:col-span-2 space-y-1.5">
-                  <Label htmlFor="address">Full address *</Label>
-                  <Input id="address" placeholder="Plot 12, Industrial Area, Ludhiana" {...register("address")} />
+                  <Label htmlFor="address">{t("fullAddress")}</Label>
+                  <Input id="address" placeholder={t("addressPlaceholder")} {...register("address")} />
                   {formErrors.address && <p className="text-xs text-destructive">{formErrors.address.message}</p>}
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label htmlFor="district_id">District *</Label>
+                  <Label htmlFor="district_id">{t("district")}</Label>
                   <select
                     id="district_id"
                     className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-base md:text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
                     {...register("district_id")}
                     defaultValue=""
                   >
-                    <option value="" disabled>Select district…</option>
+                    <option value="" disabled>{t("selectDistrict")}</option>
                     {districts.map((d) => (
                       <option key={d.district_id} value={d.district_id}>{d.name}</option>
                     ))}
@@ -939,7 +947,7 @@ export default function SignUpPage() {
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label htmlFor="state">State *</Label>
+                  <Label htmlFor="state">{t("state")}</Label>
                   <select
                     id="state"
                     className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-base md:text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
@@ -953,14 +961,14 @@ export default function SignUpPage() {
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label htmlFor="pincode">Pincode *</Label>
+                  <Label htmlFor="pincode">{t("pincode")}</Label>
                   <Input id="pincode" placeholder="141003" maxLength={6} {...register("pincode")} />
                   {formErrors.pincode && <p className="text-xs text-destructive">{formErrors.pincode.message}</p>}
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label htmlFor="police_station">Police station</Label>
-                  <Input id="police_station" placeholder="Division 3 (optional)" {...register("police_station")} />
+                  <Label htmlFor="police_station">{t("policeStation")}</Label>
+                  <Input id="police_station" placeholder={t("policePlaceholder")} {...register("police_station")} />
                 </div>
               </CardContent>
             </Card>
@@ -968,34 +976,34 @@ export default function SignUpPage() {
             {/* Contact */}
             <Card>
               <CardHeader>
-                <CardTitle className="text-base">Contact person</CardTitle>
-                <CardDescription>This will be your login email</CardDescription>
+                <CardTitle className="text-base">{t("contactPerson")}</CardTitle>
+                <CardDescription>{t("loginEmailDescription")}</CardDescription>
               </CardHeader>
               <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
-                  <Label htmlFor="contact_name">Full name *</Label>
-                  <Input id="contact_name" placeholder="Dilip Kumar" {...register("contact_name")} />
+                  <Label htmlFor="contact_name">{t("fullName")}</Label>
+                  <Input id="contact_name" placeholder={t("namePlaceholder")} {...register("contact_name")} />
                   {formErrors.contact_name && <p className="text-xs text-destructive">{formErrors.contact_name.message}</p>}
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label htmlFor="contact_phone">Mobile number *</Label>
+                  <Label htmlFor="contact_phone">{t("mobile")}</Label>
                   <Input id="contact_phone" placeholder="9988776655" maxLength={10} {...register("contact_phone")} />
                   {formErrors.contact_phone && <p className="text-xs text-destructive">{formErrors.contact_phone.message}</p>}
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label htmlFor="contact_email">Email address *</Label>
-                  <Input id="contact_email" type="email" placeholder="dilip@firm.com" {...register("contact_email")} />
+                  <Label htmlFor="contact_email">{t("email")}</Label>
+                  <Input id="contact_email" type="email" placeholder={t("emailPlaceholder")} {...register("contact_email")} />
                   {formErrors.contact_email && <p className="text-xs text-destructive">{formErrors.contact_email.message}</p>}
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label htmlFor="password">Password *</Label>
+                  <Label htmlFor="password">{t("password")}</Label>
                   <Input
                     id="password"
                     type="password"
-                    placeholder="Min 8 chars, 1 uppercase, 1 number"
+                    placeholder={t("passwordPlaceholder")}
                     {...register("password")}
                   />
                   {formErrors.password && <p className="text-xs text-destructive">{formErrors.password.message}</p>}
@@ -1006,14 +1014,14 @@ export default function SignUpPage() {
             {/* Documents */}
             <Card>
               <CardHeader>
-                <CardTitle className="text-base">Documents</CardTitle>
-                <CardDescription>All three documents are required to submit your application</CardDescription>
+                <CardTitle className="text-base">{t("documents")}</CardTitle>
+                <CardDescription>{t("documentsRequired")}</CardDescription>
               </CardHeader>
               <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1">
                   <FilePicker
-                    label="Drug License *"
-                    hint="Upload drug license (PDF / image)"
+                    label={t("drugLicence")}
+                    hint={t("uploadDrugLicence")}
                     file={drugLicenseFile}
                     hasError={docErrors.drugLicense}
                     onChange={(f) => {
@@ -1022,13 +1030,13 @@ export default function SignUpPage() {
                     }}
                   />
                   {docErrors.drugLicense && (
-                    <p className="text-xs text-destructive">Drug license is required</p>
+                    <p className="text-xs text-destructive">{t("drugLicenceRequired")}</p>
                   )}
                 </div>
                 <div className="space-y-1">
                   <FilePicker
-                    label={requiresGst ? "GST Certificate *" : "GST Certificate (optional)"}
-                    hint="Upload GST certificate (PDF / image)"
+                    label={requiresGst ? t("gstCertificate") : t("gstCertificateOptional")}
+                    hint={t("uploadGstCertificate")}
                     file={gstCertFile}
                     hasError={docErrors.gstCert}
                     onChange={(f) => {
@@ -1037,14 +1045,14 @@ export default function SignUpPage() {
                     }}
                   />
                   {docErrors.gstCert && (
-                    <p className="text-xs text-destructive">GST certificate is required</p>
+                    <p className="text-xs text-destructive">{t("gstCertificateRequired")}</p>
                   )}
                 </div>
                 {requiresCin && (
                   <div className="space-y-1 sm:col-span-2">
                     <FilePicker
-                      label="CIN Certificate (optional)"
-                      hint="Upload Certificate of Incorporation from MCA (PDF / image)"
+                      label={t("cinCertificateOptional")}
+                      hint={t("uploadCinCertificate")}
                       file={cinDocFile}
                       hasError={docErrors.cinDoc}
                       onChange={(f) => {
@@ -1061,17 +1069,15 @@ export default function SignUpPage() {
             {isMfr && (
               <Card>
                 <CardHeader>
-                  <CardTitle className="text-base">Molecules you manufacture</CardTitle>
+                  <CardTitle className="text-base">{t("moleculesManufactured")}</CardTitle>
                   <CardDescription>
-                    Optional. For each controlled molecule, upload the drug document
-                    (approval certificate) and list its SKUs. You can also add these later
-                    from the dashboard.
+                    {t("moleculesDescription")}
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
                   {formulationFields.length === 0 && (
                     <p className="text-sm text-muted-foreground">
-                      No molecules added yet.
+                      {t("noMolecules")}
                     </p>
                   )}
 
@@ -1107,7 +1113,7 @@ export default function SignUpPage() {
                     className="w-full"
                   >
                     <Plus className="mr-2 h-4 w-4" />
-                    Add a molecule
+                    {t("addMolecule")}
                   </Button>
                 </CardContent>
               </Card>
@@ -1116,49 +1122,46 @@ export default function SignUpPage() {
             {isReseller && (
               <Card>
                 <CardHeader>
-                  <CardTitle className="text-base">Drugs you handle</CardTitle>
+                  <CardTitle className="text-base">{t("drugsHandled")}</CardTitle>
                   <CardDescription>
-                    Optional. For each drug you trade, upload its authorization
-                    document and set the expiry. You can only receive or dispatch
-                    a drug once it&apos;s verified. You can also add these later
-                    from the dashboard.
+                    {t("drugsDescription")}
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
                   {authFields.length === 0 && (
-                    <p className="text-sm text-muted-foreground">No drugs added yet.</p>
+                    <p className="text-sm text-muted-foreground">{t("noDrugs")}</p>
                   )}
 
                   {authFields.map((field, idx) => (
                     <div key={field.id} className="rounded-lg border p-3 space-y-3">
                       <div className="flex items-start justify-between gap-2">
-                        <span className="text-sm font-medium">Drug #{idx + 1}</span>
+                        <span className="text-sm font-medium">{t("drugNumbered", { number: idx + 1 })}</span>
                         <button
                           type="button"
                           onClick={() => dropAuth(idx)}
                           className="text-muted-foreground hover:text-destructive"
-                          aria-label="Remove"
+                          aria-label={t("remove")}
                         >
                           <Trash2 className="h-4 w-4" />
                         </button>
                       </div>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div className="space-y-1">
-                          <Label>Drug</Label>
+                          <Label>{t("drug")}</Label>
                           <select
                             className="w-full h-10 px-3 border border-input rounded-md text-sm bg-background"
                             {...register(`drug_authorizations.${idx}.drug_code` as const)}
                           >
-                            <option value="">Select a drug…</option>
+                            <option value="">{t("selectDrug")}</option>
                             {products.map((p) => (
                               <option key={p.drug_code} value={p.drug_code}>
-                                {p.generic_name} ({p.drug_code}) · Sched. {p.schedule_class}
+                                {p.generic_name} ({p.drug_code}) - {t("scheduleShort", { value: p.schedule_class })}
                               </option>
                             ))}
                           </select>
                         </div>
                         <div className="space-y-1">
-                          <Label>Document expiry</Label>
+                          <Label>{t("documentExpiry")}</Label>
                           <Input
                             type="date"
                             {...register(`drug_authorizations.${idx}.doc_expires_at` as const)}
@@ -1166,7 +1169,7 @@ export default function SignUpPage() {
                         </div>
                       </div>
                       <div className="space-y-1">
-                        <Label>Authorization document (PDF or image)</Label>
+                        <Label>{t("authorizationDocument")}</Label>
                         <input
                           type="file"
                           accept="application/pdf,image/jpeg,image/jpg,image/png"
@@ -1181,7 +1184,7 @@ export default function SignUpPage() {
                           <p className="text-xs text-green-700">✓ {authFiles[idx]!.name}</p>
                         )}
                         {authFileErrors[idx] && (
-                          <p className="text-xs text-destructive">Document is required</p>
+                          <p className="text-xs text-destructive">{t("documentRequired")}</p>
                         )}
                       </div>
                     </div>
@@ -1195,7 +1198,7 @@ export default function SignUpPage() {
                     className="w-full"
                   >
                     <Plus className="mr-2 h-4 w-4" />
-                    Add a drug
+                    {t("addDrug")}
                   </Button>
                 </CardContent>
               </Card>
@@ -1205,22 +1208,22 @@ export default function SignUpPage() {
             <Card>
               <CardHeader>
                 <CardTitle className="text-base">
-                  Additional licenses {minAdditionalLicenses > 0 ? "*" : ""}
+                  {t("additionalLicences")} {minAdditionalLicenses > 0 ? "*" : ""}
                 </CardTitle>
                 <CardDescription>
                   {isHospital
-                    ? "Attach your hospital registration certificate (Clinical Establishments Act / state registration). Each licence needs a title and a proof document."
+                    ? t("hospitalLicenceDescription")
                     : isDeAddiction
-                      ? "Attach your establishment registration (state mental-health authority) and your NDPS / narcotics handling authorization. Each licence needs a title and a proof document."
-                      : "FSSAI, narcotics, pollution, etc. — each license needs a title and a proof document."}
+                      ? t("centreLicenceDescription")
+                      : t("additionalDescription")}
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
                 {fields.length === 0 && (
                   <p className="text-sm text-muted-foreground">
                     {minAdditionalLicenses > 0
-                      ? `At least ${minAdditionalLicenses} licence document${minAdditionalLicenses > 1 ? "s are" : " is"} required for this firm type.`
-                      : "No additional licenses added."}
+                      ? t("minimumLicences", { count: minAdditionalLicenses })
+                      : t("noAdditionalAdded")}
                   </p>
                 )}
 
@@ -1230,22 +1233,22 @@ export default function SignUpPage() {
                     className="rounded-lg border p-4 space-y-3 bg-slate-50/40"
                   >
                     <div className="flex items-center justify-between">
-                      <p className="text-sm font-medium">License #{idx + 1}</p>
+                      <p className="text-sm font-medium">{t("licenceNumbered", { number: idx + 1 })}</p>
                       <button
                         type="button"
                         onClick={() => removeLicense(idx)}
                         className="text-destructive hover:text-destructive/80 inline-flex items-center gap-1 text-xs"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
-                        Remove
+                        {t("remove")}
                       </button>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div className="space-y-1.5">
-                        <Label>Title *</Label>
+                        <Label>{t("licenceTitle")}</Label>
                         <Input
-                          placeholder="FSSAI, Narcotics, Pollution NOC..."
+                          placeholder={t("licenceTitlePlaceholder")}
                           {...register(`additional_licenses.${idx}.title` as const)}
                         />
                         {licenseErrors[idx]?.title && (
@@ -1256,9 +1259,9 @@ export default function SignUpPage() {
                       </div>
 
                       <div className="space-y-1.5">
-                        <Label>License number *</Label>
+                        <Label>{t("licenceNumber")}</Label>
                         <Input
-                          placeholder="License / registration number"
+                          placeholder={t("licenceNumberPlaceholder")}
                           {...register(`additional_licenses.${idx}.license_no` as const)}
                         />
                         {licenseErrors[idx]?.license_no && (
@@ -1269,15 +1272,15 @@ export default function SignUpPage() {
                       </div>
 
                       <div className="space-y-1.5">
-                        <Label>Issuing authority</Label>
+                        <Label>{t("authorityOptional")}</Label>
                         <Input
-                          placeholder="Optional"
+                          placeholder={t("optional")}
                           {...register(`additional_licenses.${idx}.license_authority` as const)}
                         />
                       </div>
 
                       <div className="space-y-1.5">
-                        <Label>Expiry date</Label>
+                        <Label>{t("expiryDate")}</Label>
                         <Input
                           type="date"
                           {...register(`additional_licenses.${idx}.license_validity` as const)}
@@ -1285,9 +1288,9 @@ export default function SignUpPage() {
                       </div>
 
                       <div className="sm:col-span-2 space-y-1">
-                        <Label>Proof document *</Label>
+                        <Label>{t("proofDocument")}</Label>
                         <FilePicker
-                          hint="Upload proof for this license (PDF / image)"
+                          hint={t("uploadProof")}
                           file={licenseFiles[idx] ?? null}
                           hasError={licenseFileErrors[idx]}
                           onChange={(f) => {
@@ -1307,7 +1310,7 @@ export default function SignUpPage() {
                         />
                         {licenseFileErrors[idx] && (
                           <p className="text-xs text-destructive">
-                            Proof document is required
+                            {t("proofRequired")}
                           </p>
                         )}
                       </div>
@@ -1323,7 +1326,7 @@ export default function SignUpPage() {
                   className="w-full"
                 >
                   <Plus className="mr-2 h-4 w-4" />
-                  Add another license
+                  {t("addLicence")}
                 </Button>
               </CardContent>
             </Card>
@@ -1332,20 +1335,19 @@ export default function SignUpPage() {
             <div className="flex flex-col gap-3">
               <Button type="submit" size="lg" disabled={loading} className="w-full">
                 {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                Submit registration
+                {t("submitRegistration")}
               </Button>
               <p className="text-center text-xs text-muted-foreground">
-                Your application will be reviewed by a Drug Inspector. You can sign in
-                immediately to track its status.
+                {t("reviewNotice")}
               </p>
             </div>
           </div>
         </form>
 
         <p className="text-center text-sm text-muted-foreground pb-6">
-          Already registered?{" "}
+          {t("alreadyRegistered")}{" "}
           <Link href="/sign-in" className="font-medium text-slate-900 hover:underline">
-            Sign in
+            {tAuth("signIn")}
           </Link>
         </p>
       </div>

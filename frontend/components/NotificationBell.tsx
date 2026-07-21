@@ -5,8 +5,6 @@ import Link from "next/link"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   Bell,
-  CheckCircle2,
-  XCircle,
   Truck,
   PackageCheck,
   PackageX,
@@ -19,6 +17,7 @@ import {
 
 import { apiGet, apiPatch } from "@/lib/api"
 import type { NotificationItem, NotificationKind, NotificationListResponse } from "@/types"
+import { useTranslations } from "next-intl"
 
 const POLL_MS = 30_000
 
@@ -38,18 +37,20 @@ const KIND_META: Record<NotificationKind, { Icon: typeof Bell; tint: string }> =
   FIRM_REGISTERED:           { Icon: Building2,     tint: "text-violet-600 bg-violet-50" },
 }
 
-function timeAgo(iso: string): string {
+function timeAgo(iso: string, t: ReturnType<typeof useTranslations<"notifications">>): string {
   const diffMs = Date.now() - new Date(iso).getTime()
   const m = Math.floor(diffMs / 60_000)
-  if (m < 1) return "just now"
-  if (m < 60) return `${m}m ago`
+  if (m < 1) return t("justNow")
+  if (m < 60) return t("minutesAgo", { count: m })
   const h = Math.floor(m / 60)
-  if (h < 24) return `${h}h ago`
+  if (h < 24) return t("hoursAgo", { count: h })
   const d = Math.floor(h / 24)
-  return `${d}d ago`
+  return t("daysAgo", { count: d })
 }
 
 export function NotificationBell() {
+  const t = useTranslations("notifications")
+  const tCommon = useTranslations("common")
   const queryClient = useQueryClient()
   const [open, setOpen] = useState(false)
   const popoverRef = useRef<HTMLDivElement>(null)
@@ -115,7 +116,7 @@ export function NotificationBell() {
         ref={buttonRef}
         onClick={() => setOpen((v) => !v)}
         className="relative p-2 rounded-md text-muted-foreground hover:text-foreground hover:bg-slate-100 transition-colors"
-        aria-label={`Notifications${unread > 0 ? ` (${unread} unread)` : ""}`}
+        aria-label={t("aria", { unread })}
       >
         <Bell className="h-4 w-4" />
         {unread > 0 && (
@@ -131,24 +132,24 @@ export function NotificationBell() {
           className="absolute right-0 mt-2 w-96 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white shadow-xl z-50 overflow-hidden"
         >
           <div className="flex items-center justify-between px-4 py-3 border-b">
-            <p className="text-sm font-semibold">Notifications</p>
+            <p className="text-sm font-semibold">{t("title")}</p>
             {unread > 0 && (
               <button
                 onClick={() => markAllRead.mutate()}
                 disabled={markAllRead.isPending}
                 className="text-xs text-blue-700 hover:underline disabled:opacity-50"
               >
-                Mark all read
+                {t("markAllRead")}
               </button>
             )}
           </div>
 
           <div className="max-h-[28rem] overflow-y-auto divide-y divide-slate-100">
             {isLoading ? (
-              <div className="px-4 py-8 text-center text-xs text-muted-foreground">Loading…</div>
+              <div className="px-4 py-8 text-center text-xs text-muted-foreground">{tCommon("loading")}</div>
             ) : items.length === 0 ? (
               <div className="px-4 py-8 text-center text-xs text-muted-foreground">
-                You're all caught up.
+                {t("empty")}
               </div>
             ) : (
               items.map((n) => <NotificationRow key={n.notification_id} n={n} onRead={markOneRead.mutate} onNavigate={() => setOpen(false)} />)
@@ -169,6 +170,7 @@ function NotificationRow({
   onRead: (id: string) => void
   onNavigate: () => void
 }) {
+  const t = useTranslations("notifications")
   const meta = KIND_META[n.kind] ?? { Icon: Bell, tint: "text-slate-600 bg-slate-100" }
   const { Icon } = meta
 
@@ -183,7 +185,7 @@ function NotificationRow({
           {!n.is_read && <span className="mt-1.5 w-2 h-2 rounded-full bg-blue-500 shrink-0" />}
         </div>
         <p className="text-xs text-muted-foreground mt-0.5 leading-snug">{n.body}</p>
-        <p className="text-[10px] text-muted-foreground mt-1.5">{timeAgo(n.created_at)}</p>
+        <p className="text-[10px] text-muted-foreground mt-1.5">{timeAgo(n.created_at, t)}</p>
       </div>
     </div>
   )

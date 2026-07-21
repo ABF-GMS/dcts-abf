@@ -1,4 +1,7 @@
 import type { NextConfig } from "next"
+import createNextIntlPlugin from "next-intl/plugin"
+
+const withNextIntl = createNextIntlPlugin("./i18n/request.ts")
 
 const nextConfig: NextConfig = {
   // Required for the Docker production stage — bundles the server into
@@ -6,4 +9,4 @@ const nextConfig: NextConfig = {
   output: "standalone",
 }
 
-export default nextConfig
+export default withNextIntl(nextConfig)

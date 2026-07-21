@@ -1,6 +1,7 @@
 "use client"
 
 import { useMemo, useState } from "react"
+import { useLocale, useTranslations } from "next-intl"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import {
@@ -38,20 +39,18 @@ const STATUS_ICON: Record<LicenseRenewalStatus, React.ReactNode> = {
   CANCELLED: <XCircle className="h-3 w-3" />,
 }
 
-function fmtDate(iso: string): string {
-  return new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })
+function fmtDate(iso: string, locale: string): string {
+  return new Date(iso).toLocaleDateString(locale === "pa" ? "pa-IN" : "en-IN", { day: "numeric", month: "short", year: "numeric" })
 }
 
-function diffStr(oldIso: string, newIso: string): string {
-  const days = Math.round((new Date(newIso).getTime() - new Date(oldIso).getTime()) / 86_400_000)
-  if (days === 0) return "no change"
-  if (days > 0) return `+${days} days`
-  return `${days} days`
+function diffDays(oldIso: string, newIso: string): number {
+  return Math.round((new Date(newIso).getTime() - new Date(oldIso).getTime()) / 86_400_000)
 }
 
 function DocButton({
   renewalId, which, label,
 }: { renewalId: string; which: "new" | "old"; label: string }) {
+  const t = useTranslations("adminRenewals")
   const base = useRenewalsBase()
   const [loading, setLoading] = useState(false)
   const open = async () => {
@@ -62,7 +61,7 @@ function DocButton({
       )
       window.open(data.url, "_blank", "noopener,noreferrer")
     } catch {
-      toast.error("Could not load document")
+      toast.error(t("loadDocumentError"))
     } finally {
       setLoading(false)
     }
@@ -87,6 +86,9 @@ function ReviewModal({
   action: "approve" | "reject"
   onClose: () => void
 }) {
+  const t = useTranslations("adminRenewals")
+  const tCommon = useTranslations("common")
+  const locale = useLocale()
   const queryClient = useQueryClient()
   const [notes, setNotes] = useState("")
   const base = useRenewalsBase()
@@ -99,8 +101,8 @@ function ReviewModal({
     onSuccess: () => {
       toast.success(
         action === "approve"
-          ? "Renewal approved — firm profile updated, doc re-verification queued."
-          : "Renewal rejected.",
+          ? t("approvedMessage")
+          : t("rejectedMessage"),
       )
       queryClient.invalidateQueries({ queryKey: ["admin-renewals"] })
       queryClient.invalidateQueries({ queryKey: ["admin", "dashboard"] })
@@ -114,7 +116,7 @@ function ReviewModal({
       <div className="bg-white rounded-xl shadow-xl w-full max-w-md p-6 space-y-4">
         <div>
           <p className="font-semibold">
-            {action === "approve" ? "Approve renewal" : "Reject renewal"}
+            {action === "approve" ? t("approveTitle") : t("rejectTitle")}
           </p>
           <p className="text-xs text-muted-foreground mt-0.5">
             {renewal.trade_name} · {renewal.ufid ?? "—"}
@@ -122,40 +124,40 @@ function ReviewModal({
         </div>
         <div className="rounded-md bg-slate-50 border border-slate-200 px-3 py-2 text-xs space-y-1">
           <p>
-            <span className="text-muted-foreground">Expiry:</span>{" "}
-            {fmtDate(renewal.old_license_validity)} →{" "}
-            <span className="font-medium">{fmtDate(renewal.new_license_validity)}</span>{" "}
-            <span className="text-muted-foreground">({diffStr(renewal.old_license_validity, renewal.new_license_validity)})</span>
+            <span className="text-muted-foreground">{t("expiry")}</span>{" "}
+            {fmtDate(renewal.old_license_validity, locale)} -{" "}
+            <span className="font-medium">{fmtDate(renewal.new_license_validity, locale)}</span>{" "}
+            <span className="text-muted-foreground">({diffDays(renewal.old_license_validity, renewal.new_license_validity) === 0 ? t("noChange") : diffDays(renewal.old_license_validity, renewal.new_license_validity) > 0 ? t("daysAdded", { count: diffDays(renewal.old_license_validity, renewal.new_license_validity) }) : t("daysChanged", { count: diffDays(renewal.old_license_validity, renewal.new_license_validity) })})</span>
           </p>
           <p>
-            <span className="text-muted-foreground">License no:</span>{" "}
+            <span className="text-muted-foreground">{t("licenceNumber")}</span>{" "}
             {renewal.old_license_no} →{" "}
             <span className="font-medium">{renewal.new_license_no}</span>
           </p>
           <p>
-            <span className="text-muted-foreground">Authority:</span>{" "}
+            <span className="text-muted-foreground">{t("authority")}</span>{" "}
             {renewal.old_license_authority} →{" "}
             <span className="font-medium">{renewal.new_license_authority}</span>
           </p>
         </div>
         <div className="space-y-1.5">
-          <label className="text-sm font-medium">Notes {action === "reject" && "(recommended)"}</label>
+          <label className="text-sm font-medium">{t("notes")} {action === "reject" && `(${t("recommended")})`}</label>
           <textarea
             className="w-full min-h-[80px] rounded-md border border-input bg-background px-3 py-2 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-ring"
-            placeholder={action === "approve" ? "Optional review notes" : "Reason for rejection so the firm can correct and resubmit"}
+            placeholder={action === "approve" ? t("optionalNotes") : t("rejectionReason")}
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
           />
         </div>
         <div className="flex gap-2 justify-end">
-          <Button variant="outline" onClick={onClose} disabled={mut.isPending}>Cancel</Button>
+          <Button variant="outline" onClick={onClose} disabled={mut.isPending}>{tCommon("cancel")}</Button>
           <Button
             variant={action === "reject" ? "destructive" : "default"}
             onClick={() => mut.mutate()}
             disabled={mut.isPending}
           >
             {mut.isPending && <RefreshCw className="mr-2 h-3 w-3 animate-spin" />}
-            {action === "approve" ? "Approve & apply" : "Reject"}
+            {action === "approve" ? t("approveApply") : t("rejected")}
           </Button>
         </div>
       </div>
@@ -164,6 +166,9 @@ function ReviewModal({
 }
 
 export default function AdminLicenseRenewalsPage() {
+  const t = useTranslations("adminRenewals")
+  const tStatus = useTranslations("status")
+  const locale = useLocale()
   const [statusFilter, setStatusFilter] = useState<LicenseRenewalStatus | "ALL">("PENDING")
   const [modal, setModal] = useState<{ renewal: LicenseRenewalRequest; action: "approve" | "reject" } | null>(null)
   const base = useRenewalsBase()
@@ -193,10 +198,10 @@ export default function AdminLicenseRenewalsPage() {
         <div>
           <h1 className="text-xl font-bold flex items-center gap-2">
             <FileBadge className="h-5 w-5 text-slate-600" />
-            License Renewals
+            {t("title")}
           </h1>
           <p className="text-sm text-muted-foreground mt-0.5">
-            Approve to apply the renewal to the firm and re-verify the document.
+            {t("description")}
           </p>
         </div>
         <Select value={statusFilter} onValueChange={(v) => setStatusFilter(v as LicenseRenewalStatus | "ALL")}>
@@ -204,11 +209,11 @@ export default function AdminLicenseRenewalsPage() {
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="ALL">All</SelectItem>
-            <SelectItem value="PENDING">Pending review</SelectItem>
-            <SelectItem value="APPROVED">Approved</SelectItem>
-            <SelectItem value="REJECTED">Rejected</SelectItem>
-            <SelectItem value="CANCELLED">Cancelled</SelectItem>
+            <SelectItem value="ALL">{t("all")}</SelectItem>
+            <SelectItem value="PENDING">{t("pendingReview")}</SelectItem>
+            <SelectItem value="APPROVED">{t("approved")}</SelectItem>
+            <SelectItem value="REJECTED">{t("rejected")}</SelectItem>
+            <SelectItem value="CANCELLED">{t("cancelled")}</SelectItem>
           </SelectContent>
         </Select>
       </div>
@@ -222,7 +227,7 @@ export default function AdminLicenseRenewalsPage() {
           <div className="flex flex-col items-center justify-center py-16 text-muted-foreground gap-2">
             <CheckCircle2 className="h-8 w-8 opacity-30" />
             <p className="text-sm">
-              No {statusFilter === "ALL" ? "" : statusFilter.toLowerCase()} renewals
+              {t("empty", { status: statusFilter === "ALL" ? "" : tStatus(statusFilter.toLowerCase()) })}
             </p>
           </div>
         ) : (
@@ -230,12 +235,12 @@ export default function AdminLicenseRenewalsPage() {
             <table className="w-full text-sm">
               <thead className="border-b bg-slate-50">
                 <tr>
-                  <th className="px-3 py-2.5 text-left text-xs font-medium text-muted-foreground uppercase tracking-wide">Firm</th>
-                  <th className="px-3 py-2.5 text-left text-xs font-medium text-muted-foreground uppercase tracking-wide">License</th>
-                  <th className="px-3 py-2.5 text-left text-xs font-medium text-muted-foreground uppercase tracking-wide">Expiry change</th>
-                  <th className="px-3 py-2.5 text-left text-xs font-medium text-muted-foreground uppercase tracking-wide">Docs</th>
-                  <th className="px-3 py-2.5 text-left text-xs font-medium text-muted-foreground uppercase tracking-wide">Status</th>
-                  <th className="px-3 py-2.5 text-left text-xs font-medium text-muted-foreground uppercase tracking-wide">Submitted</th>
+                  <th className="px-3 py-2.5 text-left text-xs font-medium text-muted-foreground uppercase tracking-wide">{t("firm")}</th>
+                  <th className="px-3 py-2.5 text-left text-xs font-medium text-muted-foreground uppercase tracking-wide">{t("licence")}</th>
+                  <th className="px-3 py-2.5 text-left text-xs font-medium text-muted-foreground uppercase tracking-wide">{t("expiryChange")}</th>
+                  <th className="px-3 py-2.5 text-left text-xs font-medium text-muted-foreground uppercase tracking-wide">{t("documents")}</th>
+                  <th className="px-3 py-2.5 text-left text-xs font-medium text-muted-foreground uppercase tracking-wide">{t("status")}</th>
+                  <th className="px-3 py-2.5 text-left text-xs font-medium text-muted-foreground uppercase tracking-wide">{t("submitted")}</th>
                   <th className="px-3 py-2.5" />
                 </tr>
               </thead>
@@ -258,26 +263,26 @@ export default function AdminLicenseRenewalsPage() {
                     </td>
                     <td className="px-3 py-3 text-xs">
                       <div>
-                        <span className="text-muted-foreground">{fmtDate(r.old_license_validity)}</span>
+                        <span className="text-muted-foreground">{fmtDate(r.old_license_validity, locale)}</span>
                         {" → "}
-                        <span className="font-medium">{fmtDate(r.new_license_validity)}</span>
+                        <span className="font-medium">{fmtDate(r.new_license_validity, locale)}</span>
                       </div>
                       <div className="text-[11px] text-muted-foreground">
-                        {diffStr(r.old_license_validity, r.new_license_validity)}
+                        {diffDays(r.old_license_validity, r.new_license_validity) === 0 ? t("noChange") : diffDays(r.old_license_validity, r.new_license_validity) > 0 ? t("daysAdded", { count: diffDays(r.old_license_validity, r.new_license_validity) }) : t("daysChanged", { count: diffDays(r.old_license_validity, r.new_license_validity) })}
                       </div>
                     </td>
                     <td className="px-3 py-3">
                       <div className="flex flex-col gap-1">
-                        <DocButton renewalId={r.renewal_id} which="new" label="New doc" />
+                        <DocButton renewalId={r.renewal_id} which="new" label={t("newDocument")} />
                         {r.old_doc_s3_key && (
-                          <DocButton renewalId={r.renewal_id} which="old" label="Old doc" />
+                          <DocButton renewalId={r.renewal_id} which="old" label={t("oldDocument")} />
                         )}
                       </div>
                     </td>
                     <td className="px-3 py-3">
                       <Badge className={`gap-1 ${STATUS_STYLE[r.status]}`}>
                         {STATUS_ICON[r.status]}
-                        {r.status}
+                        {r.status === "CANCELLED" ? t("cancelled") : tStatus(r.status.toLowerCase())}
                       </Badge>
                       {r.review_notes && (
                         <p className="text-[11px] text-muted-foreground mt-1 italic max-w-[180px] truncate" title={r.review_notes}>
@@ -286,7 +291,7 @@ export default function AdminLicenseRenewalsPage() {
                       )}
                     </td>
                     <td className="px-3 py-3 text-[11px] text-muted-foreground whitespace-nowrap">
-                      {fmtDate(r.submitted_at)}
+                      {fmtDate(r.submitted_at, locale)}
                     </td>
                     <td className="px-3 py-3">
                       {r.status === "PENDING" && (
@@ -296,7 +301,7 @@ export default function AdminLicenseRenewalsPage() {
                             className="bg-green-700 hover:bg-green-800 text-white h-7 text-xs"
                             onClick={() => setModal({ renewal: r, action: "approve" })}
                           >
-                            Approve
+                            {t("approved")}
                           </Button>
                           <Button
                             size="sm"
@@ -304,7 +309,7 @@ export default function AdminLicenseRenewalsPage() {
                             className="h-7 text-xs"
                             onClick={() => setModal({ renewal: r, action: "reject" })}
                           >
-                            Reject
+                            {t("rejected")}
                           </Button>
                         </div>
                       )}

@@ -1,14 +1,23 @@
-"use client"
+"use client";
 
-import { useEffect, useState } from "react"
-import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { ShieldCheck, Plus, Trash2, Pencil, Copy, X, MapPin } from "lucide-react"
-import { toast } from "sonner"
-import { apiGet, apiPost, apiPatch, apiPut, apiDelete } from "@/lib/api"
-import { AdminRegistryTabs } from "@/components/PortalSectionTabs"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
+import { useEffect, useState } from "react";
+import { useTranslations } from "next-intl";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  ShieldCheck,
+  Plus,
+  Trash2,
+  Pencil,
+  Copy,
+  X,
+  MapPin,
+} from "lucide-react";
+import { toast } from "sonner";
+import { apiGet, apiPost, apiPatch, apiPut, apiDelete } from "@/lib/api";
+import { AdminRegistryTabs } from "@/components/PortalSectionTabs";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import type {
   AdminCreateInspectorRequest,
   AdminCreateInspectorResponse,
@@ -17,65 +26,78 @@ import type {
   AdminInspectorListResponse,
   DistrictListResponse,
   GeographyDistrict,
-} from "@/types"
+} from "@/types";
 
-type ApiError = { response?: { data?: { detail?: { message?: string } } }; message?: string }
+type ApiError = {
+  response?: { data?: { detail?: { message?: string } } };
+  message?: string;
+};
 
 function extractError(err: unknown): string {
-  const e = err as ApiError
-  return e.response?.data?.detail?.message ?? e.message ?? "Request failed"
+  const e = err as ApiError;
+  return e.response?.data?.detail?.message ?? e.message ?? "Request failed";
 }
 
 export default function AdminInspectorsPage() {
-  const qc = useQueryClient()
-  const [showCreate, setShowCreate] = useState(false)
-  const [credentials, setCredentials] = useState<AdminCreateInspectorResponse | null>(null)
-  const [reassigning, setReassigning] = useState<AdminInspectorItem | null>(null)
-  const [managing, setManaging] = useState<AdminInspectorItem | null>(null)
+  const t = useTranslations("inspectorsPage");
+  const tCommon = useTranslations("common");
+  const qc = useQueryClient();
+  const [showCreate, setShowCreate] = useState(false);
+  const [credentials, setCredentials] =
+    useState<AdminCreateInspectorResponse | null>(null);
+  const [reassigning, setReassigning] = useState<AdminInspectorItem | null>(
+    null,
+  );
+  const [managing, setManaging] = useState<AdminInspectorItem | null>(null);
 
   const districtsQ = useQuery({
     queryKey: ["geo", "districts", "Punjab"],
     queryFn: () =>
       apiGet<DistrictListResponse>("/v1/geography/districts?state=Punjab"),
-  })
+  });
 
   const inspectorsQ = useQuery({
     queryKey: ["admin", "inspectors"],
-    queryFn: () =>
-      apiGet<AdminInspectorListResponse>("/v1/admin/inspectors"),
-  })
+    queryFn: () => apiGet<AdminInspectorListResponse>("/v1/admin/inspectors"),
+  });
 
-  const districts: GeographyDistrict[] = districtsQ.data?.items ?? []
+  const districts: GeographyDistrict[] = districtsQ.data?.items ?? [];
   // A district is "used" if ANY inspector currently covers it.
   const usedDistrictIds = new Set(
     (inspectorsQ.data?.items ?? []).flatMap((i) =>
-      (i.districts?.length ? i.districts.map((d) => d.district_id) : [i.district_id]),
+      i.districts?.length
+        ? i.districts.map((d) => d.district_id)
+        : [i.district_id],
     ),
-  )
-  const availableDistricts = districts.filter((d) => !usedDistrictIds.has(d.district_id))
-  const districtOwners = new Map<string, AdminInspectorItem>()
+  );
+  const availableDistricts = districts.filter(
+    (d) => !usedDistrictIds.has(d.district_id),
+  );
+  const districtOwners = new Map<string, AdminInspectorItem>();
   for (const i of inspectorsQ.data?.items ?? []) {
-    for (const d of i.districts?.length ? i.districts : [{ district_id: i.district_id, name: i.district }]) {
-      districtOwners.set(d.district_id, i)
+    for (const d of i.districts?.length
+      ? i.districts
+      : [{ district_id: i.district_id, name: i.district }]) {
+      districtOwners.set(d.district_id, i);
     }
   }
 
   const refresh = () => {
-    qc.invalidateQueries({ queryKey: ["admin", "inspectors"] })
-  }
+    qc.invalidateQueries({ queryKey: ["admin", "inspectors"] });
+  };
 
   const handleDelete = async (node_id: string, label: string) => {
-    if (!confirm(`Delete inspector "${label}"? Their account will be removed from Cognito.`)) {
-      return
+    if (!confirm(t("confirmDelete", { name: label }))) {
+      return;
     }
     try {
-      await apiDelete(`/v1/admin/inspectors/${node_id}`)
-      toast.success("Inspector deleted")
-      refresh()
+      await apiDelete(`/v1/admin/inspectors/${node_id}`);
+      toast.success(t("deletedMessage"));
+      refresh();
     } catch (err) {
-      toast.error(extractError(err))
+      toast.error(extractError(err));
     }
-  }
+  };
 
   return (
     <div className="px-6 py-6 max-w-6xl mx-auto">
@@ -88,12 +110,10 @@ export default function AdminInspectorsPage() {
             <ShieldCheck className="h-5 w-5 text-white" />
           </div>
           <div>
-            <h1 className="text-xl font-semibold text-gray-900">Inspectors</h1>
-            <p className="text-sm text-gray-500">
-              Each district has at most one inspector, but one inspector can cover
-              multiple districts. They review firm registrations, license renewals and
-              destruction requests within the districts assigned to them.
-            </p>
+            <h1 className="text-xl font-semibold text-gray-900">
+              {t("title")}
+            </h1>
+            <p className="text-sm text-gray-500">{t("description")}</p>
           </div>
         </div>
         <Button
@@ -101,7 +121,7 @@ export default function AdminInspectorsPage() {
           disabled={districts.length > 0 && availableDistricts.length === 0}
         >
           <Plus className="h-4 w-4 mr-1" />
-          Add inspector
+          {t("addInspector")}
         </Button>
       </div>
 
@@ -109,27 +129,33 @@ export default function AdminInspectorsPage() {
         <table className="w-full text-sm">
           <thead className="bg-gray-50 border-b border-gray-200 text-left text-xs uppercase text-gray-500">
             <tr>
-              <th className="px-4 py-3">Districts</th>
-              <th className="px-4 py-3">Inspector</th>
-              <th className="px-4 py-3">Email</th>
-              <th className="px-4 py-3">Phone</th>
+              <th className="px-4 py-3">{t("districts")}</th>
+              <th className="px-4 py-3">{t("inspector")}</th>
+              <th className="px-4 py-3">{t("email")}</th>
+              <th className="px-4 py-3">{t("phone")}</th>
               <th className="px-4 py-3">UFID</th>
-              <th className="px-4 py-3 text-right">Actions</th>
+              <th className="px-4 py-3 text-right">{t("actions")}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
             {inspectorsQ.isLoading && (
-              <tr><td className="px-4 py-6 text-gray-400" colSpan={6}>Loading…</td></tr>
+              <tr>
+                <td className="px-4 py-6 text-gray-400" colSpan={6}>
+                  {tCommon("loading")}
+                </td>
+              </tr>
             )}
             {inspectorsQ.data?.items.length === 0 && (
-              <tr><td className="px-4 py-6 text-gray-400" colSpan={6}>
-                No inspectors yet. Add one to start routing district-level reviews.
-              </td></tr>
+              <tr>
+                <td className="px-4 py-6 text-gray-400" colSpan={6}>
+                  {t("empty")}
+                </td>
+              </tr>
             )}
             {inspectorsQ.data?.items.map((i) => {
               const coveredDistricts = i.districts?.length
                 ? i.districts
-                : [{ district_id: i.district_id, name: i.district }]
+                : [{ district_id: i.district_id, name: i.district }];
               return (
                 <tr key={i.node_id} className="hover:bg-gray-50">
                   <td className="px-4 py-3">
@@ -142,9 +168,15 @@ export default function AdminInspectorsPage() {
                               ? "inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs bg-violet-100 text-violet-800 font-medium"
                               : "inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs bg-gray-100 text-gray-700"
                           }
-                          title={d.district_id === i.district_id ? "Primary district" : undefined}
+                          title={
+                            d.district_id === i.district_id
+                              ? t("primaryDistrict")
+                              : undefined
+                          }
                         >
-                          {d.district_id === i.district_id && <MapPin className="h-3 w-3" />}
+                          {d.district_id === i.district_id && (
+                            <MapPin className="h-3 w-3" />
+                          )}
                           {d.name}
                         </span>
                       ))}
@@ -152,17 +184,21 @@ export default function AdminInspectorsPage() {
                   </td>
                   <td className="px-4 py-3">
                     <div className="text-gray-900">{i.trade_name}</div>
-                    <div className="text-xs text-gray-500">{i.contact_name}</div>
+                    <div className="text-xs text-gray-500">
+                      {i.contact_name}
+                    </div>
                   </td>
                   <td className="px-4 py-3 text-gray-600">{i.contact_email}</td>
                   <td className="px-4 py-3 text-gray-600">{i.contact_phone}</td>
-                  <td className="px-4 py-3 font-mono text-xs text-gray-500">{i.ufid}</td>
+                  <td className="px-4 py-3 font-mono text-xs text-gray-500">
+                    {i.ufid}
+                  </td>
                   <td className="px-4 py-3 text-right space-x-1">
                     <Button
                       size="sm"
                       variant="ghost"
                       onClick={() => setManaging(i)}
-                      title="Manage districts"
+                      title={t("manageDistricts")}
                     >
                       <MapPin className="h-3.5 w-3.5" />
                     </Button>
@@ -170,7 +206,7 @@ export default function AdminInspectorsPage() {
                       size="sm"
                       variant="ghost"
                       onClick={() => setReassigning(i)}
-                      title="Change primary district"
+                      title={t("changePrimary")}
                     >
                       <Pencil className="h-3.5 w-3.5" />
                     </Button>
@@ -179,13 +215,13 @@ export default function AdminInspectorsPage() {
                       variant="ghost"
                       className="text-red-600 hover:text-red-700 hover:bg-red-50"
                       onClick={() => handleDelete(i.node_id, i.trade_name)}
-                      title="Delete inspector"
+                      title={t("deleteInspector")}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </Button>
                   </td>
                 </tr>
-              )
+              );
             })}
           </tbody>
         </table>
@@ -196,9 +232,9 @@ export default function AdminInspectorsPage() {
           districts={availableDistricts}
           onClose={() => setShowCreate(false)}
           onCreated={(res) => {
-            setShowCreate(false)
-            setCredentials(res)
-            refresh()
+            setShowCreate(false);
+            setCredentials(res);
+            refresh();
           }}
         />
       )}
@@ -216,12 +252,13 @@ export default function AdminInspectorsPage() {
           districts={districts.filter(
             (d) =>
               !districtOwners.has(d.district_id) ||
-              districtOwners.get(d.district_id)?.node_id === reassigning.node_id,
+              districtOwners.get(d.district_id)?.node_id ===
+                reassigning.node_id,
           )}
           onClose={() => setReassigning(null)}
           onSaved={() => {
-            setReassigning(null)
-            refresh()
+            setReassigning(null);
+            refresh();
           }}
         />
       )}
@@ -233,67 +270,71 @@ export default function AdminInspectorsPage() {
           districtOwners={districtOwners}
           onClose={() => setManaging(null)}
           onSaved={() => {
-            setManaging(null)
-            refresh()
+            setManaging(null);
+            refresh();
           }}
         />
       )}
     </div>
-  )
+  );
 }
 
 // ── Manage districts modal ─────────────────────────────────────────────────
 
 function ManageDistrictsModal({
-  inspector, allDistricts, districtOwners, onClose, onSaved,
+  inspector,
+  allDistricts,
+  districtOwners,
+  onClose,
+  onSaved,
 }: {
-  inspector: AdminInspectorItem
-  allDistricts: GeographyDistrict[]
-  districtOwners: Map<string, AdminInspectorItem>
-  onClose: () => void
-  onSaved: () => void
+  inspector: AdminInspectorItem;
+  allDistricts: GeographyDistrict[];
+  districtOwners: Map<string, AdminInspectorItem>;
+  onClose: () => void;
+  onSaved: () => void;
 }) {
+  const t = useTranslations("inspectorsPage");
+  const tCommon = useTranslations("common");
   const initial = new Set(
     (inspector.districts?.length
       ? inspector.districts
       : [{ district_id: inspector.district_id }]
     ).map((d) => d.district_id),
-  )
-  const [selected, setSelected] = useState<Set<string>>(initial)
-  const [busy, setBusy] = useState(false)
+  );
+  const [selected, setSelected] = useState<Set<string>>(initial);
+  const [busy, setBusy] = useState(false);
 
   const toggle = (id: string) => {
     setSelected((prev) => {
-      const next = new Set(prev)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
-  }
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
 
   const submit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (busy) return
+    e.preventDefault();
+    if (busy) return;
     if (!selected.has(inspector.district_id)) {
-      toast.error(
-        "The primary district must stay selected. Use 'Change primary' to move it first.",
-      )
-      return
+      toast.error(t("primaryRequired"));
+      return;
     }
-    setBusy(true)
+    setBusy(true);
     try {
       await apiPut<AdminInspectorDistrictsResponse>(
         `/v1/admin/inspectors/${inspector.node_id}/districts`,
         { district_ids: Array.from(selected) },
-      )
-      toast.success("Districts updated")
-      onSaved()
+      );
+      toast.success(t("districtsUpdated"));
+      onSaved();
     } catch (err) {
-      toast.error(extractError(err))
+      toast.error(extractError(err));
     } finally {
-      setBusy(false)
+      setBusy(false);
     }
-  }
+  };
 
   return (
     <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
@@ -303,30 +344,36 @@ function ManageDistrictsModal({
       >
         <div className="px-6 py-4 border-b border-gray-200 flex items-center justify-between">
           <div>
-            <h2 className="text-lg font-semibold">Manage districts</h2>
+            <h2 className="text-lg font-semibold">{t("manageDistricts")}</h2>
             <p className="text-xs text-gray-500 mt-0.5">
-              {inspector.trade_name} · primary: {inspector.district}
+              {t("primaryLabel", {
+                name: inspector.trade_name,
+                district: inspector.district,
+              })}
             </p>
           </div>
-          <button type="button" onClick={onClose} className="text-gray-400 hover:text-gray-600">
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-gray-400 hover:text-gray-600"
+          >
             <X className="h-5 w-5" />
           </button>
         </div>
         <div className="px-6 py-4">
-          <p className="text-xs text-gray-500 mb-3">
-            Pick every district this inspector should cover. Greyed-out rows are already
-            assigned to another inspector — each district may only be held by one.
-          </p>
+          <p className="text-xs text-gray-500 mb-3">{t("manageDescription")}</p>
           <div className="space-y-1 max-h-[50vh] overflow-y-auto pr-1">
             {allDistricts.map((d) => {
-              const owner = districtOwners.get(d.district_id)
-              const ownedByOther = owner && owner.node_id !== inspector.node_id
-              const isPrimary = d.district_id === inspector.district_id
+              const owner = districtOwners.get(d.district_id);
+              const ownedByOther = owner && owner.node_id !== inspector.node_id;
+              const isPrimary = d.district_id === inspector.district_id;
               return (
                 <label
                   key={d.district_id}
                   className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded text-sm ${
-                    ownedByOther ? "opacity-50 cursor-not-allowed" : "cursor-pointer hover:bg-gray-50"
+                    ownedByOther
+                      ? "opacity-50 cursor-not-allowed"
+                      : "cursor-pointer hover:bg-gray-50"
                   }`}
                 >
                   <span className="flex items-center gap-2">
@@ -339,7 +386,7 @@ function ManageDistrictsModal({
                     <span>{d.name}</span>
                     {isPrimary && (
                       <span className="text-[10px] uppercase font-medium text-violet-700 px-1.5 py-0.5 rounded bg-violet-50">
-                        Primary
+                        {t("primary")}
                       </span>
                     )}
                   </span>
@@ -349,19 +396,21 @@ function ManageDistrictsModal({
                     </span>
                   )}
                 </label>
-              )
+              );
             })}
           </div>
         </div>
         <div className="px-6 py-4 border-t border-gray-100 flex justify-end gap-2">
-          <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button type="button" variant="ghost" onClick={onClose}>
+            {tCommon("cancel")}
+          </Button>
           <Button type="submit" disabled={busy || selected.size === 0}>
-            {busy ? "Saving…" : "Save"}
+            {busy ? t("saving") : tCommon("save")}
           </Button>
         </div>
       </form>
     </div>
-  )
+  );
 }
 
 // ── Create modal ────────────────────────────────────────────────────────────
@@ -371,10 +420,12 @@ function CreateInspectorModal({
   onClose,
   onCreated,
 }: {
-  districts: GeographyDistrict[]
-  onClose: () => void
-  onCreated: (res: AdminCreateInspectorResponse) => void
+  districts: GeographyDistrict[];
+  onClose: () => void;
+  onCreated: (res: AdminCreateInspectorResponse) => void;
 }) {
+  const t = useTranslations("inspectorsPage");
+  const tCommon = useTranslations("common");
   const [form, setForm] = useState<AdminCreateInspectorRequest>({
     trade_name: "",
     legal_name: "",
@@ -384,37 +435,41 @@ function CreateInspectorModal({
     district_id: districts[0]?.district_id ?? "",
     state: "Punjab",
     initial_password: "",
-  })
-  const [busy, setBusy] = useState(false)
+  });
+  const [busy, setBusy] = useState(false);
 
   // Auto-populate trade_name from district if empty
   useEffect(() => {
     if (!form.trade_name && form.district_id) {
-      const d = districts.find((d) => d.district_id === form.district_id)
-      if (d) setForm((f) => ({ ...f, trade_name: `Inspector — ${d.name}` }))
+      const d = districts.find((d) => d.district_id === form.district_id);
+      if (d) setForm((f) => ({ ...f, trade_name: `Inspector — ${d.name}` }));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [form.district_id])
+  }, [form.district_id]);
 
   const submit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (busy) return
-    setBusy(true)
+    e.preventDefault();
+    if (busy) return;
+    setBusy(true);
     try {
       const res = await apiPost<AdminCreateInspectorResponse>(
         "/v1/admin/inspectors",
         form,
-      )
-      toast.success(`Inspector created for ${
-        districts.find((d) => d.district_id === form.district_id)?.name ?? "district"
-      }`)
-      onCreated(res)
+      );
+      toast.success(
+        t("createdFor", {
+          district:
+            districts.find((d) => d.district_id === form.district_id)?.name ??
+            t("districtFallback"),
+        }),
+      );
+      onCreated(res);
     } catch (err) {
-      toast.error(extractError(err))
+      toast.error(extractError(err));
     } finally {
-      setBusy(false)
+      setBusy(false);
     }
-  }
+  };
 
   return (
     <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
@@ -423,109 +478,179 @@ function CreateInspectorModal({
         className="bg-white rounded-lg w-full max-w-lg max-h-[90vh] overflow-y-auto"
       >
         <div className="px-6 py-4 border-b border-gray-200 flex items-center justify-between">
-          <h2 className="text-lg font-semibold">New inspector</h2>
-          <button type="button" onClick={onClose} className="text-gray-400 hover:text-gray-600">
+          <h2 className="text-lg font-semibold">{t("newInspector")}</h2>
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-gray-400 hover:text-gray-600"
+          >
             <X className="h-5 w-5" />
           </button>
         </div>
         <div className="px-6 py-4 space-y-3">
           <div>
-            <Label htmlFor="district_id">District</Label>
+            <Label htmlFor="district_id">{t("district")}</Label>
             <select
               id="district_id"
               value={form.district_id}
-              onChange={(e) => setForm({ ...form, district_id: e.target.value })}
+              onChange={(e) =>
+                setForm({ ...form, district_id: e.target.value })
+              }
               className="w-full h-10 px-3 border border-input rounded-md text-sm bg-background"
               required
             >
-              {districts.length === 0 && <option value="">No free districts</option>}
+              {districts.length === 0 && (
+                <option value="">{t("noFreeDistricts")}</option>
+              )}
               {districts.map((d) => (
-                <option key={d.district_id} value={d.district_id}>{d.name}</option>
+                <option key={d.district_id} value={d.district_id}>
+                  {d.name}
+                </option>
               ))}
             </select>
             <p className="text-xs text-gray-500 mt-1">
-              Only districts without an inspector are listed.
+              {t("freeDistrictHint")}
             </p>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
-            <Field label="Display name (trade_name)" value={form.trade_name}
-              onChange={(v) => setForm({ ...form, trade_name: v })} required />
-            <Field label="Officer's legal name" value={form.legal_name}
-              onChange={(v) => setForm({ ...form, legal_name: v })} required />
+            <Field
+              label={t("displayName")}
+              value={form.trade_name}
+              onChange={(v) => setForm({ ...form, trade_name: v })}
+              required
+            />
+            <Field
+              label={t("legalName")}
+              value={form.legal_name}
+              onChange={(v) => setForm({ ...form, legal_name: v })}
+              required
+            />
           </div>
-          <Field label="Contact name" value={form.contact_name}
-            onChange={(v) => setForm({ ...form, contact_name: v })} required />
+          <Field
+            label={t("contactName")}
+            value={form.contact_name}
+            onChange={(v) => setForm({ ...form, contact_name: v })}
+            required
+          />
           <div className="grid grid-cols-2 gap-3">
-            <Field label="Email" value={form.contact_email} type="email"
-              onChange={(v) => setForm({ ...form, contact_email: v })} required />
-            <Field label="Phone (10 digits)" value={form.contact_phone}
-              onChange={(v) => setForm({ ...form, contact_phone: v })} required />
+            <Field
+              label={t("email")}
+              value={form.contact_email}
+              type="email"
+              onChange={(v) => setForm({ ...form, contact_email: v })}
+              required
+            />
+            <Field
+              label={t("phoneDigits")}
+              value={form.contact_phone}
+              onChange={(v) => setForm({ ...form, contact_phone: v })}
+              required
+            />
           </div>
-          <Field label="Initial password" value={form.initial_password} type="text"
-            hint="Min 8 chars, 1 uppercase, 1 digit. Shown to admin once."
-            onChange={(v) => setForm({ ...form, initial_password: v })} required />
+          <Field
+            label={t("initialPassword")}
+            value={form.initial_password}
+            type="text"
+            hint={t("passwordHint")}
+            onChange={(v) => setForm({ ...form, initial_password: v })}
+            required
+          />
         </div>
         <div className="px-6 py-4 border-t border-gray-100 flex justify-end gap-2">
-          <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button type="button" variant="ghost" onClick={onClose}>
+            {tCommon("cancel")}
+          </Button>
           <Button type="submit" disabled={busy || districts.length === 0}>
-            {busy ? "Creating…" : "Create"}
+            {busy ? t("creating") : t("create")}
           </Button>
         </div>
       </form>
     </div>
-  )
+  );
 }
 
 function Field({
-  label, value, onChange, type = "text", required, hint,
+  label,
+  value,
+  onChange,
+  type = "text",
+  required,
+  hint,
 }: {
-  label: string; value: string; onChange: (v: string) => void
-  type?: string; required?: boolean; hint?: string
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  type?: string;
+  required?: boolean;
+  hint?: string;
 }) {
   return (
     <div>
       <Label>{label}</Label>
-      <Input type={type} value={value} required={required}
-        onChange={(e) => onChange(e.target.value)} />
+      <Input
+        type={type}
+        value={value}
+        required={required}
+        onChange={(e) => onChange(e.target.value)}
+      />
       {hint && <p className="text-xs text-gray-500 mt-1">{hint}</p>}
     </div>
-  )
+  );
 }
 
 // ── Credentials modal ───────────────────────────────────────────────────────
 
 function CredentialsModal({
-  credentials, onClose,
-}: { credentials: AdminCreateInspectorResponse; onClose: () => void }) {
+  credentials,
+  onClose,
+}: {
+  credentials: AdminCreateInspectorResponse;
+  onClose: () => void;
+}) {
+  const t = useTranslations("inspectorsPage");
   const copy = (text: string) => {
-    navigator.clipboard.writeText(text)
-    toast.success("Copied")
-  }
+    navigator.clipboard.writeText(text);
+    toast.success(t("copied"));
+  };
   return (
     <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
       <div className="bg-white rounded-lg w-full max-w-md">
         <div className="px-6 py-4 border-b border-gray-200">
-          <h2 className="text-lg font-semibold text-gray-900">Inspector created</h2>
-          <p className="text-xs text-gray-500 mt-1">
-            Hand these credentials to the officer now — the password is not stored.
-          </p>
+          <h2 className="text-lg font-semibold text-gray-900">
+            {t("created")}
+          </h2>
+          <p className="text-xs text-gray-500 mt-1">{t("credentialsHint")}</p>
         </div>
         <div className="px-6 py-4 space-y-3 text-sm">
           <CredRow label="UFID" value={credentials.ufid} onCopy={copy} />
-          <CredRow label="Sign-in email" value={credentials.cognito_username} onCopy={copy} />
-          <CredRow label="Initial password" value={credentials.initial_password} onCopy={copy} />
+          <CredRow
+            label={t("signInEmail")}
+            value={credentials.cognito_username}
+            onCopy={copy}
+          />
+          <CredRow
+            label={t("initialPassword")}
+            value={credentials.initial_password}
+            onCopy={copy}
+          />
         </div>
         <div className="px-6 py-4 border-t border-gray-100 flex justify-end">
-          <Button onClick={onClose}>Done</Button>
+          <Button onClick={onClose}>{t("done")}</Button>
         </div>
       </div>
     </div>
-  )
+  );
 }
 
-function CredRow({ label, value, onCopy }: {
-  label: string; value: string; onCopy: (v: string) => void
+function CredRow({
+  label,
+  value,
+  onCopy,
+}: {
+  label: string;
+  value: string;
+  onCopy: (v: string) => void;
 }) {
   return (
     <div>
@@ -539,69 +664,82 @@ function CredRow({ label, value, onCopy }: {
         </Button>
       </div>
     </div>
-  )
+  );
 }
 
 // ── Reassign modal ──────────────────────────────────────────────────────────
 
 function ReassignModal({
-  inspector, districts, onClose, onSaved,
+  inspector,
+  districts,
+  onClose,
+  onSaved,
 }: {
-  inspector: AdminInspectorItem
-  districts: GeographyDistrict[]
-  onClose: () => void
-  onSaved: () => void
+  inspector: AdminInspectorItem;
+  districts: GeographyDistrict[];
+  onClose: () => void;
+  onSaved: () => void;
 }) {
-  const [districtId, setDistrictId] = useState(inspector.district_id)
-  const [busy, setBusy] = useState(false)
+  const t = useTranslations("inspectorsPage");
+  const tCommon = useTranslations("common");
+  const [districtId, setDistrictId] = useState(inspector.district_id);
+  const [busy, setBusy] = useState(false);
 
   const submit = async (e: React.FormEvent) => {
-    e.preventDefault()
+    e.preventDefault();
     if (districtId === inspector.district_id) {
-      onClose()
-      return
+      onClose();
+      return;
     }
-    setBusy(true)
+    setBusy(true);
     try {
-      await apiPatch(`/v1/admin/inspectors/${inspector.node_id}/reassign`,
-        { district_id: districtId })
-      toast.success("Inspector reassigned")
-      onSaved()
+      await apiPatch(`/v1/admin/inspectors/${inspector.node_id}/reassign`, {
+        district_id: districtId,
+      });
+      toast.success(t("reassignedMessage"));
+      onSaved();
     } catch (err) {
-      toast.error(extractError(err))
+      toast.error(extractError(err));
     } finally {
-      setBusy(false)
+      setBusy(false);
     }
-  }
+  };
 
   return (
     <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
       <form onSubmit={submit} className="bg-white rounded-lg w-full max-w-md">
         <div className="px-6 py-4 border-b border-gray-200">
-          <h2 className="text-lg font-semibold">Reassign inspector</h2>
+          <h2 className="text-lg font-semibold">{t("reassign")}</h2>
           <p className="text-xs text-gray-500 mt-1">
-            {inspector.trade_name} · currently {inspector.district}
+            {t("currently", {
+              name: inspector.trade_name,
+              district: inspector.district,
+            })}
           </p>
         </div>
         <div className="px-6 py-4">
-          <Label>New district</Label>
+          <Label>{t("newDistrict")}</Label>
           <select
             value={districtId}
             onChange={(e) => setDistrictId(e.target.value)}
             className="w-full h-10 px-3 border border-input rounded-md text-sm bg-background"
           >
             {districts.map((d) => (
-              <option key={d.district_id} value={d.district_id}>{d.name}</option>
+              <option key={d.district_id} value={d.district_id}>
+                {d.name}
+              </option>
             ))}
           </select>
         </div>
         <div className="px-6 py-4 border-t border-gray-100 flex justify-end gap-2">
-          <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button type="button" variant="ghost" onClick={onClose}>
+            {tCommon("cancel")}
+          </Button>
           <Button type="submit" disabled={busy}>
-            {busy ? "Saving…" : "Reassign"}
+            {busy ? t("saving") : t("reassign")}
           </Button>
         </div>
       </form>
     </div>
-  )
+  );
 }

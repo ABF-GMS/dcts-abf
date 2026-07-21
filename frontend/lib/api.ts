@@ -1,4 +1,5 @@
-import axios, { AxiosError } from "axios"
+import axios, { AxiosError, type InternalAxiosRequestConfig } from "axios"
+import { localizeApiError } from "@/i18n/client"
 
 export const api = axios.create({
   baseURL: process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000",
@@ -25,7 +26,9 @@ api.interceptors.response.use(
     return response
   },
   async (error: AxiosError<{ error?: { code: string; message: string; field?: string } }>) => {
-    const originalRequest = error.config as any
+    const originalRequest = error.config as
+      | (InternalAxiosRequestConfig & { _retry?: boolean })
+      | undefined
 
     // ── Token Refresh Logic ──
     // If we get a 401 and haven't tried refreshing yet
@@ -78,7 +81,9 @@ api.interceptors.response.use(
     // can do catch(e) and read e.message without digging into AxiosError
     const backendError = error.response?.data?.error
     if (backendError) {
-      const enriched = new Error(backendError.message) as Error & {
+      const enriched = new Error(
+        localizeApiError(backendError.code, backendError.message)
+      ) as Error & {
         code: string
         field?: string
         status: number

@@ -1,73 +1,74 @@
 "use client"
 
+import { useTranslations } from "next-intl"
 import { usePathname } from "next/navigation"
 
 import { SectionTabs, type SectionTab } from "@/components/SectionTabs"
 
-const adminMonitoringTabs: SectionTab[] = [
-  { href: "/admin/insights", label: "Insights" },
-  { href: "/admin/transactions", label: "Transactions" },
-  { href: "/admin/audit-trail", label: "Audit Trail" },
-]
-
-const adminStockTabs: SectionTab[] = [
-  { href: "/admin/stocks/districts", label: "District Stocks" },
-  { href: "/admin/stocks/manufacturers", label: "Manufacturer Stocks" },
-  { href: "/admin/stocks/alerts", label: "Excess Stock" },
-]
-
-const adminRegistryTabs: SectionTab[] = [
-  { href: "/admin/nodes", label: "All Firms" },
-  { href: "/admin/firms/register", label: "Register Firm" },
-  { href: "/admin/inspectors", label: "Inspectors" },
-]
-
-const adminComplianceTabs: SectionTab[] = [
-  { href: "/admin/molecule-approvals", label: "Molecule Approvals" },
-  { href: "/admin/drug-authorizations", label: "Drug Authorizations" },
-  { href: "/admin/license-renewals", label: "License Renewals" },
-  { href: "/admin/destruction", label: "Destruction" },
-]
-
-const adminMasterTabs: SectionTab[] = [
-  { href: "/admin/formulations", label: "Formulation Master" },
-  { href: "/admin/geography", label: "Geography Master" },
-]
-
-const inspectorFirmTabs: SectionTab[] = [
-  { href: "/inspector/firms", label: "Firms in District", exact: true },
-  { href: "/inspector/firms/register", label: "Register Firm" },
-]
-
-const inspectorReviewTabs: SectionTab[] = [
-  { href: "/inspector/license-renewals", label: "License Renewals" },
-  { href: "/inspector/molecule-approvals", label: "Molecule Approvals" },
-  { href: "/inspector/drug-authorizations", label: "Drug Authorizations" },
-  { href: "/inspector/destruction", label: "Destruction" },
-]
+function usePortalTabs() {
+  const t = useTranslations("tabs")
+  return {
+    monitoring: [
+      { href: "/admin/insights", label: t("insights") },
+      { href: "/admin/transactions", label: t("transactions") },
+      { href: "/admin/audit-trail", label: t("auditTrail") },
+    ] satisfies SectionTab[],
+    stocks: [
+      { href: "/admin/stocks/districts", label: t("districtStocks") },
+      { href: "/admin/stocks/manufacturers", label: t("manufacturerStocks") },
+      { href: "/admin/stocks/alerts", label: t("excessStock") },
+    ] satisfies SectionTab[],
+    registry: [
+      { href: "/admin/nodes", label: t("allFirms") },
+      { href: "/admin/firms/register", label: t("registerFirm") },
+      { href: "/admin/inspectors", label: t("inspectors") },
+    ] satisfies SectionTab[],
+    compliance: [
+      { href: "/admin/molecule-approvals", label: t("moleculeApprovals") },
+      { href: "/admin/drug-authorizations", label: t("drugAuthorizations") },
+      { href: "/admin/license-renewals", label: t("licenseRenewals") },
+      { href: "/admin/destruction", label: t("destruction") },
+    ] satisfies SectionTab[],
+    masters: [
+      { href: "/admin/formulations", label: t("formulationMaster") },
+      { href: "/admin/geography", label: t("geographyMaster") },
+    ] satisfies SectionTab[],
+    inspectorFirms: [
+      { href: "/inspector/firms", label: t("firmsInDistrict"), exact: true },
+      { href: "/inspector/firms/register", label: t("registerFirm") },
+    ] satisfies SectionTab[],
+    inspectorReviews: [
+      { href: "/inspector/license-renewals", label: t("licenseRenewals") },
+      { href: "/inspector/molecule-approvals", label: t("moleculeApprovals") },
+      { href: "/inspector/drug-authorizations", label: t("drugAuthorizations") },
+      { href: "/inspector/destruction", label: t("destruction") },
+    ] satisfies SectionTab[],
+  }
+}
 
 export function AdminMonitoringTabs() {
-  return <SectionTabs tabs={adminMonitoringTabs} />
+  return <SectionTabs tabs={usePortalTabs().monitoring} />
 }
 
 export function AdminStockTabs() {
-  return <SectionTabs tabs={adminStockTabs} />
+  return <SectionTabs tabs={usePortalTabs().stocks} />
 }
 
 export function AdminRegistryTabs() {
-  return <SectionTabs tabs={adminRegistryTabs} />
+  return <SectionTabs tabs={usePortalTabs().registry} />
 }
 
 export function AdminMasterTabs() {
-  return <SectionTabs tabs={adminMasterTabs} />
+  return <SectionTabs tabs={usePortalTabs().masters} />
 }
 
 export function FirmRegistryTabs() {
   const pathname = usePathname()
+  const tabs = usePortalTabs()
   const inspector = pathname.startsWith("/inspector")
   return (
     <SectionTabs
-      tabs={inspector ? inspectorFirmTabs : adminRegistryTabs}
+      tabs={inspector ? tabs.inspectorFirms : tabs.registry}
       tone={inspector ? "emerald" : "violet"}
     />
   )
@@ -75,10 +76,11 @@ export function FirmRegistryTabs() {
 
 export function ComplianceReviewTabs() {
   const pathname = usePathname()
+  const tabs = usePortalTabs()
   const inspector = pathname.startsWith("/inspector")
   return (
     <SectionTabs
-      tabs={inspector ? inspectorReviewTabs : adminComplianceTabs}
+      tabs={inspector ? tabs.inspectorReviews : tabs.compliance}
       tone={inspector ? "emerald" : "violet"}
     />
   )

@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useMemo, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useForm } from "react-hook-form"
@@ -14,6 +14,8 @@ import { useAuthStore } from "@/store/auth"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { LanguageSwitcher } from "@/components/LanguageSwitcher"
+import { useTranslations } from "next-intl"
 import {
   Card,
   CardContent,
@@ -22,27 +24,11 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 
-const schema = z
-  .object({
-    current_password: z.string().min(8, "Current password is required"),
-    new_password: z
-      .string()
-      .min(8, "Must be at least 8 characters")
-      .regex(/[A-Z]/, "Must include an uppercase letter")
-      .regex(/[a-z]/, "Must include a lowercase letter")
-      .regex(/[0-9]/, "Must include a number"),
-    confirm_password: z.string().min(8, "Please confirm your new password"),
-  })
-  .refine((d) => d.new_password === d.confirm_password, {
-    path: ["confirm_password"],
-    message: "Passwords do not match",
-  })
-  .refine((d) => d.new_password !== d.current_password, {
-    path: ["new_password"],
-    message: "New password must be different from current",
-  })
-
-type FormValues = z.infer<typeof schema>
+type FormValues = {
+  current_password: string
+  new_password: string
+  confirm_password: string
+}
 
 function roleHome(nodeType: string | undefined) {
   if (nodeType === "ADMIN") return "/admin"
@@ -51,10 +37,31 @@ function roleHome(nodeType: string | undefined) {
 }
 
 export default function ChangePasswordPage() {
+  const t = useTranslations("auth")
+  const tCommon = useTranslations("common")
   const router = useRouter()
   const profile = useAuthStore((s) => s.profile)
   const accessToken = useAuthStore((s) => s.accessToken)
   const [loading, setLoading] = useState(false)
+  const schema = useMemo(() => z
+    .object({
+      current_password: z.string().min(8, t("currentRequired")),
+      new_password: z
+        .string()
+        .min(8, t("minimumEight"))
+        .regex(/[A-Z]/, t("uppercaseRequired"))
+        .regex(/[a-z]/, t("lowercaseRequired"))
+        .regex(/[0-9]/, t("numberRequired")),
+      confirm_password: z.string().min(8, t("confirmRequired")),
+    })
+    .refine((d) => d.new_password === d.confirm_password, {
+      path: ["confirm_password"],
+      message: t("passwordMismatch"),
+    })
+    .refine((d) => d.new_password !== d.current_password, {
+      path: ["new_password"],
+      message: t("passwordMustDiffer"),
+    }), [t])
 
   const backHref = roleHome(profile?.node_type)
 
@@ -76,11 +83,11 @@ export default function ChangePasswordPage() {
         current_password: values.current_password,
         new_password: values.new_password,
       })
-      toast.success("Password changed successfully")
+      toast.success(t("passwordChanged"))
       reset()
     } catch (err: unknown) {
       const message =
-        err instanceof Error ? err.message : "Could not change password. Please try again."
+        err instanceof Error ? err.message : t("changePasswordFailed")
       toast.error(message)
     } finally {
       setLoading(false)
@@ -88,14 +95,15 @@ export default function ChangePasswordPage() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-slate-50 px-4 py-12">
+    <div className="relative min-h-screen flex items-center justify-center bg-slate-50 px-4 py-12">
+      <div className="absolute right-4 top-4"><LanguageSwitcher /></div>
       <div className="w-full max-w-md space-y-4">
         <Link
           href={backHref}
           className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
         >
           <ArrowLeft className="h-3 w-3" />
-          Back
+          {tCommon("back")}
         </Link>
 
         <Card>
@@ -105,9 +113,9 @@ export default function ChangePasswordPage() {
                 <KeyRound className="h-4 w-4 text-white" />
               </div>
               <div>
-                <CardTitle>Change password</CardTitle>
+                <CardTitle>{t("changePasswordTitle")}</CardTitle>
                 <CardDescription>
-                  Enter your current password and choose a new one.
+                  {t("changePasswordDescription")}
                 </CardDescription>
               </div>
             </div>
@@ -121,7 +129,7 @@ export default function ChangePasswordPage() {
               className="space-y-4"
             >
               <div className="space-y-1.5">
-                <Label htmlFor="current_password">Current password</Label>
+                <Label htmlFor="current_password">{t("currentPassword")}</Label>
                 <Input
                   id="current_password"
                   type="password"
@@ -136,7 +144,7 @@ export default function ChangePasswordPage() {
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="new_password">New password</Label>
+                <Label htmlFor="new_password">{t("newPassword")}</Label>
                 <Input
                   id="new_password"
                   type="password"
@@ -149,12 +157,12 @@ export default function ChangePasswordPage() {
                   </p>
                 )}
                 <p className="text-[11px] text-muted-foreground">
-                  At least 8 characters, including upper- and lower-case letters and a number.
+                  {t("passwordHint")}
                 </p>
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="confirm_password">Confirm new password</Label>
+                <Label htmlFor="confirm_password">{t("confirmPassword")}</Label>
                 <Input
                   id="confirm_password"
                   type="password"
@@ -172,10 +180,10 @@ export default function ChangePasswordPage() {
                 {loading ? (
                   <>
                     <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                    Updating…
+                    {t("updating")}
                   </>
                 ) : (
-                  "Update password"
+                  t("updatePassword")
                 )}
               </Button>
             </form>

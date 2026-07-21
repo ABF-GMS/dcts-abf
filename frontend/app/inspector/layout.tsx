@@ -18,10 +18,14 @@ import {
 import { useAuthStore } from "@/store/auth"
 import { Button } from "@/components/ui/button"
 import { NotificationBell } from "@/components/NotificationBell"
+import { LanguageSwitcher } from "@/components/LanguageSwitcher"
+import { useTranslations } from "next-intl"
 
 const SIDEBAR_KEY = "inspector_sidebar_collapsed"
 
 export default function InspectorLayout({ children }: { children: React.ReactNode }) {
+  const t = useTranslations("common")
+  const tNav = useTranslations("nav")
   const router = useRouter()
   const pathname = usePathname()
   const { profile, accessToken, fetchProfile, signOut } = useAuthStore()
@@ -85,11 +89,11 @@ export default function InspectorLayout({ children }: { children: React.ReactNod
     exact?: boolean
     activeHrefs?: string[]
   }> = [
-    { href: "/inspector", label: "Dashboard", icon: LayoutDashboard, exact: true },
-    { href: "/inspector/firms", label: "Firms", icon: Users, activeHrefs: ["/inspector/firms"] },
+    { href: "/inspector", label: tNav("dashboard"), icon: LayoutDashboard, exact: true },
+    { href: "/inspector/firms", label: tNav("firms"), icon: Users, activeHrefs: ["/inspector/firms"] },
     {
       href: "/inspector/license-renewals",
-      label: "Review Queues",
+      label: tNav("reviewQueues"),
       icon: FileCheck2,
       activeHrefs: [
         "/inspector/license-renewals",
@@ -98,7 +102,7 @@ export default function InspectorLayout({ children }: { children: React.ReactNod
         "/inspector/destruction",
       ],
     },
-    { href: "/inspector/transactions", label: "Transactions", icon: ArrowLeftRight },
+    { href: "/inspector/transactions", label: tNav("transactions"), icon: ArrowLeftRight },
   ]
 
   return (
@@ -113,9 +117,9 @@ export default function InspectorLayout({ children }: { children: React.ReactNod
                 <ShieldCheck className="h-4 w-4 text-white" />
               </div>
               <div className="min-w-0">
-                <p className="text-xs font-bold text-gray-900 leading-none">DCTS Inspector</p>
+                <p className="text-xs font-bold text-gray-900 leading-none">{tNav("inspectorTitle")}</p>
                 <p className="text-[10px] text-gray-400 mt-0.5 truncate">
-                  {profile.district ?? "—"} district
+                  {tNav("districtSubtitle", { district: profile.district ?? "-" })}
                 </p>
               </div>
             </div>
@@ -154,38 +158,39 @@ export default function InspectorLayout({ children }: { children: React.ReactNod
         <div className="px-2 py-3 border-t border-gray-100 space-y-1">
           <button
             onClick={toggleSidebar}
-            title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            title={collapsed ? t("expandSidebar") : t("collapseSidebar")}
             className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-xs text-gray-500 hover:bg-gray-100 hover:text-gray-900 ${collapsed ? "justify-center" : ""}`}
           >
             {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
-            {!collapsed && <span>Collapse</span>}
+            {!collapsed && <span>{t("collapse")}</span>}
           </button>
           {!collapsed && (
             <p className="px-3 text-[11px] text-gray-400 truncate">{profile.contact_email}</p>
           )}
           <Link
             href="/change-password"
-            title={collapsed ? "Change password" : undefined}
+            title={collapsed ? t("changePassword") : undefined}
             className={`flex items-center gap-2.5 px-3 py-2 rounded-md text-sm font-medium text-gray-600 hover:bg-gray-100 hover:text-gray-900 ${collapsed ? "justify-center" : ""}`}
           >
             <KeyRound className="h-4 w-4 shrink-0" />
-            {!collapsed && <span className="truncate">Change password</span>}
+            {!collapsed && <span className="truncate">{t("changePassword")}</span>}
           </Link>
           <Button
             variant="ghost"
             size="sm"
             className={`w-full text-gray-600 hover:text-red-600 hover:bg-red-50 ${collapsed ? "justify-center px-0" : "justify-start"}`}
             onClick={handleSignOut}
-            title={collapsed ? "Sign out" : undefined}
+            title={collapsed ? t("signOut") : undefined}
           >
             <LogOut className={`h-4 w-4 ${collapsed ? "" : "mr-2"}`} />
-            {!collapsed && "Sign out"}
+            {!collapsed && t("signOut")}
           </Button>
         </div>
       </aside>
 
       <main className="flex-1 overflow-auto flex flex-col">
-        <div className="sticky top-0 z-20 bg-white/80 backdrop-blur border-b border-gray-200 h-12 flex items-center justify-end px-4">
+        <div className="sticky top-0 z-20 bg-white/80 backdrop-blur border-b border-gray-200 h-12 flex items-center justify-end gap-3 px-4">
+          <LanguageSwitcher />
           <NotificationBell />
         </div>
         <div className="flex-1">{children}</div>

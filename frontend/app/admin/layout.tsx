@@ -20,10 +20,14 @@ import {
 import { useAuthStore } from "@/store/auth"
 import { Button } from "@/components/ui/button"
 import { NotificationBell } from "@/components/NotificationBell"
+import { LanguageSwitcher } from "@/components/LanguageSwitcher"
+import { useTranslations } from "next-intl"
 
 const SIDEBAR_KEY = "admin_sidebar_collapsed"
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
+  const t = useTranslations("common")
+  const tNav = useTranslations("nav")
   const router = useRouter()
   const pathname = usePathname()
   const { profile, accessToken, fetchProfile, signOut } = useAuthStore()
@@ -90,23 +94,23 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     exact?: boolean
     activeHrefs?: string[]
   }> = [
-    { href: "/admin", label: "Dashboard", icon: LayoutDashboard, exact: true },
+    { href: "/admin", label: tNav("dashboard"), icon: LayoutDashboard, exact: true },
     {
       href: "/admin/insights",
-      label: "Monitoring",
+      label: tNav("monitoring"),
       icon: LineChart,
       activeHrefs: ["/admin/insights", "/admin/transactions"],
     },
-    { href: "/admin/stocks/districts", label: "Stocks", icon: Boxes, activeHrefs: ["/admin/stocks"] },
+    { href: "/admin/stocks/districts", label: tNav("stocks"), icon: Boxes, activeHrefs: ["/admin/stocks"] },
     {
       href: "/admin/nodes",
-      label: "Registry",
+      label: tNav("registry"),
       icon: Users,
       activeHrefs: ["/admin/nodes", "/admin/firms", "/admin/inspectors"],
     },
     {
       href: "/admin/molecule-approvals",
-      label: "Approvals",
+      label: tNav("approvals"),
       icon: FileCheck2,
       activeHrefs: [
         "/admin/molecule-approvals",
@@ -117,7 +121,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     },
     {
       href: "/admin/formulations",
-      label: "Masters",
+      label: tNav("masters"),
       icon: Pill,
       activeHrefs: ["/admin/formulations", "/admin/geography"],
     },
@@ -135,8 +139,8 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                 <Shield className="h-4 w-4 text-white" />
               </div>
               <div className="min-w-0">
-                <p className="text-xs font-bold text-gray-900 leading-none">DCTS Admin</p>
-                <p className="text-[10px] text-gray-400 mt-0.5 truncate">System Administrator</p>
+                <p className="text-xs font-bold text-gray-900 leading-none">{tNav("adminTitle")}</p>
+                <p className="text-[10px] text-gray-400 mt-0.5 truncate">{tNav("adminSubtitle")}</p>
               </div>
             </div>
           ) : (
@@ -174,38 +178,39 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         <div className="px-2 py-3 border-t border-gray-100 space-y-1">
           <button
             onClick={toggleSidebar}
-            title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            title={collapsed ? t("expandSidebar") : t("collapseSidebar")}
             className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-xs text-gray-500 hover:bg-gray-100 hover:text-gray-900 ${collapsed ? "justify-center" : ""}`}
           >
             {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
-            {!collapsed && <span>Collapse</span>}
+            {!collapsed && <span>{t("collapse")}</span>}
           </button>
           {!collapsed && (
             <p className="px-3 text-[11px] text-gray-400 truncate">{profile.contact_email}</p>
           )}
           <Link
             href="/change-password"
-            title={collapsed ? "Change password" : undefined}
+            title={collapsed ? t("changePassword") : undefined}
             className={`flex items-center gap-2.5 px-3 py-2 rounded-md text-sm font-medium text-gray-600 hover:bg-gray-100 hover:text-gray-900 ${collapsed ? "justify-center" : ""}`}
           >
             <KeyRound className="h-4 w-4 shrink-0" />
-            {!collapsed && <span className="truncate">Change password</span>}
+            {!collapsed && <span className="truncate">{t("changePassword")}</span>}
           </Link>
           <Button
             variant="ghost"
             size="sm"
             className={`w-full text-gray-600 hover:text-red-600 hover:bg-red-50 ${collapsed ? "justify-center px-0" : "justify-start"}`}
             onClick={handleSignOut}
-            title={collapsed ? "Sign out" : undefined}
+            title={collapsed ? t("signOut") : undefined}
           >
             <LogOut className={`h-4 w-4 ${collapsed ? "" : "mr-2"}`} />
-            {!collapsed && "Sign out"}
+            {!collapsed && t("signOut")}
           </Button>
         </div>
       </aside>
 
       <main className="flex-1 overflow-auto flex flex-col">
-        <div className="sticky top-0 z-20 bg-white/80 backdrop-blur border-b border-gray-200 h-12 flex items-center justify-end px-4">
+        <div className="sticky top-0 z-20 bg-white/80 backdrop-blur border-b border-gray-200 h-12 flex items-center justify-end gap-3 px-4">
+          <LanguageSwitcher />
           <NotificationBell />
         </div>
         <div className="flex-1">{children}</div>

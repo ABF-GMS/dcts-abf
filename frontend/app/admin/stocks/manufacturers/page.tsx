@@ -1,6 +1,7 @@
 "use client"
 
 import { useMemo, useState } from "react"
+import { useTranslations } from "next-intl"
 import { useQuery } from "@tanstack/react-query"
 import { Factory } from "lucide-react"
 import { apiGet } from "@/lib/api"
@@ -24,6 +25,8 @@ function fmt(n: number) {
 }
 
 export default function AdminManufacturerStocksPage() {
+  const t = useTranslations("adminStocks")
+  const tCommon = useTranslations("common")
   const [drugCode, setDrugCode] = useState<string>("")
   const [sched, setSched] = useState<SchedFilter>("all")
 
@@ -55,10 +58,10 @@ export default function AdminManufacturerStocksPage() {
         <div>
           <h1 className="text-xl font-bold text-gray-900 flex items-center gap-2">
             <Factory className="h-5 w-5 text-violet-600" />
-            Manufacturer-wise stocks
+            {t("manufacturerTitle")}
           </h1>
           <p className="text-sm text-gray-500 mt-0.5">
-            Total drug stock currently held by approved manufacturers.
+            {t("manufacturerDescription")}
           </p>
         </div>
       </header>
@@ -66,13 +69,13 @@ export default function AdminManufacturerStocksPage() {
       {/* Filters */}
       <div className="bg-white rounded-xl border border-gray-200 p-4 flex flex-wrap items-end gap-3">
         <div className="space-y-1">
-          <label className="text-[11px] uppercase tracking-wide text-gray-500">Drug</label>
+          <label className="text-[11px] uppercase tracking-wide text-gray-500">{t("drug")}</label>
           <select
             value={drugCode}
             onChange={(e) => setDrugCode(e.target.value)}
             className="text-sm border border-gray-200 rounded-md px-2.5 py-1.5 bg-white min-w-[14rem]"
           >
-            <option value="">All molecules</option>
+            <option value="">{t("allMolecules")}</option>
             {(formulations?.items ?? []).map((f: Formulation) => (
               <option key={f.drug_code} value={f.drug_code}>
                 {f.generic_name} ({f.drug_code})
@@ -81,16 +84,16 @@ export default function AdminManufacturerStocksPage() {
           </select>
         </div>
         <div className="space-y-1">
-          <label className="text-[11px] uppercase tracking-wide text-gray-500">Schedule</label>
+          <label className="text-[11px] uppercase tracking-wide text-gray-500">{t("schedule")}</label>
           <select
             value={sched}
             onChange={(e) => setSched(e.target.value as SchedFilter)}
             className="text-sm border border-gray-200 rounded-md px-2.5 py-1.5 bg-white"
           >
-            <option value="all">All classes</option>
+            <option value="all">{t("allClasses")}</option>
             <option value="H">H</option>
             <option value="H1">H1</option>
-            <option value="X">X (Narcotic)</option>
+            <option value="X">{t("narcotic")}</option>
           </select>
         </div>
         {(drugCode || sched !== "all") && (
@@ -98,7 +101,7 @@ export default function AdminManufacturerStocksPage() {
             onClick={() => { setDrugCode(""); setSched("all") }}
             className="text-xs text-violet-700 hover:text-violet-900 px-2.5 py-1.5 ml-auto"
           >
-            Clear filters
+            {t("clearFilters")}
           </button>
         )}
       </div>
@@ -106,21 +109,21 @@ export default function AdminManufacturerStocksPage() {
       {/* Manufacturer table */}
       <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
         {isLoading ? (
-          <div className="py-16 text-center text-sm text-gray-400">Loading…</div>
+          <div className="py-16 text-center text-sm text-gray-400">{tCommon("loading")}</div>
         ) : items.length === 0 ? (
           <div className="py-16 text-center text-sm text-gray-400">
-            No stock matches these filters.
+            {t("noStock")}
           </div>
         ) : (
           <table className="w-full text-sm">
             <thead className="border-b bg-slate-50 text-[11px] uppercase tracking-wide text-gray-500">
               <tr>
-                <th className="px-3 py-2.5 text-left">Manufacturer</th>
-                <th className="px-3 py-2.5 text-left">District</th>
-                <th className="px-3 py-2.5 text-right">Total qty</th>
-                <th className="px-3 py-2.5 text-right">Batches</th>
-                <th className="px-3 py-2.5 text-right">Drugs</th>
-                <th className="px-3 py-2.5 text-left">Schedule split</th>
+                <th className="px-3 py-2.5 text-left">{t("manufacturer")}</th>
+                <th className="px-3 py-2.5 text-left">{t("district")}</th>
+                <th className="px-3 py-2.5 text-right">{t("totalQuantity")}</th>
+                <th className="px-3 py-2.5 text-right">{t("batches")}</th>
+                <th className="px-3 py-2.5 text-right">{t("drugs")}</th>
+                <th className="px-3 py-2.5 text-left">{t("scheduleSplit")}</th>
               </tr>
             </thead>
             <tbody className="divide-y">

@@ -3,6 +3,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { Toaster } from "@/components/ui/sonner"
 import { useEffect, useRef } from "react"
+import { useTranslations } from "next-intl"
 import { useAuthStore } from "@/store/auth"
 
 function AuthHydrator() {
@@ -18,6 +19,7 @@ function AuthHydrator() {
 }
 
 export function Providers({ children }: { children: React.ReactNode }) {
+  const tNotifications = useTranslations("notifications")
   // Create QueryClient once per component lifetime (not per render)
   const queryClientRef = useRef<QueryClient | null>(null)
   if (!queryClientRef.current) {
@@ -32,7 +34,11 @@ export function Providers({ children }: { children: React.ReactNode }) {
     <QueryClientProvider client={queryClientRef.current}>
       <AuthHydrator />
       {children}
-      <Toaster richColors position="top-right" />
+      <Toaster
+        richColors
+        position="top-right"
+        containerAriaLabel={tNotifications("title")}
+      />
     </QueryClientProvider>
   )
 }

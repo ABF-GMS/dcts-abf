@@ -1,6 +1,7 @@
 "use client"
 
 import { useState } from "react"
+import { useTranslations } from "next-intl"
 import { useQuery } from "@tanstack/react-query"
 import Link from "next/link"
 import { ArrowUpFromLine, Building2, Info } from "lucide-react"
@@ -15,12 +16,6 @@ const CAP_BY_TYPE: Partial<Record<NodeType, number>> = {
   CF_AGENT: 50_000,
 }
 
-const TYPE_LABEL: Partial<Record<NodeType, string>> = {
-  RETAILER: "Retailer",
-  WHOLESALER: "Wholesaler",
-  CF_AGENT: "C&F agent",
-}
-
 type TypeFilter = "all" | "RETAILER" | "WHOLESALER" | "CF_AGENT"
 
 function fmt(n: number) {
@@ -28,6 +23,10 @@ function fmt(n: number) {
 }
 
 export default function AdminStockAlertsPage() {
+  const t = useTranslations("adminStocks")
+  const tCommon = useTranslations("common")
+  const tRoles = useTranslations("roles")
+  const tInsights = useTranslations("insights")
   const [nodeType, setNodeType] = useState<TypeFilter>("all")
   const [district, setDistrict] = useState<string>("")
 
@@ -49,21 +48,20 @@ export default function AdminStockAlertsPage() {
       <header>
         <h1 className="text-xl font-bold text-gray-900 flex items-center gap-2">
           <ArrowUpFromLine className="h-5 w-5 text-red-600" />
-          Excess stock alerts
+          {t("alertsTitle")}
         </h1>
         <p className="text-sm text-gray-500 mt-0.5">
-          Firms holding controlled molecules — Tramadol / Tapentadol, oral solid form —
-          above their licensee-category cap. A diversion-risk signal.
+          {t("alertsDescription")}
         </p>
       </header>
 
       {/* Cap reference */}
       <div className="grid grid-cols-3 gap-3">
-        {(["RETAILER", "WHOLESALER", "CF_AGENT"] as const).map((t) => (
-          <div key={t} className="rounded-xl border border-gray-200 bg-white p-4">
-            <p className="text-[10px] uppercase tracking-wide text-gray-400">{TYPE_LABEL[t]}</p>
-            <p className="text-2xl font-bold tabular-nums mt-1">{fmt(CAP_BY_TYPE[t]!)}</p>
-            <p className="text-xs text-gray-500 mt-0.5">units cap (tablets / capsules)</p>
+        {(["RETAILER", "WHOLESALER", "CF_AGENT"] as const).map((roleType) => (
+          <div key={roleType} className="rounded-xl border border-gray-200 bg-white p-4">
+            <p className="text-[10px] uppercase tracking-wide text-gray-400">{tRoles(roleType)}</p>
+            <p className="text-2xl font-bold tabular-nums mt-1">{fmt(CAP_BY_TYPE[roleType]!)}</p>
+            <p className="text-xs text-gray-500 mt-0.5">{t("unitCap")}</p>
           </div>
         ))}
       </div>
@@ -71,53 +69,53 @@ export default function AdminStockAlertsPage() {
       {/* Filters */}
       <div className="bg-white rounded-xl border border-gray-200 p-4 flex flex-wrap items-end gap-3">
         <div className="space-y-1">
-          <label className="text-[11px] uppercase tracking-wide text-gray-500">Licensee type</label>
+          <label className="text-[11px] uppercase tracking-wide text-gray-500">{t("licenseeType")}</label>
           <select
             value={nodeType}
             onChange={(e) => setNodeType(e.target.value as TypeFilter)}
             className="text-sm border border-gray-200 rounded-md px-2.5 py-1.5 bg-white min-w-[10rem]"
           >
-            <option value="all">All types</option>
-            <option value="RETAILER">Retailer</option>
-            <option value="WHOLESALER">Wholesaler</option>
-            <option value="CF_AGENT">C&F agent</option>
+            <option value="all">{t("allTypes")}</option>
+            <option value="RETAILER">{tRoles("RETAILER")}</option>
+            <option value="WHOLESALER">{tRoles("WHOLESALER")}</option>
+            <option value="CF_AGENT">{tRoles("CF_AGENT")}</option>
           </select>
         </div>
         <div className="space-y-1">
-          <label className="text-[11px] uppercase tracking-wide text-gray-500">District</label>
+          <label className="text-[11px] uppercase tracking-wide text-gray-500">{t("district")}</label>
           <select
             value={district}
             onChange={(e) => setDistrict(e.target.value)}
             className="text-sm border border-gray-200 rounded-md px-2.5 py-1.5 bg-white min-w-[10rem]"
           >
-            <option value="">All districts</option>
-            <option value="Ludhiana">Ludhiana</option>
-            <option value="Gurdaspur">Gurdaspur</option>
-            <option value="Bathinda">Bathinda</option>
+            <option value="">{t("allDistricts")}</option>
+            <option value="Ludhiana">{tInsights("ludhiana")}</option>
+            <option value="Gurdaspur">{tInsights("gurdaspur")}</option>
+            <option value="Bathinda">{tInsights("bathinda")}</option>
           </select>
         </div>
         <div className="ml-auto text-sm text-gray-500">
-          <span className="font-semibold text-red-700 tabular-nums">{total}</span> firm/drug pair{total === 1 ? "" : "s"} over cap
+          {t("pairCount", { count: total })}
         </div>
       </div>
 
       {/* Rows */}
       <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
         {isLoading ? (
-          <div className="py-16 text-center text-sm text-gray-400">Loading…</div>
+          <div className="py-16 text-center text-sm text-gray-400">{tCommon("loading")}</div>
         ) : items.length === 0 ? (
           <div className="py-16 text-center text-sm text-emerald-700">
-            ✓ No firm is over the excess cap in this slice.
+            {t("noneOverCap")}
           </div>
         ) : (
           <table className="w-full text-sm">
             <thead className="border-b bg-slate-50 text-[11px] uppercase tracking-wide text-gray-500">
               <tr>
-                <th className="px-3 py-2.5 text-left">Firm</th>
-                <th className="px-3 py-2.5 text-left">Drug</th>
-                <th className="px-3 py-2.5 text-right">Holding</th>
-                <th className="px-3 py-2.5 text-right">Cap</th>
-                <th className="px-3 py-2.5 text-right">Over by</th>
+                <th className="px-3 py-2.5 text-left">{t("firm")}</th>
+                <th className="px-3 py-2.5 text-left">{t("drug")}</th>
+                <th className="px-3 py-2.5 text-right">{t("holding")}</th>
+                <th className="px-3 py-2.5 text-right">{t("cap")}</th>
+                <th className="px-3 py-2.5 text-right">{t("overBy")}</th>
               </tr>
             </thead>
             <tbody className="divide-y">
@@ -132,7 +130,7 @@ export default function AdminStockAlertsPage() {
                         <div className="min-w-0">
                           <p className="font-medium text-gray-900 truncate">{r.trade_name}</p>
                           <p className="text-[11px] text-gray-400">
-                            {r.ufid ?? "—"} · {r.district} · {TYPE_LABEL[r.node_type] ?? r.node_type}
+                            {r.ufid ?? "-"} - {r.district} - {tRoles(r.node_type)}
                           </p>
                         </div>
                       </Link>
@@ -165,8 +163,7 @@ export default function AdminStockAlertsPage() {
 
       <div className="flex items-center gap-2 text-xs text-gray-400 mt-3">
         <Info className="h-3.5 w-3.5" />
-        Caps are fixed by the Punjab regulator and apply only to oral solid Tramadol / Tapentadol.
-        Manufacturers and all other drugs / dosage forms are not capped.
+        {t("capNote")}
       </div>
     </div>
   )

@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useMemo, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useForm } from "react-hook-form"
@@ -14,18 +14,19 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { useAuthStore } from "@/store/auth"
+import { useTranslations } from "next-intl"
 
-const schema = z.object({
-  email: z.string().email("Enter a valid email address"),
-  password: z.string().min(1, "Password is required"),
-})
-
-type FormValues = z.infer<typeof schema>
+type FormValues = { email: string; password: string }
 
 export default function SignInPage() {
+  const t = useTranslations("auth")
   const router = useRouter()
   const signIn = useAuthStore((s) => s.signIn)
   const [loading, setLoading] = useState(false)
+  const schema = useMemo(() => z.object({
+    email: z.string().email(t("emailInvalid")),
+    password: z.string().min(1, t("passwordRequired")),
+  }), [t])
 
   const {
     register,
@@ -40,7 +41,7 @@ export default function SignInPage() {
       router.push(redirectTo)
     } catch (err: unknown) {
       const message =
-        err instanceof Error ? err.message : "Sign in failed. Please try again."
+        err instanceof Error ? err.message : t("signInFailed")
       toast.error(message)
     } finally {
       setLoading(false)
@@ -58,13 +59,13 @@ export default function SignInPage() {
             </div>
           </div>
           <h1 className="text-2xl font-bold tracking-tight">DCTS</h1>
-          <p className="text-sm text-muted-foreground">Drug of Concern Tracking System</p>
+          <p className="text-sm text-muted-foreground">{t("systemName")}</p>
         </div>
 
         <Card>
           <CardHeader className="pb-4">
-            <CardTitle>Sign in</CardTitle>
-            <CardDescription>Enter your registered email and password</CardDescription>
+            <CardTitle>{t("signIn")}</CardTitle>
+            <CardDescription>{t("signInDescription")}</CardDescription>
           </CardHeader>
           <CardContent>
             <form 
@@ -75,12 +76,12 @@ export default function SignInPage() {
               className="space-y-4"
             >
               <div className="space-y-1.5">
-                <Label htmlFor="email">Email address</Label>
+                <Label htmlFor="email">{t("email")}</Label>
                 <Input
                   id="email"
                   type="email"
                   autoComplete="email"
-                  placeholder="you@firm.com"
+                  placeholder={t("emailPlaceholder")}
                   {...register("email")}
                 />
                 {errors.email && (
@@ -89,7 +90,7 @@ export default function SignInPage() {
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="password">Password</Label>
+                <Label htmlFor="password">{t("password")}</Label>
                 <Input
                   id="password"
                   type="password"
@@ -104,16 +105,16 @@ export default function SignInPage() {
 
               <Button type="submit" className="w-full" disabled={loading}>
                 {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                Sign in
+                {t("signIn")}
               </Button>
             </form>
           </CardContent>
         </Card>
 
         <p className="text-center text-sm text-muted-foreground">
-          Not registered yet?{" "}
+          {t("notRegistered")}{" "}
           <Link href="/sign-up" className="font-medium text-slate-900 hover:underline">
-            Register your firm
+            {t("registerFirm")}
           </Link>
         </p>
       </div>

@@ -1,10 +1,13 @@
 import { NextRequest, NextResponse } from "next/server"
+import { DEFAULT_LOCALE, isAppLocale, LOCALE_COOKIE } from "@/i18n/config"
 
 const PUBLIC_PATHS = ["/sign-in", "/sign-up"]
 
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl
   const token = request.cookies.get("access_token")?.value
+  const requestedLocale = request.cookies.get(LOCALE_COOKIE)?.value
+  const locale = isAppLocale(requestedLocale) ? requestedLocale : DEFAULT_LOCALE
 
   const isPublic = PUBLIC_PATHS.some(
     (p) => pathname === p || pathname.startsWith(p + "/")
@@ -25,7 +28,11 @@ export function proxy(request: NextRequest) {
     return NextResponse.redirect(url)
   }
 
-  return NextResponse.next()
+  const requestHeaders = new Headers(request.headers)
+  requestHeaders.set("x-dcts-locale", locale)
+  const response = NextResponse.next({ request: { headers: requestHeaders } })
+  response.headers.set("Content-Language", locale === "pa" ? "pa-IN" : "en-IN")
+  return response
 }
 
 export const config = {

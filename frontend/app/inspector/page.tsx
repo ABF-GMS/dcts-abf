@@ -18,6 +18,7 @@ import type {
   LicenseRenewalListResponse,
   MoleculeApprovalListResponse,
 } from "@/types"
+import { useTranslations } from "next-intl"
 
 type DestructionListResponse = { items: Array<{ destruction_id: string; status: string }> }
 
@@ -52,6 +53,7 @@ function StatCard({
 }
 
 export default function InspectorDashboardPage() {
+  const t = useTranslations("inspectorDashboard")
   const { profile } = useAuthStore()
 
   // Pending firm registrations in district
@@ -99,11 +101,10 @@ export default function InspectorDashboardPage() {
           <ShieldCheck className="h-5 w-5 text-white" />
         </div>
         <div>
-          <h1 className="text-xl font-semibold text-gray-900">Inspector Dashboard</h1>
+          <h1 className="text-xl font-semibold text-gray-900">{t("title")}</h1>
           <p className="text-sm text-gray-500">
-            District: <span className="font-medium text-gray-700">{profile?.district ?? "—"}</span>
-            {" · "}
-            All queues below show only firms and requests in your district.
+            <span className="font-medium text-gray-700">{t("district", { district: profile?.district ?? "-" })}</span>
+            {" / "}{t("scope")}
           </p>
         </div>
       </div>
@@ -112,28 +113,28 @@ export default function InspectorDashboardPage() {
         <StatCard
           href="/inspector/firms?status=PENDING"
           icon={Users}
-          label="Firms pending verification"
+          label={t("firmsPending")}
           count={firmCount}
           tone="emerald"
         />
         <StatCard
           href="/inspector/license-renewals"
           icon={FileBadge}
-          label="License renewals pending"
+          label={t("renewalsPending")}
           count={renewalCount}
           tone="amber"
         />
         <StatCard
           href="/inspector/molecule-approvals"
           icon={FlaskConical}
-          label="Molecule approvals pending"
+          label={t("approvalsPending")}
           count={approvalCount}
           tone="violet"
         />
         <StatCard
           href="/inspector/destruction"
           icon={Trash2}
-          label="Destruction reviews pending"
+          label={t("destructionPending")}
           count={destCount}
           tone="rose"
         />
@@ -143,13 +144,13 @@ export default function InspectorDashboardPage() {
 
       <div className="rounded-xl border border-gray-200 bg-white p-5">
         <h2 className="text-sm font-semibold text-gray-700 uppercase tracking-wide mb-3">
-          Your responsibilities
+          {t("responsibilities")}
         </h2>
         <ul className="text-sm text-gray-600 space-y-2 list-disc pl-5">
-          <li>Verify new firm registrations (drug license, GST, premise photos) in your district.</li>
-          <li>Approve or reject license-renewal requests submitted before expiry.</li>
-          <li>Review per-MFR molecule approvals — check the regulatory document; approving permits dispatch of all SKU variants.</li>
-          <li>Sign off on two-phase destruction requests (intent and post-destruction confirmation).</li>
+          <li>{t("responsibilityFirms")}</li>
+          <li>{t("responsibilityRenewals")}</li>
+          <li>{t("responsibilityMolecules")}</li>
+          <li>{t("responsibilityDestruction")}</li>
         </ul>
       </div>
     </div>

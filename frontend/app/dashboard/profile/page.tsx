@@ -1,15 +1,14 @@
 "use client"
 
 import { useState } from "react"
+import { useLocale, useTranslations } from "next-intl"
 import { toast } from "sonner"
 import { CheckCircle2, XCircle, ExternalLink, RefreshCw, Building2, MapPin, Phone, FileBadge } from "lucide-react"
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Separator } from "@/components/ui/separator"
 import { useAuthStore } from "@/store/auth"
 import { apiGet } from "@/lib/api"
 import { LicenseRenewalCard } from "../_license-renewal"
-import { NODE_TYPE_LABELS, type NodeType } from "@/types"
 
 function Field({
   label,
@@ -30,6 +29,7 @@ function Field({
 }
 
 function LicenseExpiryBadge({ iso }: { iso: string | null | undefined }) {
+  const t = useTranslations("profilePage")
   if (!iso) return null
   const expiry = new Date(iso)
   if (Number.isNaN(expiry.getTime())) return null
@@ -40,13 +40,13 @@ function LicenseExpiryBadge({ iso }: { iso: string | null | undefined }) {
   const days = Math.round((exp.getTime() - today.getTime()) / 86_400_000)
 
   let tone = "bg-emerald-100 text-emerald-700"
-  let text = `${days} days remaining`
+  let text = t("daysRemaining", { count: days })
   if (days < 0) {
     tone = "bg-red-100 text-red-700"
-    text = `Expired ${Math.abs(days)} day${Math.abs(days) === 1 ? "" : "s"} ago`
+    text = t("expiredDaysAgo", { count: Math.abs(days) })
   } else if (days === 0) {
     tone = "bg-red-100 text-red-700"
-    text = "Expires today"
+    text = t("expiresToday")
   } else if (days <= 30) {
     tone = "bg-red-100 text-red-700"
   } else if (days <= 90) {
@@ -59,9 +59,9 @@ function LicenseExpiryBadge({ iso }: { iso: string | null | undefined }) {
   )
 }
 
-function fmtDate(iso: string | null | undefined): string {
+function fmtDate(iso: string | null | undefined, locale: string): string {
   if (!iso) return "—"
-  return new Date(iso).toLocaleDateString("en-IN", {
+  return new Date(iso).toLocaleDateString(locale === "pa" ? "pa-IN" : "en-IN", {
     day: "numeric",
     month: "long",
     year: "numeric",
@@ -75,6 +75,7 @@ function DocRow({
   label: string
   s3Key: string | null
 }) {
+  const t = useTranslations("profilePage")
   const [loading, setLoading] = useState(false)
 
   const open = async () => {
@@ -86,7 +87,7 @@ function DocRow({
       )
       window.open(data.url, "_blank", "noopener,noreferrer")
     } catch {
-      toast.error("Could not load document")
+      toast.error(t("loadDocumentError"))
     } finally {
       setLoading(false)
     }
@@ -110,7 +111,7 @@ function DocRow({
           className="inline-flex items-center gap-1 text-xs text-violet-700 hover:underline disabled:opacity-50 shrink-0"
         >
           {loading ? <RefreshCw className="h-3 w-3 animate-spin" /> : <ExternalLink className="h-3 w-3" />}
-          View
+          {t("view")}
         </button>
       )}
     </div>
@@ -118,6 +119,9 @@ function DocRow({
 }
 
 export default function ProfilePage() {
+  const t = useTranslations("profilePage")
+  const roles = useTranslations("roles")
+  const locale = useLocale()
   const { profile } = useAuthStore()
   if (!profile) return null
 
@@ -125,10 +129,10 @@ export default function ProfilePage() {
   return (
     <div className="max-w-5xl mx-auto px-4 py-6 space-y-6">
       <div>
-        <h1 className="text-xl font-bold">Profile</h1>
+        <h1 className="text-xl font-bold">{t("title")}</h1>
         <p className="text-sm text-muted-foreground mt-0.5">
-          {NODE_TYPE_LABELS[profile.node_type as NodeType] ?? profile.node_type} ·{" "}
-          {profile.ufid ?? <span className="italic">UFID pending approval</span>}
+          {roles(profile.node_type)} -{" "}
+          {profile.ufid ?? <span className="italic">{t("ufidPending")}</span>}
         </p>
       </div>
 
@@ -136,25 +140,25 @@ export default function ProfilePage() {
         <CardHeader>
           <div className="flex items-center gap-2">
             <Building2 className="h-4 w-4 text-slate-600" />
-            <CardTitle className="text-base">Firm information</CardTitle>
+            <CardTitle className="text-base">{t("firmInformation")}</CardTitle>
           </div>
-          <CardDescription>Details submitted during registration</CardDescription>
+          <CardDescription>{t("registrationDetails")}</CardDescription>
         </CardHeader>
         <CardContent>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-4">
-            <Field label="UFID" value={profile.ufid ?? "Pending approval"} />
-            <Field label="Trade name" value={profile.trade_name} />
-            <Field label="Legal name" value={profile.legal_name} />
-            <Field label="Drug license no." value={profile.license_no} />
-            <Field label="Issuing authority" value={profile.license_authority} />
+            <Field label="UFID" value={profile.ufid ?? t("pendingApproval")} />
+            <Field label={t("tradeName")} value={profile.trade_name} />
+            <Field label={t("legalName")} value={profile.legal_name} />
+            <Field label={t("drugLicenceNumber")} value={profile.license_no} />
+            <Field label={t("issuingAuthority")} value={profile.license_authority} />
             <Field
-              label="License expiry"
-              value={fmtDate(profile.license_validity)}
+              label={t("licenceExpiry")}
+              value={fmtDate(profile.license_validity, locale)}
               hint={<LicenseExpiryBadge iso={profile.license_validity} />}
             />
             {profile.cin && <Field label="CIN" value={profile.cin} />}
             <Field label="GSTIN" value={profile.gstin} />
-            <Field label="Registered on" value={fmtDate(profile.created_at)} />
+            <Field label={t("registeredOn")} value={fmtDate(profile.created_at, locale)} />
           </div>
         </CardContent>
       </Card>
@@ -163,17 +167,17 @@ export default function ProfilePage() {
         <CardHeader>
           <div className="flex items-center gap-2">
             <MapPin className="h-4 w-4 text-slate-600" />
-            <CardTitle className="text-base">Address</CardTitle>
+            <CardTitle className="text-base">{t("address")}</CardTitle>
           </div>
         </CardHeader>
         <CardContent>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-4">
-            <Field label="Address" value={profile.address} />
-            <Field label="District" value={profile.district} />
-            <Field label="State" value={profile.state} />
-            <Field label="Pincode" value={profile.pincode} />
+            <Field label={t("address")} value={profile.address} />
+            <Field label={t("district")} value={profile.district} />
+            <Field label={t("state")} value={profile.state} />
+            <Field label={t("pincode")} value={profile.pincode} />
             {profile.police_station && (
-              <Field label="Police station" value={profile.police_station} />
+              <Field label={t("policeStation")} value={profile.police_station} />
             )}
           </div>
         </CardContent>
@@ -183,14 +187,14 @@ export default function ProfilePage() {
         <CardHeader>
           <div className="flex items-center gap-2">
             <Phone className="h-4 w-4 text-slate-600" />
-            <CardTitle className="text-base">Contact</CardTitle>
+            <CardTitle className="text-base">{t("contact")}</CardTitle>
           </div>
         </CardHeader>
         <CardContent>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-4">
-            <Field label="Contact person" value={profile.contact_name} />
-            <Field label="Mobile" value={profile.contact_phone} />
-            <Field label="Email" value={profile.contact_email} />
+            <Field label={t("contactPerson")} value={profile.contact_name} />
+            <Field label={t("mobile")} value={profile.contact_phone} />
+            <Field label={t("email")} value={profile.contact_email} />
           </div>
         </CardContent>
       </Card>
@@ -199,14 +203,14 @@ export default function ProfilePage() {
         <CardHeader>
           <div className="flex items-center gap-2">
             <FileBadge className="h-4 w-4 text-slate-600" />
-            <CardTitle className="text-base">Documents</CardTitle>
+            <CardTitle className="text-base">{t("documents")}</CardTitle>
           </div>
-          <CardDescription>Verification documents on file</CardDescription>
+          <CardDescription>{t("documentsDescription")}</CardDescription>
         </CardHeader>
         <CardContent className="space-y-0">
-          <DocRow label="Drug License" s3Key={profile.drug_license_doc} />
-          <DocRow label="GST Certificate" s3Key={profile.gst_cert_doc} />
-          <DocRow label="CIN Certificate" s3Key={profile.cin_doc_s3_key} />
+          <DocRow label={t("drugLicence")} s3Key={profile.drug_license_doc} />
+          <DocRow label={t("gstCertificate")} s3Key={profile.gst_cert_doc} />
+          <DocRow label={t("cinCertificate")} s3Key={profile.cin_doc_s3_key} />
         </CardContent>
       </Card>
 

@@ -33,6 +33,7 @@ import type {
   StrengthUnit,
 } from "@/types"
 import { DOSAGE_FORMS, STRENGTH_UNITS } from "@/types"
+import { useTranslations } from "next-intl"
 
 type ApiError = { response?: { data?: { detail?: { message?: string } } }; message?: string }
 function extractError(e: unknown): string {
@@ -60,6 +61,9 @@ async function uploadApprovalDoc(file: File): Promise<string> {
 }
 
 export default function MoleculeApprovalsPage() {
+  const t = useTranslations("molecules")
+  const tCommon = useTranslations("common")
+  const tStatus = useTranslations("status")
   const qc = useQueryClient()
   const [showCreate, setShowCreate] = useState(false)
   const [reuploading, setReuploading] = useState<MoleculeApproval | null>(null)
@@ -80,14 +84,14 @@ export default function MoleculeApprovalsPage() {
 
   const withdraw = useMutation({
     mutationFn: (id: string) => apiDelete(`/v1/firms/me/molecule-approvals/${id}`),
-    onSuccess: () => { toast.success("Withdrawn"); refresh() },
+    onSuccess: () => { toast.success(t("withdrawn")); refresh() },
     onError: (e) => toast.error(extractError(e)),
   })
 
   const removeSku = useMutation({
     mutationFn: ({ approval_id, sku_id }: { approval_id: string; sku_id: string }) =>
       apiDelete(`/v1/firms/me/molecule-approvals/${approval_id}/skus/${sku_id}`),
-    onSuccess: () => { toast.success("SKU removed"); refresh() },
+    onSuccess: () => { toast.success(t("skuRemoved")); refresh() },
     onError: (e) => toast.error(extractError(e)),
   })
 
@@ -99,17 +103,14 @@ export default function MoleculeApprovalsPage() {
             <FlaskConical className="h-5 w-5 text-white" />
           </div>
           <div>
-            <h1 className="text-xl font-semibold text-gray-900">My Molecule Approvals</h1>
+            <h1 className="text-xl font-semibold text-gray-900">{t("title")}</h1>
             <p className="text-sm text-gray-500 max-w-2xl">
-              One regulatory approval per molecule (approval document + optional expiry).
-              While ACTIVE, you can add SKU variants (dosage form + strength) freely
-              and use them to register batches. EXPIRED or SUSPENDED approvals block
-              both batch creation and outward dispatch under that molecule.
+              {t("description")}
             </p>
           </div>
         </div>
         <Button onClick={() => setShowCreate(true)}>
-          <Plus className="h-4 w-4 mr-1" /> New approval
+          <Plus className="h-4 w-4 mr-1" /> {t("newApproval")}
         </Button>
       </div>
 
@@ -118,21 +119,21 @@ export default function MoleculeApprovalsPage() {
           <thead className="bg-gray-50 border-b border-gray-200 text-left text-xs uppercase text-gray-500">
             <tr>
               <th className="px-4 py-3 w-6"></th>
-              <th className="px-4 py-3">Molecule</th>
-              <th className="px-4 py-3">Doc expiry</th>
-              <th className="px-4 py-3">SKUs</th>
-              <th className="px-4 py-3">Status</th>
-              <th className="px-4 py-3">Reviewed</th>
-              <th className="px-4 py-3 text-right">Actions</th>
+              <th className="px-4 py-3">{t("molecule")}</th>
+              <th className="px-4 py-3">{t("documentExpiry")}</th>
+              <th className="px-4 py-3">{t("skus")}</th>
+              <th className="px-4 py-3">{t("status")}</th>
+              <th className="px-4 py-3">{t("reviewed")}</th>
+              <th className="px-4 py-3 text-right">{t("actions")}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
             {isLoading && (
-              <tr><td className="px-4 py-6 text-gray-400" colSpan={7}>Loading…</td></tr>
+              <tr><td className="px-4 py-6 text-gray-400" colSpan={7}>{tCommon("loading")}</td></tr>
             )}
             {data?.items.length === 0 && (
               <tr><td className="px-4 py-6 text-gray-400" colSpan={7}>
-                No molecule approvals yet — submit one to get started.
+                {t("empty")}
               </td></tr>
             )}
             {data?.items.map((row) => {
@@ -145,7 +146,7 @@ export default function MoleculeApprovalsPage() {
                         type="button"
                         onClick={() => setSkuOpen({ ...skuOpen, [row.approval_id]: !open })}
                         className="text-gray-400 hover:text-gray-700"
-                        aria-label={open ? "Collapse SKUs" : "Expand SKUs"}
+                        aria-label={open ? t("collapseSkus") : t("expandSkus")}
                       >
                         {open ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                       </button>
@@ -153,7 +154,7 @@ export default function MoleculeApprovalsPage() {
                     <td className="px-4 py-3">
                       <div className="text-gray-900">{row.generic_name ?? row.drug_code}</div>
                       <div className="text-xs text-gray-500">
-                        {row.drug_code} {row.schedule_class && `· Sched ${row.schedule_class}`}
+                        {row.drug_code} {row.schedule_class && `- ${t("scheduleShort", { value: row.schedule_class })}`}
                       </div>
                     </td>
                     <td className="px-4 py-3 text-gray-600">
@@ -163,24 +164,24 @@ export default function MoleculeApprovalsPage() {
                     </td>
                     <td className="px-4 py-3 text-gray-600">{row.skus.length}</td>
                     <td className="px-4 py-3">
-                      <Badge className={STATUS_COLOR[row.status]}>{row.status}</Badge>
+                      <Badge className={STATUS_COLOR[row.status]}>{tStatus(row.status.toLowerCase())}</Badge>
                     </td>
                     <td className="px-4 py-3 text-xs text-gray-500">
                       {row.reviewed_at
                         ? new Date(row.reviewed_at).toLocaleDateString("en-IN")
                         : "—"}
                       {row.review_notes && (
-                        <div className="text-amber-700 mt-0.5">"{row.review_notes}"</div>
+                        <div className="text-amber-700 mt-0.5">&ldquo;{row.review_notes}&rdquo;</div>
                       )}
                     </td>
                     <td className="px-4 py-3 text-right space-x-1">
                       {row.status === "ACTIVE" && (
-                        <Button size="sm" variant="ghost" onClick={() => setAddingSku(row)} title="Add SKU">
+                        <Button size="sm" variant="ghost" onClick={() => setAddingSku(row)} title={t("addSkuTooltip")}>
                           <Plus className="h-3.5 w-3.5" />
                         </Button>
                       )}
                       {(row.status === "REJECTED" || row.status === "EXPIRED") && (
-                        <Button size="sm" variant="ghost" onClick={() => setReuploading(row)} title="Re-upload document">
+                        <Button size="sm" variant="ghost" onClick={() => setReuploading(row)} title={t("reuploadDocument")}>
                           <RefreshCw className="h-3.5 w-3.5" />
                         </Button>
                       )}
@@ -190,11 +191,11 @@ export default function MoleculeApprovalsPage() {
                           variant="ghost"
                           className="text-red-600 hover:text-red-700 hover:bg-red-50"
                           onClick={() => {
-                            if (confirm("Withdraw this pending approval?")) {
+                            if (confirm(t("confirmWithdraw"))) {
                               withdraw.mutate(row.approval_id)
                             }
                           }}
-                          title="Withdraw"
+                          title={t("withdraw")}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </Button>
@@ -253,10 +254,11 @@ export default function MoleculeApprovalsPage() {
 function SkuList({
   skus, onRemove, canEdit,
 }: { skus: SkuItem[]; onRemove: (sku_id: string) => void; canEdit: boolean }) {
+  const t = useTranslations("molecules")
   if (skus.length === 0) {
     return (
       <p className="text-xs text-gray-500">
-        No SKUs yet. {canEdit && "Use the + button to add the first dosage + strength variant."}
+        {t("noSkus")} {canEdit && t("addFirstSkuHint")}
       </p>
     )
   }
@@ -273,7 +275,7 @@ function SkuList({
               variant="ghost"
               className="text-red-600 hover:text-red-700 hover:bg-red-50 h-6"
               onClick={() => {
-                if (confirm(`Remove SKU ${sku.dosage_form} ${sku.strength_value} ${sku.strength_unit}?`)) {
+                if (confirm(t("confirmRemoveSku", { sku: `${sku.dosage_form} ${sku.strength_value} ${sku.strength_unit}` }))) {
                   onRemove(sku.sku_id)
                 }
               }}
@@ -290,6 +292,8 @@ function SkuList({
 function CreateModal({
   molecules, onClose, onCreated,
 }: { molecules: Molecule[]; onClose: () => void; onCreated: () => void }) {
+  const t = useTranslations("molecules")
+  const tCommon = useTranslations("common")
   const [drugCode, setDrugCode] = useState(molecules[0]?.drug_code ?? "")
   const [docExpires, setDocExpires] = useState("")
   const [file, setFile] = useState<File | null>(null)
@@ -298,7 +302,7 @@ function CreateModal({
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!file) return toast.error("Pick the approval document to upload.")
+    if (!file) return toast.error(t("pickApprovalDocument"))
     if (busy) return
     setBusy(true)
     try {
@@ -309,7 +313,7 @@ function CreateModal({
         ...(docExpires ? { doc_expires_at: docExpires } : {}),
       }
       await apiPost("/v1/firms/me/molecule-approvals", body)
-      toast.success("Submitted for inspector review")
+      toast.success(t("submittedForReview"))
       onCreated()
     } catch (err) {
       toast.error(extractError(err))
@@ -325,14 +329,14 @@ function CreateModal({
         className="bg-white rounded-lg w-full max-w-lg max-h-[90vh] overflow-y-auto"
       >
         <div className="px-6 py-4 border-b border-gray-200 flex items-center justify-between">
-          <h2 className="text-lg font-semibold">New molecule approval</h2>
+          <h2 className="text-lg font-semibold">{t("newApprovalTitle")}</h2>
           <button type="button" onClick={onClose} className="text-gray-400 hover:text-gray-600">
             <X className="h-5 w-5" />
           </button>
         </div>
         <div className="px-6 py-4 space-y-3">
           <div>
-            <Label>Molecule</Label>
+            <Label>{t("molecule")}</Label>
             <select
               className="w-full h-10 px-3 border border-input rounded-md text-sm bg-background"
               value={drugCode}
@@ -341,20 +345,20 @@ function CreateModal({
             >
               {molecules.map((m) => (
                 <option key={m.drug_code} value={m.drug_code}>
-                  {m.generic_name} ({m.drug_code}) · Sched. {m.schedule_class}
+                  {m.generic_name} ({m.drug_code}) - {t("scheduleShort", { value: m.schedule_class })}
                 </option>
               ))}
             </select>
           </div>
           <div>
-            <Label>Document expiry (optional)</Label>
+            <Label>{t("documentExpiryOptional")}</Label>
             <Input
               type="date" value={docExpires}
               onChange={(e) => setDocExpires(e.target.value)}
             />
           </div>
           <div>
-            <Label>Approval certificate / drug document (PDF or image)</Label>
+            <Label>{t("approvalDocument")}</Label>
             <div className="flex items-center gap-2">
               <input
                 ref={fileRef}
@@ -363,20 +367,19 @@ function CreateModal({
               />
               <Button type="button" variant="outline" onClick={() => fileRef.current?.click()}>
                 <Upload className="h-3.5 w-3.5 mr-1" />
-                {file ? "Change file" : "Choose file"}
+                {file ? t("changeFile") : t("chooseFile")}
               </Button>
               {file && <span className="text-xs text-gray-600 truncate">{file.name}</span>}
             </div>
             <p className="text-xs text-gray-500 mt-1">
-              Upload the schedule-specific approval / endorsement that authorises you for
-              this particular molecule. Inspectors review this alongside the formulation.
+              {t("approvalDocumentHint")}
             </p>
           </div>
         </div>
         <div className="px-6 py-4 border-t border-gray-100 flex justify-end gap-2">
-          <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button type="button" variant="ghost" onClick={onClose}>{tCommon("cancel")}</Button>
           <Button type="submit" disabled={busy}>
-            {busy ? "Uploading…" : "Submit for review"}
+            {busy ? tCommon("uploading") : t("submitForReview")}
           </Button>
         </div>
       </form>
@@ -387,6 +390,8 @@ function CreateModal({
 function ReuploadModal({
   row, onClose, onDone,
 }: { row: MoleculeApproval; onClose: () => void; onDone: () => void }) {
+  const t = useTranslations("molecules")
+  const tCommon = useTranslations("common")
   const [docExpires, setDocExpires] = useState("")
   const [file, setFile] = useState<File | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -394,7 +399,7 @@ function ReuploadModal({
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!file) return toast.error("Pick a fresh document.")
+    if (!file) return toast.error(t("pickFreshDocument"))
     if (busy) return
     setBusy(true)
     try {
@@ -404,7 +409,7 @@ function ReuploadModal({
         ...(docExpires ? { doc_expires_at: docExpires } : {}),
       }
       await apiPatch(`/v1/firms/me/molecule-approvals/${row.approval_id}/reupload`, body)
-      toast.success("Re-submitted for review")
+      toast.success(t("resubmitted"))
       onDone()
     } catch (err) {
       toast.error(extractError(err))
@@ -417,19 +422,19 @@ function ReuploadModal({
     <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
       <form onSubmit={submit} className="bg-white rounded-lg w-full max-w-md">
         <div className="px-6 py-4 border-b border-gray-200">
-          <h2 className="text-lg font-semibold">Re-upload approval</h2>
+          <h2 className="text-lg font-semibold">{t("reuploadApproval")}</h2>
           <p className="text-xs text-gray-500 mt-1">
             {row.generic_name} ({row.drug_code})
           </p>
         </div>
         <div className="px-6 py-4 space-y-3">
           <div>
-            <Label>New document expiry (optional)</Label>
+            <Label>{t("newDocumentExpiryOptional")}</Label>
             <Input type="date" value={docExpires}
               onChange={(e) => setDocExpires(e.target.value)} />
           </div>
           <div>
-            <Label>Fresh approval certificate / drug document</Label>
+            <Label>{t("freshApprovalDocument")}</Label>
             <div className="flex items-center gap-2">
               <input
                 ref={fileRef} type="file" accept="application/pdf,image/*" className="hidden"
@@ -437,16 +442,16 @@ function ReuploadModal({
               />
               <Button type="button" variant="outline" onClick={() => fileRef.current?.click()}>
                 <Upload className="h-3.5 w-3.5 mr-1" />
-                {file ? "Change file" : "Choose file"}
+                {file ? t("changeFile") : t("chooseFile")}
               </Button>
               {file && <span className="text-xs text-gray-600 truncate">{file.name}</span>}
             </div>
           </div>
         </div>
         <div className="px-6 py-4 border-t border-gray-100 flex justify-end gap-2">
-          <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button type="button" variant="ghost" onClick={onClose}>{tCommon("cancel")}</Button>
           <Button type="submit" disabled={busy}>
-            {busy ? "Uploading…" : "Resubmit"}
+            {busy ? tCommon("uploading") : t("resubmit")}
           </Button>
         </div>
       </form>
@@ -457,6 +462,8 @@ function ReuploadModal({
 function AddSkuModal({
   approval, onClose, onAdded,
 }: { approval: MoleculeApproval; onClose: () => void; onAdded: () => void }) {
+  const t = useTranslations("molecules")
+  const tCommon = useTranslations("common")
   const [dosage, setDosage] = useState<DosageForm>("TABLET")
   const [customDosage, setCustomDosage] = useState("")
   const [strengthValue, setStrengthValue] = useState("")
@@ -471,7 +478,7 @@ function AddSkuModal({
     e.preventDefault()
     if (busy) return
     if (!canSubmit) {
-      toast.error("Enter dosage form, strength value, and strength unit.")
+      toast.error(t("skuRequired"))
       return
     }
     setBusy(true)
@@ -482,7 +489,7 @@ function AddSkuModal({
         strength_unit: resolvedStrengthUnit,
       }
       await apiPost(`/v1/firms/me/molecule-approvals/${approval.approval_id}/skus`, body)
-      toast.success("SKU added")
+      toast.success(t("skuAdded"))
       onAdded()
     } catch (err) {
       toast.error(extractError(err))
@@ -495,15 +502,15 @@ function AddSkuModal({
     <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
       <form onSubmit={submit} className="bg-white rounded-lg w-full max-w-md">
         <div className="px-6 py-4 border-b border-gray-200">
-          <h2 className="text-lg font-semibold">Add SKU</h2>
+          <h2 className="text-lg font-semibold">{t("addSku")}</h2>
           <p className="text-xs text-gray-500 mt-1">
-            Under {approval.generic_name} ({approval.drug_code})
+            {t("underMolecule", { name: approval.generic_name ?? approval.drug_code, code: approval.drug_code })}
           </p>
         </div>
         <div className="px-6 py-4 space-y-3">
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <Label>Dosage form</Label>
+              <Label>{t("dosageForm")}</Label>
               <select
                 className="w-full h-10 px-3 border border-input rounded-md text-sm bg-background"
                 value={dosage}
@@ -512,21 +519,21 @@ function AddSkuModal({
                 {DOSAGE_FORMS.map((d) => (
                   <option key={d} value={d}>{d}</option>
                 ))}
-                <option value={OTHER_OPTION}>Other</option>
+                <option value={OTHER_OPTION}>{t("other")}</option>
               </select>
               {dosage === OTHER_OPTION && (
                 <Input
                   className="mt-2"
                   value={customDosage}
                   onChange={(e) => setCustomDosage(e.target.value)}
-                  placeholder="Enter dosage form"
+                  placeholder={t("customDosage")}
                   maxLength={50}
                   required
                 />
               )}
             </div>
             <div>
-              <Label>Strength value</Label>
+              <Label>{t("strengthValue")}</Label>
               <Input
                 type="number" step="0.0001" min="0.0001"
                 value={strengthValue}
@@ -536,7 +543,7 @@ function AddSkuModal({
             </div>
           </div>
           <div>
-            <Label>Strength unit</Label>
+            <Label>{t("strengthUnit")}</Label>
             <select
               className="w-full h-10 px-3 border border-input rounded-md text-sm bg-background"
               value={strengthUnit}
@@ -545,14 +552,14 @@ function AddSkuModal({
               {STRENGTH_UNITS.map((u) => (
                 <option key={u} value={u}>{u}</option>
               ))}
-              <option value={OTHER_OPTION}>Other</option>
+              <option value={OTHER_OPTION}>{t("other")}</option>
             </select>
             {strengthUnit === OTHER_OPTION && (
               <Input
                 className="mt-2"
                 value={customStrengthUnit}
                 onChange={(e) => setCustomStrengthUnit(e.target.value)}
-                placeholder="Enter strength unit"
+                placeholder={t("customUnit")}
                 maxLength={30}
                 required
               />
@@ -560,9 +567,9 @@ function AddSkuModal({
           </div>
         </div>
         <div className="px-6 py-4 border-t border-gray-100 flex justify-end gap-2">
-          <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button type="button" variant="ghost" onClick={onClose}>{tCommon("cancel")}</Button>
           <Button type="submit" disabled={busy || !canSubmit}>
-            {busy ? "Adding…" : "Add SKU"}
+            {busy ? t("adding") : t("addSku")}
           </Button>
         </div>
       </form>

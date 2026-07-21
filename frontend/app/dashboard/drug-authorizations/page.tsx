@@ -1,6 +1,7 @@
 "use client"
 
 import { useRef, useState } from "react"
+import { useLocale, useTranslations } from "next-intl"
 import axios from "axios"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { FileCheck2, Plus, RefreshCw, Trash2, Upload, X } from "lucide-react"
@@ -43,6 +44,10 @@ async function uploadAuthDoc(file: File): Promise<string> {
 }
 
 export default function DrugAuthorizationsPage() {
+  const t = useTranslations("drugAuthorizationPage")
+  const tCommon = useTranslations("common")
+  const tStatus = useTranslations("status")
+  const locale = useLocale()
   const qc = useQueryClient()
   const [showCreate, setShowCreate] = useState(false)
   const [reuploading, setReuploading] = useState<DrugAuthorization | null>(null)
@@ -59,7 +64,7 @@ export default function DrugAuthorizationsPage() {
 
   const withdraw = useMutation({
     mutationFn: (id: string) => apiDelete(`/v1/firms/me/drug-authorizations/${id}`),
-    onSuccess: () => { toast.success("Withdrawn"); refresh() },
+    onSuccess: () => { toast.success(t("withdrawn")); refresh() },
     onError: (e) => toast.error(extractError(e)),
   })
 
@@ -71,17 +76,14 @@ export default function DrugAuthorizationsPage() {
             <FileCheck2 className="h-5 w-5 text-white" />
           </div>
           <div>
-            <h1 className="text-xl font-semibold text-gray-900">My Drug Authorizations</h1>
+            <h1 className="text-xl font-semibold text-gray-900">{t("title")}</h1>
             <p className="text-sm text-gray-500 max-w-2xl">
-              Upload a proof document for each drug you handle. You can only
-              receive or dispatch a drug once its authorization is ACTIVE.
-              EXPIRED, SUSPENDED, or REJECTED drugs are blocked until you
-              re-upload and an inspector re-approves.
+              {t("description")}
             </p>
           </div>
         </div>
         <Button onClick={() => setShowCreate(true)}>
-          <Plus className="h-4 w-4 mr-1" /> New authorization
+          <Plus className="h-4 w-4 mr-1" /> {t("newAuthorization")}
         </Button>
       </div>
 
@@ -89,20 +91,20 @@ export default function DrugAuthorizationsPage() {
         <table className="w-full text-sm">
           <thead className="bg-gray-50 border-b border-gray-200 text-left text-xs uppercase text-gray-500">
             <tr>
-              <th className="px-4 py-3">Drug</th>
-              <th className="px-4 py-3">Doc expiry</th>
-              <th className="px-4 py-3">Status</th>
-              <th className="px-4 py-3">Reviewed</th>
-              <th className="px-4 py-3 text-right">Actions</th>
+              <th className="px-4 py-3">{t("drug")}</th>
+              <th className="px-4 py-3">{t("documentExpiry")}</th>
+              <th className="px-4 py-3">{t("status")}</th>
+              <th className="px-4 py-3">{t("reviewed")}</th>
+              <th className="px-4 py-3 text-right">{t("actions")}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
             {isLoading && (
-              <tr><td className="px-4 py-6 text-gray-400" colSpan={5}>Loading…</td></tr>
+              <tr><td className="px-4 py-6 text-gray-400" colSpan={5}>{tCommon("loading")}</td></tr>
             )}
             {data?.items.length === 0 && (
               <tr><td className="px-4 py-6 text-gray-400" colSpan={5}>
-                No drug authorizations yet — submit one to start trading that drug.
+                {t("empty")}
               </td></tr>
             )}
             {data?.items.map((row) => (
@@ -110,24 +112,24 @@ export default function DrugAuthorizationsPage() {
                 <td className="px-4 py-3">
                   <div className="text-gray-900">{row.generic_name ?? row.drug_code}</div>
                   <div className="text-xs text-gray-500">
-                    {row.drug_code}{row.schedule_class && ` · Sched ${row.schedule_class}`}
+                    {row.drug_code}{row.schedule_class && ` - ${t("scheduleShort", { value: row.schedule_class })}`}
                   </div>
                 </td>
                 <td className="px-4 py-3 text-gray-600">
-                  {new Date(row.doc_expires_at).toLocaleDateString("en-IN")}
+                  {new Date(row.doc_expires_at).toLocaleDateString(locale === "pa" ? "pa-IN" : "en-IN")}
                 </td>
                 <td className="px-4 py-3">
-                  <Badge className={STATUS_COLOR[row.status]}>{row.status}</Badge>
+                  <Badge className={STATUS_COLOR[row.status]}>{tStatus(row.status.toLowerCase())}</Badge>
                 </td>
                 <td className="px-4 py-3 text-xs text-gray-500">
-                  {row.reviewed_at ? new Date(row.reviewed_at).toLocaleDateString("en-IN") : "—"}
+                  {row.reviewed_at ? new Date(row.reviewed_at).toLocaleDateString(locale === "pa" ? "pa-IN" : "en-IN") : "-"}
                   {row.review_notes && (
                     <div className="text-amber-700 mt-0.5">&quot;{row.review_notes}&quot;</div>
                   )}
                 </td>
                 <td className="px-4 py-3 text-right space-x-1">
                   {(row.status === "REJECTED" || row.status === "EXPIRED") && (
-                    <Button size="sm" variant="ghost" onClick={() => setReuploading(row)} title="Re-upload document">
+                    <Button size="sm" variant="ghost" onClick={() => setReuploading(row)} title={t("reuploadDocument")}>
                       <RefreshCw className="h-3.5 w-3.5" />
                     </Button>
                   )}
@@ -136,11 +138,11 @@ export default function DrugAuthorizationsPage() {
                       size="sm" variant="ghost"
                       className="text-red-600 hover:text-red-700 hover:bg-red-50"
                       onClick={() => {
-                        if (confirm("Withdraw this pending authorization?")) {
+                        if (confirm(t("confirmWithdraw"))) {
                           withdraw.mutate(row.authorization_id)
                         }
                       }}
-                      title="Withdraw"
+                      title={t("withdraw")}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </Button>
@@ -176,6 +178,8 @@ type Product = { drug_code: string; generic_name: string; schedule_class: "H" | 
 function CreateModal({
   products, taken, onClose, onCreated,
 }: { products: Product[]; taken: Set<string>; onClose: () => void; onCreated: () => void }) {
+  const t = useTranslations("drugAuthorizationPage")
+  const tCommon = useTranslations("common")
   const available = products.filter((p) => !taken.has(p.drug_code))
   const [drugCode, setDrugCode] = useState(available[0]?.drug_code ?? "")
   const [docExpires, setDocExpires] = useState("")
@@ -185,8 +189,8 @@ function CreateModal({
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!file) return toast.error("Pick the authorization document to upload.")
-    if (!drugCode) return toast.error("Select a drug.")
+    if (!file) return toast.error(t("pickDocument"))
+    if (!drugCode) return toast.error(t("selectDrug"))
     if (busy) return
     setBusy(true)
     try {
@@ -195,7 +199,7 @@ function CreateModal({
         drug_code: drugCode, doc_s3_key: s3Key, doc_expires_at: docExpires,
       }
       await apiPost("/v1/firms/me/drug-authorizations", body)
-      toast.success("Submitted for inspector review")
+      toast.success(t("submittedForReview"))
       onCreated()
     } catch (err) {
       toast.error(extractError(err))
@@ -208,53 +212,53 @@ function CreateModal({
     <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
       <form onSubmit={submit} className="bg-white rounded-lg w-full max-w-lg">
         <div className="px-6 py-4 border-b border-gray-200 flex items-center justify-between">
-          <h2 className="text-lg font-semibold">New drug authorization</h2>
+          <h2 className="text-lg font-semibold">{t("newAuthorization")}</h2>
           <button type="button" onClick={onClose} className="text-gray-400 hover:text-gray-600">
             <X className="h-5 w-5" />
           </button>
         </div>
         <div className="px-6 py-4 space-y-3">
           <div>
-            <Label>Drug</Label>
+            <Label>{t("drug")}</Label>
             <select
               className="w-full h-10 px-3 border border-input rounded-md text-sm bg-background"
               value={drugCode}
               onChange={(e) => setDrugCode(e.target.value)}
               required
             >
-              {available.length === 0 && <option value="">All drugs already submitted</option>}
+              {available.length === 0 && <option value="">{t("allSubmitted")}</option>}
               {available.map((p) => (
                 <option key={p.drug_code} value={p.drug_code}>
-                  {p.generic_name} ({p.drug_code}) · Sched. {p.schedule_class}
+                  {p.generic_name} ({p.drug_code}) - {t("scheduleShort", { value: p.schedule_class })}
                 </option>
               ))}
             </select>
           </div>
           <div>
-            <Label>Document expiry</Label>
+            <Label>{t("documentExpiry")}</Label>
             <Input type="date" value={docExpires} required
               onChange={(e) => setDocExpires(e.target.value)} />
           </div>
           <div>
-            <Label>Authorization document (PDF or image)</Label>
+            <Label>{t("authorizationDocument")}</Label>
             <div className="flex items-center gap-2">
               <input ref={fileRef} type="file" accept="application/pdf,image/*" className="hidden"
                 onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
               <Button type="button" variant="outline" onClick={() => fileRef.current?.click()}>
                 <Upload className="h-3.5 w-3.5 mr-1" />
-                {file ? "Change file" : "Choose file"}
+                {file ? t("changeFile") : t("chooseFile")}
               </Button>
               {file && <span className="text-xs text-gray-600 truncate">{file.name}</span>}
             </div>
             <p className="text-xs text-gray-500 mt-1">
-              The licence / endorsement that authorises you to handle this drug.
+              {t("documentHint")}
             </p>
           </div>
         </div>
         <div className="px-6 py-4 border-t border-gray-100 flex justify-end gap-2">
-          <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button type="button" variant="ghost" onClick={onClose}>{tCommon("cancel")}</Button>
           <Button type="submit" disabled={busy || available.length === 0}>
-            {busy ? "Uploading…" : "Submit for review"}
+            {busy ? tCommon("uploading") : t("submitForReview")}
           </Button>
         </div>
       </form>
@@ -265,6 +269,8 @@ function CreateModal({
 function ReuploadModal({
   row, onClose, onDone,
 }: { row: DrugAuthorization; onClose: () => void; onDone: () => void }) {
+  const t = useTranslations("drugAuthorizationPage")
+  const tCommon = useTranslations("common")
   const [docExpires, setDocExpires] = useState("")
   const [file, setFile] = useState<File | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -272,7 +278,7 @@ function ReuploadModal({
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!file) return toast.error("Pick a fresh document.")
+    if (!file) return toast.error(t("pickFreshDocument"))
     if (busy) return
     setBusy(true)
     try {
@@ -281,7 +287,7 @@ function ReuploadModal({
         doc_s3_key: s3Key, doc_expires_at: docExpires,
       }
       await apiPatch(`/v1/firms/me/drug-authorizations/${row.authorization_id}/reupload`, body)
-      toast.success("Re-submitted for review")
+      toast.success(t("resubmitted"))
       onDone()
     } catch (err) {
       toast.error(extractError(err))
@@ -294,31 +300,31 @@ function ReuploadModal({
     <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
       <form onSubmit={submit} className="bg-white rounded-lg w-full max-w-md">
         <div className="px-6 py-4 border-b border-gray-200">
-          <h2 className="text-lg font-semibold">Re-upload authorization</h2>
+          <h2 className="text-lg font-semibold">{t("reuploadAuthorization")}</h2>
           <p className="text-xs text-gray-500 mt-1">{row.generic_name} ({row.drug_code})</p>
         </div>
         <div className="px-6 py-4 space-y-3">
           <div>
-            <Label>New document expiry</Label>
+            <Label>{t("newDocumentExpiry")}</Label>
             <Input type="date" value={docExpires} required
               onChange={(e) => setDocExpires(e.target.value)} />
           </div>
           <div>
-            <Label>Fresh authorization document</Label>
+            <Label>{t("freshDocument")}</Label>
             <div className="flex items-center gap-2">
               <input ref={fileRef} type="file" accept="application/pdf,image/*" className="hidden"
                 onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
               <Button type="button" variant="outline" onClick={() => fileRef.current?.click()}>
                 <Upload className="h-3.5 w-3.5 mr-1" />
-                {file ? "Change file" : "Choose file"}
+                {file ? t("changeFile") : t("chooseFile")}
               </Button>
               {file && <span className="text-xs text-gray-600 truncate">{file.name}</span>}
             </div>
           </div>
         </div>
         <div className="px-6 py-4 border-t border-gray-100 flex justify-end gap-2">
-          <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button type="submit" disabled={busy}>{busy ? "Uploading…" : "Resubmit"}</Button>
+          <Button type="button" variant="ghost" onClick={onClose}>{tCommon("cancel")}</Button>
+          <Button type="submit" disabled={busy}>{busy ? tCommon("uploading") : t("resubmit")}</Button>
         </div>
       </form>
     </div>

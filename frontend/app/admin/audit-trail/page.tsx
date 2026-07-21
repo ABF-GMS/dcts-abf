@@ -10,14 +10,16 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { api, apiGet } from "@/lib/api"
 import type { AuditLogItem, AuditLogListResponse } from "@/types"
+import { useTranslations } from "next-intl"
 
 const PAGE_SIZE = 50
 
-function resultBadge(result: string) {
+function ResultBadge({ result }: { result: string }) {
+  const t = useTranslations("audit")
   return result === "SUCCESS" ? (
-    <Badge className="bg-emerald-100 text-emerald-800 hover:bg-emerald-100">Success</Badge>
+    <Badge className="bg-emerald-100 text-emerald-800 hover:bg-emerald-100">{t("success")}</Badge>
   ) : (
-    <Badge variant="destructive">Failure</Badge>
+    <Badge variant="destructive">{t("failure")}</Badge>
   )
 }
 
@@ -34,6 +36,9 @@ function JsonBlock({ label, value }: { label: string; value: Record<string, unkn
 }
 
 export default function AdminAuditTrailPage() {
+  const t = useTranslations("audit")
+  const tCommon = useTranslations("common")
+  const tRoles = useTranslations("roles")
   const [page, setPage] = useState(1)
   const [expanded, setExpanded] = useState<string | null>(null)
   const [searchInput, setSearchInput] = useState("")
@@ -93,59 +98,59 @@ export default function AdminAuditTrailPage() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="flex items-center gap-2 text-2xl font-bold text-gray-900">
-            <History className="h-6 w-6 text-violet-600" /> Audit Trail
+            <History className="h-6 w-6 text-violet-600" /> {t("title")}
           </h1>
-          <p className="mt-1 text-sm text-gray-500">Immutable history of business, security, and document-access activity.</p>
+          <p className="mt-1 text-sm text-gray-500">{t("description")}</p>
         </div>
         <Button variant="outline" onClick={exportCsv} disabled={exporting}>
-          <Download className="mr-2 h-4 w-4" /> {exporting ? "Exporting..." : "Export CSV"}
+          <Download className="mr-2 h-4 w-4" /> {exporting ? t("exporting") : t("exportCsv")}
         </Button>
       </div>
 
       <section className="space-y-4 border-y border-gray-200 bg-white py-4">
         <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-gray-900">Filters</h2>
+          <h2 className="text-sm font-semibold text-gray-900">{t("filters")}</h2>
           <Button variant="ghost" size="sm" onClick={clearFilters} className="text-xs text-gray-500">
-            <X className="mr-1 h-3.5 w-3.5" /> Clear all
+            <X className="mr-1 h-3.5 w-3.5" /> {t("clearAll")}
           </Button>
         </div>
         <div className="flex flex-wrap gap-3">
           <div className="relative w-64">
-            <label className="mb-1 block text-xs font-medium text-gray-600">Search activity</label>
+            <label className="mb-1 block text-xs font-medium text-gray-600">{t("searchActivity")}</label>
             <Input
-              className="h-9 pr-9" value={searchInput} placeholder="Summary, entity or request ID"
+              className="h-9 pr-9" value={searchInput} placeholder={t("searchPlaceholder")}
               onChange={(event) => setSearchInput(event.target.value)}
               onKeyDown={(event) => { if (event.key === "Enter") { setSearch(searchInput); setPage(1) } }}
             />
-            <button className="absolute bottom-2 right-2 text-gray-400" onClick={() => { setSearch(searchInput); setPage(1) }} title="Search">
+            <button className="absolute bottom-2 right-2 text-gray-400" onClick={() => { setSearch(searchInput); setPage(1) }} title={t("search")}>
               <Search className="h-4 w-4" />
             </button>
           </div>
           <div className="w-52">
-            <label className="mb-1 block text-xs font-medium text-gray-600">Actor</label>
-            <Input className="h-9" value={actor} placeholder="Name, email or node ID" onChange={(event) => { setActor(event.target.value); setPage(1) }} />
+            <label className="mb-1 block text-xs font-medium text-gray-600">{t("actor")}</label>
+            <Input className="h-9" value={actor} placeholder={t("actorPlaceholder")} onChange={(event) => { setActor(event.target.value); setPage(1) }} />
           </div>
           <div className="w-44">
-            <label className="mb-1 block text-xs font-medium text-gray-600">Role</label>
+            <label className="mb-1 block text-xs font-medium text-gray-600">{t("role")}</label>
             <select className="h-9 w-full rounded-md border border-gray-200 bg-white px-2 text-sm" value={role} onChange={(event) => { setRole(event.target.value); setPage(1) }}>
-              <option value="">All roles</option><option>ADMIN</option><option>INSPECTOR</option><option>MANUFACTURER</option>
-              <option>CF_AGENT</option><option>WHOLESALER</option><option>RETAILER</option><option>HOSPITAL</option>
+              <option value="">{t("allRoles")}</option><option value="ADMIN">{tRoles("ADMIN")}</option><option value="INSPECTOR">{tRoles("INSPECTOR")}</option><option value="MANUFACTURER">{tRoles("MANUFACTURER")}</option>
+              <option value="CF_AGENT">{tRoles("CF_AGENT")}</option><option value="WHOLESALER">{tRoles("WHOLESALER")}</option><option value="RETAILER">{tRoles("RETAILER")}</option><option value="HOSPITAL">{tRoles("HOSPITAL")}</option>
             </select>
           </div>
           <div className="w-44">
-            <label className="mb-1 block text-xs font-medium text-gray-600">Category</label>
+            <label className="mb-1 block text-xs font-medium text-gray-600">{t("category")}</label>
             <select className="h-9 w-full rounded-md border border-gray-200 bg-white px-2 text-sm" value={category} onChange={(event) => { setCategory(event.target.value); setPage(1) }}>
-              <option value="">All categories</option><option>BUSINESS</option><option>SECURITY</option><option>DOCUMENT_ACCESS</option>
+              <option value="">{t("allCategories")}</option><option value="BUSINESS">{t("business")}</option><option value="SECURITY">{t("security")}</option><option value="DOCUMENT_ACCESS">{t("documentAccess")}</option>
             </select>
           </div>
           <div className="w-36">
-            <label className="mb-1 block text-xs font-medium text-gray-600">Result</label>
+            <label className="mb-1 block text-xs font-medium text-gray-600">{t("result")}</label>
             <select className="h-9 w-full rounded-md border border-gray-200 bg-white px-2 text-sm" value={result} onChange={(event) => { setResult(event.target.value); setPage(1) }}>
-              <option value="">All results</option><option>SUCCESS</option><option>FAILURE</option>
+              <option value="">{t("allResults")}</option><option value="SUCCESS">{t("success")}</option><option value="FAILURE">{t("failure")}</option>
             </select>
           </div>
-          <div className="w-40"><label className="mb-1 block text-xs font-medium text-gray-600">From</label><Input className="h-9" type="date" value={dateFrom} onChange={(event) => { setDateFrom(event.target.value); setPage(1) }} /></div>
-          <div className="w-40"><label className="mb-1 block text-xs font-medium text-gray-600">To</label><Input className="h-9" type="date" value={dateTo} onChange={(event) => { setDateTo(event.target.value); setPage(1) }} /></div>
+          <div className="w-40"><label className="mb-1 block text-xs font-medium text-gray-600">{t("from")}</label><Input className="h-9" type="date" value={dateFrom} onChange={(event) => { setDateFrom(event.target.value); setPage(1) }} /></div>
+          <div className="w-40"><label className="mb-1 block text-xs font-medium text-gray-600">{t("to")}</label><Input className="h-9" type="date" value={dateTo} onChange={(event) => { setDateTo(event.target.value); setPage(1) }} /></div>
         </div>
       </section>
 
@@ -153,18 +158,18 @@ export default function AdminAuditTrailPage() {
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead className="border-b border-gray-200 bg-gray-50 text-xs uppercase text-gray-500">
-              <tr><th className="px-4 py-3">Time</th><th className="px-4 py-3">Actor</th><th className="px-4 py-3">Activity</th><th className="px-4 py-3">Entity</th><th className="px-4 py-3">Result</th><th className="w-12 px-4 py-3"><span className="sr-only">Details</span></th></tr>
+              <tr><th className="px-4 py-3">{t("time")}</th><th className="px-4 py-3">{t("actor")}</th><th className="px-4 py-3">{t("activity")}</th><th className="px-4 py-3">{t("entity")}</th><th className="px-4 py-3">{t("result")}</th><th className="w-12 px-4 py-3"><span className="sr-only">{t("details")}</span></th></tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
-              {isLoading && <tr><td colSpan={6} className="px-4 py-12 text-center text-gray-500">Loading audit trail...</td></tr>}
-              {!isLoading && items.length === 0 && <tr><td colSpan={6} className="px-4 py-12 text-center text-gray-500">No audit events match these filters.</td></tr>}
+              {isLoading && <tr><td colSpan={6} className="px-4 py-12 text-center text-gray-500">{t("loading")}</td></tr>}
+              {!isLoading && items.length === 0 && <tr><td colSpan={6} className="px-4 py-12 text-center text-gray-500">{t("empty")}</td></tr>}
               {items.map((item) => <AuditRow key={item.log_id} item={item} open={expanded === item.log_id} onToggle={() => setExpanded(expanded === item.log_id ? null : item.log_id)} />)}
             </tbody>
           </table>
         </div>
         <div className="flex items-center justify-between border-t border-gray-200 px-4 py-3 text-sm text-gray-600">
-          <span>{data?.total ?? 0} events</span>
-          <div className="flex items-center gap-2"><Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage(page - 1)} title="Previous page"><ChevronLeft className="h-4 w-4" /></Button><span>Page {page} of {totalPages}</span><Button variant="outline" size="sm" disabled={page >= totalPages} onClick={() => setPage(page + 1)} title="Next page"><ChevronRight className="h-4 w-4" /></Button></div>
+          <span>{t("events", { count: data?.total ?? 0 })}</span>
+          <div className="flex items-center gap-2"><Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage(page - 1)} title={tCommon("previous")}><ChevronLeft className="h-4 w-4" /></Button><span>{tCommon("pageOf", { page, total: totalPages })}</span><Button variant="outline" size="sm" disabled={page >= totalPages} onClick={() => setPage(page + 1)} title={tCommon("next")}><ChevronRight className="h-4 w-4" /></Button></div>
         </div>
       </div>
     </div>
@@ -172,18 +177,19 @@ export default function AdminAuditTrailPage() {
 }
 
 function AuditRow({ item, open, onToggle }: { item: AuditLogItem; open: boolean; onToggle: () => void }) {
+  const t = useTranslations("audit")
   return (
     <>
       <tr className="align-top hover:bg-gray-50">
         <td className="whitespace-nowrap px-4 py-3 text-xs text-gray-600">{new Date(item.logged_at).toLocaleString()}</td>
-        <td className="px-4 py-3"><p className="font-medium text-gray-900">{item.actor_name ?? item.actor_email ?? item.node_id ?? "Unauthenticated"}</p><p className="text-xs text-gray-500">{item.actor_role ?? "Unknown role"}</p></td>
-        <td className="max-w-sm px-4 py-3"><p className="font-medium text-gray-900">{item.action.replaceAll("_", " ")}</p><p className="truncate text-xs text-gray-500">{item.summary ?? item.route ?? "No summary"}</p></td>
+        <td className="px-4 py-3"><p className="font-medium text-gray-900">{item.actor_name ?? item.actor_email ?? item.node_id ?? t("unauthenticated")}</p><p className="text-xs text-gray-500">{item.actor_role ?? t("unknownRole")}</p></td>
+        <td className="max-w-sm px-4 py-3"><p className="font-medium text-gray-900">{item.action.replaceAll("_", " ")}</p><p className="truncate text-xs text-gray-500">{item.summary ?? item.route ?? t("noSummary")}</p></td>
         <td className="px-4 py-3"><p className="text-gray-800">{item.entity_type}</p><p className="max-w-56 truncate font-mono text-xs text-gray-500">{item.entity_id}</p></td>
-        <td className="px-4 py-3">{resultBadge(item.result)}</td>
-        <td className="px-4 py-3"><Button variant="ghost" size="sm" onClick={onToggle} title={open ? "Hide details" : "Show details"}>{open ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}</Button></td>
+        <td className="px-4 py-3"><ResultBadge result={item.result} /></td>
+        <td className="px-4 py-3"><Button variant="ghost" size="sm" onClick={onToggle} title={open ? t("hideDetails") : t("showDetails")}>{open ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}</Button></td>
       </tr>
       {open && (
-        <tr className="bg-gray-50"><td colSpan={6} className="px-4 py-4"><div className="grid gap-4 md:grid-cols-2"><div className="text-xs text-gray-600"><p><span className="font-semibold">Route:</span> {item.http_method} {item.route ?? "-"}</p><p><span className="font-semibold">Request ID:</span> {item.request_id ?? "-"}</p><p><span className="font-semibold">Actor email:</span> {item.actor_email ?? "-"}</p><p><span className="font-semibold">User agent:</span> {item.user_agent ?? "-"}</p></div><JsonBlock label="Metadata" value={item.event_metadata} /><JsonBlock label="Before" value={item.old_value} /><JsonBlock label="After" value={item.new_value} /></div></td></tr>
+        <tr className="bg-gray-50"><td colSpan={6} className="px-4 py-4"><div className="grid gap-4 md:grid-cols-2"><div className="text-xs text-gray-600"><p><span className="font-semibold">{t("route")}</span> {item.http_method} {item.route ?? "-"}</p><p><span className="font-semibold">{t("requestId")}</span> {item.request_id ?? "-"}</p><p><span className="font-semibold">{t("actorEmail")}</span> {item.actor_email ?? "-"}</p><p><span className="font-semibold">{t("userAgent")}</span> {item.user_agent ?? "-"}</p></div><JsonBlock label={t("metadata")} value={item.event_metadata} /><JsonBlock label={t("before")} value={item.old_value} /><JsonBlock label={t("after")} value={item.new_value} /></div></td></tr>
       )}
     </>
   )
