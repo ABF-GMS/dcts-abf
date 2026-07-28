@@ -1,8 +1,8 @@
 """Schemas for the per-MFR molecule-approval + SKU workflow (Phase 3.1).
 
-Parent: ManufacturerMoleculeApproval — one per (mfr, drug). Carries the
+Parent: ManufacturerMoleculeApproval â€” one per (mfr, drug). Carries the
         XLN ID, doc, expiry, status, and review trail.
-Child:  ManufacturerSku — (dosage, strength) variants under one approval.
+Child:  ManufacturerSku â€” (dosage, strength) variants under one approval.
         MFR adds/removes freely; no per-SKU inspector review.
 """
 from datetime import date, datetime
@@ -16,22 +16,22 @@ from models.enums import (
 )
 
 
-# ── Parent: molecule approval ───────────────────────────────────────────────
+# â”€â”€ Parent: molecule approval â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 class MoleculeApprovalCreateRequest(BaseModel):
     """Manufacturer registers a new molecule approval.
 
-    XLN ID is no longer collected. Document expiry is optional.
+    XLN ID is no longer collected. Document expiry is required.
     """
     drug_code: str = Field(min_length=1, max_length=20)
     doc_s3_key: str = Field(min_length=1, max_length=500)
-    doc_expires_at: date | None = None
+    doc_expires_at: date
 
 
 class MoleculeApprovalReuploadRequest(BaseModel):
     """Re-upload doc after rejection / expiry. Always returns to PENDING."""
     doc_s3_key: str = Field(min_length=1, max_length=500)
-    doc_expires_at: date | None = None
+    doc_expires_at: date
 
 
 class MoleculeApprovalReviewRequest(BaseModel):
@@ -59,7 +59,7 @@ class MoleculeApprovalResponse(BaseModel):
 
     xln_id: str | None = None
     doc_s3_key: str
-    doc_expires_at: date | None = None
+    doc_expires_at: date
 
     status: MfrFormulationStatusEnum
 
@@ -78,7 +78,7 @@ class MoleculeApprovalListResponse(BaseModel):
     total: int
 
 
-# ── Child: SKU ───────────────────────────────────────────────────────────────
+# â”€â”€ Child: SKU â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 class SkuCreateRequest(BaseModel):
     """Append a (dosage, strength) variant under one of the MFR's ACTIVE
@@ -95,7 +95,7 @@ class SkuCreateRequest(BaseModel):
         return value
 
 
-# ── Dropdown helper for the batch creation form ──────────────────────────────
+# â”€â”€ Dropdown helper for the batch creation form â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 class ActiveSkuOption(BaseModel):
     """Flat row used to populate the batch form. One per ACTIVE-approval SKU."""

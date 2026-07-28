@@ -423,7 +423,7 @@ async def admin_transactions(
     district: str | None = Query(default=None, description="Match txns where sender OR receiver is in this district."),
     firm_node_id: str | None = Query(default=None, description="Match txns where this firm is sender OR receiver."),
     txn_type: TxnTypeEnum | None = Query(default=None),
-    status_filter: TxnStatusEnum | None = Query(default=None, alias="status"),
+    status_filter: list[TxnStatusEnum] | None = Query(default=None, alias="status"),
     date_from: date | None = Query(default=None, alias="from"),
     date_to: date | None = Query(default=None, alias="to"),
     page: int = Query(default=1, ge=1),
@@ -458,8 +458,8 @@ async def admin_transactions(
         ))
     if txn_type is not None:
         filters.append(TransactionLog.txn_type == txn_type)
-    if status_filter is not None:
-        filters.append(TransactionLog.status == status_filter)
+    if status_filter:
+        filters.append(TransactionLog.status.in_(status_filter))
     if date_from:
         filters.append(TransactionLog.logged_at >= datetime.combine(date_from, datetime.min.time(), tzinfo=UTC))
     if date_to:

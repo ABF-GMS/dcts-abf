@@ -1,18 +1,35 @@
 "use client"
 
 import { useMemo, useState } from "react"
+import Link from "next/link"
 import { useQuery } from "@tanstack/react-query"
 import {
   ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid,
 } from "recharts"
-import { Activity, Download, LineChart as LineChartIcon, Network } from "lucide-react"
+import { Activity, AlertTriangle, Download, LineChart as LineChartIcon, Network, PackageSearch, Search } from "lucide-react"
 import { apiGet } from "@/lib/api"
 import { AdminMonitoringTabs } from "@/components/PortalSectionTabs"
+import { ExpiryStockSection } from "@/components/ExpiryStockSection"
 import { useTranslations } from "next-intl"
 import type {
   Formulation, FormulationListResponse,
-  FlowResponse, ScheduleClass, TrendMetric, TrendResponse,
+  AdminTransactionsResponse, FlowResponse, ScheduleClass, TrendMetric, TrendResponse,
 } from "@/types"
+
+type BatchTraceItem = {
+  txn_id: string
+  txn_type: string
+  status: string
+  qty: number
+  logged_at: string
+  drug_generic_name: string
+  batch_no: string
+  vehicle_no: string | null
+  logistics_partner: string | null
+  logistics_phone: string | null
+  from_trade_name: string
+  to_trade_name: string
+}
 
 type SinceFilter = 30 | 90 | 180 | 365
 type SchedFilter = "all" | ScheduleClass
@@ -40,6 +57,20 @@ export default function AdminInsightsPage() {
   const [destDistrict, setDestDistrict] = useState<string>("")
   const [sched, setSched] = useState<SchedFilter>("all")
   const [since, setSince] = useState<SinceFilter>(90)
+  const [batchNo, setBatchNo] = useState("")
+  const [traceBatchNo, setTraceBatchNo] = useState("")
+
+  const { data: batchTrace, isFetching: traceLoading } = useQuery<{ items: BatchTraceItem[]; total: number }>({
+    queryKey: ["admin", "batch-trace", traceBatchNo],
+    queryFn: () => apiGet(`/v1/admin/batches/${encodeURIComponent(traceBatchNo)}/trace`),
+    enabled: Boolean(traceBatchNo),
+  })
+
+  const { data: suspicious } = useQuery<AdminTransactionsResponse>({
+    queryKey: ["admin", "insights", "suspicious-movements"],
+    queryFn: () => apiGet("/v1/admin/transactions?status=REJECTED&status=CANCELLED&page_size=10"),
+    refetchInterval: 60_000,
+  })
 
   const { data: formulations } = useQuery<FormulationListResponse>({
     queryKey: ["formulations"],
@@ -136,6 +167,42 @@ export default function AdminInsightsPage() {
           {t("description")}
         </p>
       </header>
+
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+        <section id="suspicious-movements" className="border border-amber-200 bg-amber-50/40 p-4">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="flex items-center gap-2 text-sm font-semibold text-gray-900"><AlertTriangle className="h-4 w-4 text-amber-700" /> {t("suspiciousMovements")}</h2>
+              <p className="mt-1 text-xs text-gray-600">{t("suspiciousDescription")}</p>
+            </div>
+            <Link href="/admin/transactions?status=REJECTED&status=CANCELLED" className="shrink-0 text-xs font-medium text-violet-700 hover:underline">{t("openTransactions")}</Link>
+          </div>
+          <div className="mt-3 space-y-2">
+            {(suspicious?.items ?? []).slice(0, 4).map((item) => (
+              <Link key={item.txn_id} href={`/admin/transactions?search=${encodeURIComponent(item.txn_id)}`} className="block border border-amber-100 bg-white px-3 py-2 text-xs hover:bg-amber-50">
+                <span className="font-medium text-gray-900">{item.batch_no ?? item.txn_id}</span><span className="mx-1 text-gray-400">-</span><span className="text-gray-600">{item.from_trade_name} to {item.to_trade_name}</span><span className="float-right font-medium text-amber-800">{item.status}</span>
+              </Link>
+            ))}
+            {suspicious && suspicious.items.length === 0 && <p className="py-4 text-center text-xs text-emerald-700">{t("noSuspiciousMovements")}</p>}
+          </div>
+        </section>
+
+        <section className="border border-gray-200 bg-white p-4">
+          <div className="flex items-center gap-2"><Search className="h-4 w-4 text-violet-700" /><h2 className="text-sm font-semibold text-gray-900">{t("batchTrace")}</h2></div>
+          <p className="mt-1 text-xs text-gray-500">{t("batchTraceDescription")}</p>
+          <form className="mt-3 flex gap-2" onSubmit={(event) => { event.preventDefault(); setTraceBatchNo(batchNo.trim()) }}>
+            <input value={batchNo} onChange={(event) => setBatchNo(event.target.value)} placeholder={t("batchNumber")} className="min-w-0 flex-1 border border-gray-200 px-3 py-2 text-sm" />
+            <button type="submit" className="bg-slate-900 px-3 py-2 text-xs font-medium text-white disabled:opacity-50" disabled={!batchNo.trim()}>{t("trace")}</button>
+          </form>
+          {traceLoading && <p className="mt-3 text-xs text-gray-500">{t("loading")}</p>}
+          {batchTrace && <div className="mt-3 max-h-44 space-y-2 overflow-y-auto">{batchTrace.items.map((item) => <div key={item.txn_id} className="border-l-2 border-violet-300 pl-3 text-xs"><p className="font-medium text-gray-900">{item.from_trade_name} to {item.to_trade_name} - {item.qty.toLocaleString("en-IN")} {t("units")}</p><p className="text-gray-500">{new Date(item.logged_at).toLocaleString()} - {item.status}</p>{(item.vehicle_no || item.logistics_partner) && <p className="text-gray-500">{item.logistics_partner ?? "-"} / {item.vehicle_no ?? "-"}{item.logistics_phone ? ` / ${item.logistics_phone}` : ""}</p>}</div>)}{batchTrace.items.length === 0 && <p className="text-xs text-gray-500">{t("noBatchTrace")}</p>}</div>}
+        </section>
+      </div>
+
+      <section id="expiry-and-excess" className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="flex items-center gap-2 text-sm font-semibold text-gray-900"><PackageSearch className="h-4 w-4 text-red-600" /> {t("stockSignals")}</h2><p className="mt-0.5 text-xs text-gray-500">{t("stockSignalsDescription")}</p></div><Link href="/admin/stocks/alerts" className="text-xs font-medium text-violet-700 hover:underline">{t("openExcessStock")}</Link></div>
+        <ExpiryStockSection scope="admin" />
+      </section>
 
       {/* ── Filters ────────────────────────────────────────────────────── */}
       <div className="bg-white rounded-xl border border-gray-200 p-4 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3">

@@ -325,7 +325,7 @@ async def test_outward_dispatch_decrements_sender_only(
     assert refreshed_batch.qty_released == 120
 
 
-async def test_expired_manufacturer_license_allows_existing_stock_dispatch(
+async def test_expired_manufacturer_license_blocks_existing_stock_dispatch(
     db, manufacturer, cf_agent, seed_drug, fake_request, cleanup_db
 ):
     svc = InventoryService(db)
@@ -335,25 +335,25 @@ async def test_expired_manufacturer_license_allows_existing_stock_dispatch(
     db.add(manufacturer)
     await db.commit()
 
-    txn = await svc.dispatch_outward(
-        manufacturer,
-        _dispatch_payload(
-            to_ufid=cf_agent.ufid,
-            batch_id=batch.batch_id,
-            num_packs=10,
-            invoice_no="INV-LIC-EXPIRED",
-            invoice_date=date.today(),
-            vehicle_no="PB10AB1234",
-            logistics_partner="Test Logistics",
-            logistics_phone="9810000000",
-            invoice_doc_s3_key="s3://demo-dcts/invoice.pdf",
-        ),
-        fake_request,
-    )
+    with pytest.raises(HTTPException) as exc:
+        await svc.dispatch_outward(
+            manufacturer,
+            _dispatch_payload(
+                to_ufid=cf_agent.ufid,
+                batch_id=batch.batch_id,
+                num_packs=10,
+                invoice_no="INV-LIC-EXPIRED",
+                invoice_date=date.today(),
+                vehicle_no="PB10AB1234",
+                logistics_partner="Test Logistics",
+                logistics_phone="9810000000",
+                invoice_doc_s3_key="s3://demo-dcts/invoice.pdf",
+            ),
+            fake_request,
+        )
 
-    assert txn.status == TxnStatusEnum.INITIATED
-    assert await _stock(db, manufacturer.node_id, batch.batch_id) == 90
-
+    assert exc.value.detail["code"] == "LICENSE_EXPIRED"
+    assert await _stock(db, manufacturer.node_id, batch.batch_id) == 100
 
 async def test_outward_oversell_rejected(
     db, manufacturer, cf_agent, seed_drug, fake_request, cleanup_db

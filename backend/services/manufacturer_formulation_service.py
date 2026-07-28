@@ -9,7 +9,7 @@ Reviewer (inspector + admin), district-scoped:
   * reviewer_list / reviewer_approve / reviewer_reject
   * reviewer_suspend / reviewer_reinstate
 
-Cron: sweep_expired_approvals — flips ACTIVE → EXPIRED. When a parent
+Cron: sweep_expired_approvals â€” flips ACTIVE â†’ EXPIRED. When a parent
 approval is not ACTIVE, the SKUs under it are unusable for both batch
 creation and outward dispatch (enforced by the inventory service).
 """
@@ -60,7 +60,7 @@ def format_label(
     return f"{generic_name} {s} {strength_unit} {dosage_form}"
 
 
-# ── Hydration helpers ───────────────────────────────────────────────────────
+# â”€â”€ Hydration helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def _hydrate_approval(
     row: ManufacturerMoleculeApproval,
@@ -102,7 +102,7 @@ async def _load_approval_full(
     return res  # type: ignore[return-value]
 
 
-# ── MFR (firm-side) ─────────────────────────────────────────────────────────
+# â”€â”€ MFR (firm-side) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 async def approval_list(
     db: AsyncSession, mfr: NodeRegistry,
@@ -135,7 +135,7 @@ async def approval_create(
     if drug is None:
         raise LookupError(f"Unknown drug_code: {payload.drug_code}")
 
-    if payload.doc_expires_at and payload.doc_expires_at <= date.today():
+    if payload.doc_expires_at <= date.today():
         raise ValueError("Document expiry must be in the future.")
 
     row = ManufacturerMoleculeApproval(
@@ -163,8 +163,8 @@ async def approval_create(
         await notify(
             db, node_id=reviewer_id,
             kind=NotificationKindEnum.FIRM_REGISTERED,  # reuse existing kind
-            title=f"New molecule approval submitted · {mfr.trade_name}",
-            body=f"{drug.generic_name} — awaiting review.",
+            title=f"New molecule approval submitted Â· {mfr.trade_name}",
+            body=f"{drug.generic_name} â€” awaiting review.",
             link="/admin/molecule-approvals?status=PENDING",
         )
 
@@ -197,7 +197,7 @@ async def approval_reupload(
             f"Only REJECTED or EXPIRED approvals can be re-uploaded "
             f"(current status: {row.status.value})."
         )
-    if payload.doc_expires_at and payload.doc_expires_at <= date.today():
+    if payload.doc_expires_at <= date.today():
         raise ValueError("Document expiry must be in the future.")
 
     row.doc_s3_key = payload.doc_s3_key
@@ -222,8 +222,8 @@ async def approval_reupload(
         await notify(
             db, node_id=reviewer_id,
             kind=NotificationKindEnum.FIRM_REGISTERED,
-            title=f"Molecule approval re-submitted · {mfr.trade_name}",
-            body=f"{drug.generic_name} — please re-review.",
+            title=f"Molecule approval re-submitted Â· {mfr.trade_name}",
+            body=f"{drug.generic_name} â€” please re-review.",
             link="/admin/molecule-approvals?status=PENDING",
         )
 
@@ -249,7 +249,7 @@ async def approval_withdraw(
     await db.flush()
 
 
-# ── SKU management (MFR self-service) ───────────────────────────────────────
+# â”€â”€ SKU management (MFR self-service) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 async def sku_add(
     db: AsyncSession,
@@ -300,7 +300,7 @@ async def sku_remove(
     if approval is None or approval.mfr_node_id != mfr.node_id:
         raise PermissionError("Not your SKU.")
 
-    # Refuse if any batches reference this SKU — protect history.
+    # Refuse if any batches reference this SKU â€” protect history.
     from models.batch_registry import BatchRegistry
     from sqlalchemy import func
     n = (await db.execute(
@@ -309,7 +309,7 @@ async def sku_remove(
     )).scalar_one()
     if n > 0:
         raise ValueError(
-            f"Cannot remove this SKU — {n} batch(es) reference it. "
+            f"Cannot remove this SKU â€” {n} batch(es) reference it. "
             "Destroy or write off the batches first."
         )
 
@@ -317,7 +317,7 @@ async def sku_remove(
     await db.flush()
 
 
-# ── Active SKU dropdown (batch form) ────────────────────────────────────────
+# â”€â”€ Active SKU dropdown (batch form) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 async def active_sku_options_for_mfr(
     db: AsyncSession, mfr: NodeRegistry,
@@ -353,7 +353,7 @@ async def active_sku_options_for_mfr(
     return ActiveSkusResponse(items=items, total=len(items))
 
 
-# ── Reviewer (inspector + admin) ────────────────────────────────────────────
+# â”€â”€ Reviewer (inspector + admin) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 async def _reviewer_can_see(
     db: AsyncSession, reviewer: NodeRegistry, mfr_district_id: str
@@ -411,7 +411,7 @@ async def reviewer_approve(
         raise ValueError(
             f"Only PENDING approvals can be approved (current: {row.status.value})."
         )
-    if row.doc_expires_at and row.doc_expires_at <= date.today():
+    if row.doc_expires_at <= date.today():
         raise ValueError("Document is already expired; ask the MFR to re-upload first.")
 
     row.status = MfrFormulationStatusEnum.ACTIVE
@@ -519,7 +519,7 @@ async def reviewer_reinstate(
         raise PermissionError("Out of district scope.")
     if row.status != MfrFormulationStatusEnum.SUSPENDED:
         raise ValueError("Only SUSPENDED approvals can be reinstated.")
-    if row.doc_expires_at and row.doc_expires_at <= date.today():
+    if row.doc_expires_at <= date.today():
         raise ValueError("Document has expired; require a re-upload first.")
 
     row.status = MfrFormulationStatusEnum.ACTIVE
@@ -537,10 +537,10 @@ async def reviewer_reinstate(
                              schedule_class=drug.schedule_class)
 
 
-# ── Nightly cron ────────────────────────────────────────────────────────────
+# â”€â”€ Nightly cron â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 async def sweep_expired_approvals(db: AsyncSession) -> int:
-    """Flip ACTIVE → EXPIRED for any molecule approval whose doc expired.
+    """Flip ACTIVE â†’ EXPIRED for any molecule approval whose doc expired.
 
     Returns the number transitioned. While in EXPIRED, the parent's SKUs are
     blocked from both batch creation and outward dispatch (enforced in the
@@ -576,7 +576,7 @@ async def sweep_expired_approvals(db: AsyncSession) -> int:
     return len(rows)
 
 
-# ── Dispatch gate helper ────────────────────────────────────────────────────
+# â”€â”€ Dispatch gate helper â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 async def assert_sku_dispatchable(
     db: AsyncSession, mfr_sku_id: str,
@@ -591,7 +591,7 @@ async def assert_sku_dispatchable(
         raise LookupError(f"Unknown SKU: {mfr_sku_id}")
     approval = await db.get(ManufacturerMoleculeApproval, sku.approval_id)
     if approval is None:
-        raise LookupError("Parent approval missing — data inconsistency.")
+        raise LookupError("Parent approval missing â€” data inconsistency.")
     if approval.status != MfrFormulationStatusEnum.ACTIVE:
         raise ValueError(
             f"Molecule approval is {approval.status.value}. "

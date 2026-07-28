@@ -975,19 +975,13 @@ export default function AdminDashboardPage() {
                 icon={AlertTriangle}
                 label={t("anomalies")}
                 count={data?.alerts.anomalies_24h ?? 0}
-                href="/admin?recent_status=ANOMALIES&recent_since=1#recent-txns"
+                href="/admin/insights?tab=suspicious-movements"
                 tone="warn"
                 sub={t("rejectedCancelledTransactions")}
               />
             </>
           )}
         </div>
-      </div>
-
-      {/* ── Recent transactions + Firms ──────────────────────────────────── */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <RecentTransactionsWidget initialStatus={initialRecentStatus} initialSince={initialRecentSince} />
-        <FirmListWidget />
       </div>
 
     </div>

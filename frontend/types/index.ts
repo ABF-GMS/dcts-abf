@@ -101,6 +101,7 @@ export interface FirmListItem {
   cin: string | null
   address: string
   district: string
+  district_id: string
   state: string
   pincode: string
   police_station: string | null
@@ -143,7 +144,7 @@ export interface Formulation {
   updated_at: string
 }
 
-// ── Wholesaler / Retailer per-drug authorizations ──────────────────────────
+// â”€â”€ Wholesaler / Retailer per-drug authorizations â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 export interface DrugAuthorization {
   authorization_id: string
   node_id: string
@@ -190,7 +191,7 @@ export interface AuthTokens {
   expires_in: number
 }
 
-// ─── Inventory ─────────────────────────────────────────────────────────────
+// â”€â”€â”€ Inventory â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 export type TxnType = "SALE" | "TRANSFER" | "RETURN" | "ADJUSTMENT"
 export type TxnStatus = "INITIATED" | "CONFIRMED" | "REJECTED" | "CANCELLED"
@@ -351,18 +352,18 @@ export interface FirmLookupSummary {
   state: string
 }
 
-// ─── Stock destruction ──────────────────────────────────────────────────────
+// â”€â”€â”€ Stock destruction â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 export type DestructionStatus =
   | "PENDING"      // Awaiting Phase 1 inspector decision
-  | "APPROVED"     // Phase 1 approved — manufacturer must upload cert
-  | "REJECTED"     // Phase 1 rejected — terminal
-  | "CANCELLED"    // Manufacturer cancelled while PENDING — terminal
-  | "DOC_PENDING"  // Cert uploaded — awaiting Phase 2 inspector decision
-  | "COMPLETED"    // Phase 2 approved — stock written off
-  | "DOC_REJECTED" // Phase 2 rejected — manufacturer re-uploads
+  | "APPROVED"     // Phase 1 approved â€” manufacturer must upload cert
+  | "REJECTED"     // Phase 1 rejected â€” terminal
+  | "CANCELLED"    // Manufacturer cancelled while PENDING â€” terminal
+  | "DOC_PENDING"  // Cert uploaded â€” awaiting Phase 2 inspector decision
+  | "COMPLETED"    // Phase 2 approved â€” stock written off
+  | "DOC_REJECTED" // Phase 2 rejected â€” manufacturer re-uploads
 
-// ─── Geography master ──────────────────────────────────────────────────────
+// â”€â”€â”€ Geography master â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 export interface GeographyDistrict {
   district_id: string
@@ -377,7 +378,7 @@ export interface DistrictListResponse {
   total: number
 }
 
-// ─── Admin inspector accounts ──────────────────────────────────────────────
+// â”€â”€â”€ Admin inspector accounts â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 export interface InspectorDistrictBrief {
   district_id: string
@@ -408,7 +409,7 @@ export interface AdminInspectorDistrictsResponse {
   districts: InspectorDistrictBrief[]
 }
 
-// ─── C&F ↔ Wholesaler partnership links ────────────────────────────────────
+// â”€â”€â”€ C&F â†” Wholesaler partnership links â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 export type CfWholesalerLinkStatus = "PENDING" | "APPROVED" | "REJECTED"
 
@@ -455,7 +456,7 @@ export interface AdminCreateInspectorResponse {
   initial_password: string
 }
 
-// ─── Manufacturer formulations (Phase 3) ────────────────────────────────────
+// â”€â”€â”€ Manufacturer formulations (Phase 3) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 export type DosageForm = string
 
@@ -494,7 +495,7 @@ export interface MoleculeApproval {
   schedule_class: ScheduleClass | null
   xln_id: string | null
   doc_s3_key: string
-  doc_expires_at: string | null
+  doc_expires_at: string
   status: MfrFormulationStatus
   reviewed_by: string | null
   reviewed_at: string | null
@@ -511,12 +512,12 @@ export interface MoleculeApprovalListResponse {
 export interface MoleculeApprovalCreateRequest {
   drug_code: string
   doc_s3_key: string
-  doc_expires_at?: string
+  doc_expires_at: string
 }
 
 export interface MoleculeApprovalReuploadRequest {
   doc_s3_key: string
-  doc_expires_at?: string
+  doc_expires_at: string
 }
 
 export interface SkuCreateRequest {
@@ -542,7 +543,7 @@ export interface ActiveSkusResponse {
   total: number
 }
 
-// ─── Notifications ──────────────────────────────────────────────────────────
+// â”€â”€â”€ Notifications â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 export type NotificationKind =
   | "TXN_RECEIVED"
@@ -575,7 +576,7 @@ export interface NotificationListResponse {
   unread: number
 }
 
-// ─── Firm dashboard / summary ──────────────────────────────────────────────
+// â”€â”€â”€ Firm dashboard / summary â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 export interface FirmDashboardStockByDrug {
   drug_code: string
@@ -656,7 +657,7 @@ export interface FirmSummary {
   }
 }
 
-// ─── License renewal ───────────────────────────────────────────────────────
+// â”€â”€â”€ License renewal â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 export type LicenseRenewalStatus = "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED"
 
@@ -685,7 +686,7 @@ export interface LicenseRenewalListResponse {
   total: number
 }
 
-// ─── Admin dashboard ────────────────────────────────────────────────────────
+// â”€â”€â”€ Admin dashboard â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 export interface AdminOnboardingStat {
   approved: number
@@ -808,7 +809,7 @@ export interface AdminDashboard {
   pulse: AdminPulse
 }
 
-// ─── Admin search ──────────────────────────────────────────────────────────
+// â”€â”€â”€ Admin search â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 export interface SearchFirmHit {
   node_id: string
@@ -872,7 +873,7 @@ export interface DestructionRequest {
   phase2_review_notes: string | null
 }
 
-// ─── Admin · stocks & insights (Wave 7) ─────────────────────────────────────
+// â”€â”€â”€ Admin Â· stocks & insights (Wave 7) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 export interface EntityHolding {
   node_id: string

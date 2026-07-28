@@ -1,13 +1,13 @@
-"""Per-manufacturer molecule approval — Phase 3.1.
+"""Per-manufacturer molecule approval â€” Phase 3.1.
 
 A manufacturer registers one regulatory approval **per molecule**, carrying
 an XLN ID, the proof document, and its expiry. Specific dosage/strength
 variants (SKUs) live in `manufacturer_sku` and are appended freely under
-an ACTIVE approval — no per-SKU inspector review.
+an ACTIVE approval â€” no per-SKU inspector review.
 
 Lifecycle (`MfrFormulationStatusEnum`, reused):
-  PENDING → ACTIVE → EXPIRED / SUSPENDED
-                 ↘ REJECTED
+  PENDING â†’ ACTIVE â†’ EXPIRED / SUSPENDED
+                 â†˜ REJECTED
 
 When the approval is in any non-ACTIVE state, the MFR cannot:
   - register new batches against any of its SKUs
@@ -61,13 +61,12 @@ class ManufacturerMoleculeApproval(Base, TimestampMixin):
         index=True,
     )
 
-    # Legacy XLN-issued regulatory identifier. No longer collected — retained
+    # Legacy XLN-issued regulatory identifier. No longer collected â€” retained
     # nullable so historical rows keep their value. New approvals leave it NULL.
     xln_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
 
     doc_s3_key: Mapped[str] = mapped_column(Text, nullable=False)
-    # Optional — approvals may be registered without a stated document expiry.
-    doc_expires_at: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    doc_expires_at: Mapped[date] = mapped_column(Date, nullable=False)
 
     status: Mapped[MfrFormulationStatusEnum] = mapped_column(
         SAEnum(MfrFormulationStatusEnum, name="mfr_formulation_status_enum"),
@@ -87,7 +86,7 @@ class ManufacturerMoleculeApproval(Base, TimestampMixin):
     )
     review_notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
-    # ── Relationships ────────────────────────────────────────────────────────
+    # â”€â”€ Relationships â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     manufacturer: Mapped["NodeRegistry"] = relationship(  # noqa: F821
         "NodeRegistry",
         foreign_keys=[mfr_node_id],

@@ -134,16 +134,19 @@ def _can_return(from_type: NodeTypeEnum, to_type: NodeTypeEnum) -> bool:
     return from_type in SUPPLY_EDGES.get(to_type, set())
 
 
-# ── License-based stock addition guard ─────────────────────────────────────
-# A firm may continue moving existing stock after its drug license expires.
-# Fresh stock addition is blocked immediately after license_validity.
+# ── Licence-validity guards ─────────────────────────────────────────────────
 def _assert_license_allows_stock_addition(node: NodeRegistry) -> None:
-    """Block adding fresh stock once the firm's drug license has expired."""
+    """Block adding fresh stock once the firm's drug licence has expired."""
+    _assert_license_allows_trading(node, action="adding new stock")
+
+
+def _assert_license_allows_trading(node: NodeRegistry, *, action: str = "trading") -> None:
+    """Block stock movements while the firm's drug licence is expired."""
     if node.license_validity is not None and node.license_validity < date.today():
         raise _bad(
             "LICENSE_EXPIRED",
             f"Your drug license expired on {node.license_validity:%d %b %Y}. "
-            "Renew your license before adding new stock.",
+            f"Renew your license before {action}.",
             http=status.HTTP_403_FORBIDDEN,
         )
 
@@ -330,6 +333,7 @@ class InventoryService:
         goods onward leaves qty_released untouched — the units were already
         counted as released when they first left the manufacturer.
         """
+        _assert_license_allows_trading(sender, action="dispatching stock")
         receiver = await self._lookup_node_by_ufid(payload.to_ufid)
         if not _can_dispatch(sender.node_type, receiver.node_type):
             raise _bad(
@@ -338,6 +342,8 @@ class InventoryService:
                 f"{receiver.node_type.value}",
                 field="to_ufid",
             )
+        _assert_license_allows_trading(receiver, action="receiving stock")
+
         if receiver.status != NodeStatusEnum.APPROVED:
             raise _bad("FIRM_NOT_APPROVED",
                        "Destination firm is not approved", field="to_ufid",
@@ -471,6 +477,8 @@ class InventoryService:
             raise _bad("ROLE_FORBIDDEN",
                        "Only retailers can sell to customers",
                        http=status.HTTP_403_FORBIDDEN)
+        _assert_license_allows_trading(seller, action="selling stock")
+
         if seller.status != NodeStatusEnum.APPROVED:
             raise _bad("FIRM_NOT_APPROVED",
                        "Your firm is not approved to trade",
@@ -660,6 +668,7 @@ class InventoryService:
         A return that lands at a reseller (e.g. Wholesaler → C&F) leaves
         qty_released untouched — the goods are still in the market.
         """
+        _assert_license_allows_trading(sender, action="returning stock")
         receiver = await self._lookup_node_by_ufid(payload.to_ufid)
         if not _can_return(sender.node_type, receiver.node_type):
             raise _bad(
@@ -668,6 +677,8 @@ class InventoryService:
                 f"{receiver.node_type.value}",
                 field="to_ufid",
             )
+        _assert_license_allows_trading(receiver, action="receiving returned stock")
+
         if receiver.status != NodeStatusEnum.APPROVED:
             raise _bad("FIRM_NOT_APPROVED",
                        "Destination firm is not approved",
@@ -727,6 +738,7 @@ class InventoryService:
 
     async def accept(self, txn_id: str, actor: NodeRegistry,
                      payload: AcceptRequest, request: Request) -> TransactionResponse:
+        _assert_license_allows_trading(actor, action="accepting stock")
         return await self._acknowledge(
             txn_id=txn_id, actor=actor,
             new_status=TxnStatusEnum.CONFIRMED,

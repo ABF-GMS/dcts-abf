@@ -51,6 +51,8 @@ import { INDIAN_STATES, DEFAULT_STATE } from "@/lib/states";
 import type {
   FirmListItem,
   AdminNodeListResponse,
+  DistrictListResponse,
+  GeographyDistrict,
   NodeStatus,
   NodeType,
 } from "@/types";
@@ -200,6 +202,7 @@ function EditDrawer({
     gstin: firm.gstin,
     address: firm.address,
     district: firm.district,
+    district_id: firm.district_id,
     state: firm.state ?? DEFAULT_STATE,
     pincode: firm.pincode,
     police_station: firm.police_station ?? "",
@@ -214,6 +217,14 @@ function EditDrawer({
     // document changes, or the ReviewDrawer to view the current doc.
     cin_doc_s3_key: firm.cin_doc_s3_key ?? "",
   });
+  const districtsQ = useQuery<DistrictListResponse>({
+    queryKey: ["geo", "districts", form.state],
+    queryFn: () =>
+      apiGet<DistrictListResponse>(
+        `/v1/geography/districts?state=${encodeURIComponent(form.state)}`,
+      ),
+  });
+  const districts: GeographyDistrict[] = districtsQ.data?.items ?? [];
   const [saving, setSaving] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
 
@@ -326,7 +337,35 @@ function EditDrawer({
           <Field label="GSTIN" k="gstin" disabled />
           <Field label={t("address")} k="address" />
           <div className="grid grid-cols-2 gap-3">
-            <Field label={t("district")} k="district" />
+            <div>
+              <label className="block text-xs font-medium text-gray-600 mb-1">
+                {t("district")}
+              </label>
+              <select
+                className="w-full border border-gray-200 rounded-md px-3 py-2 text-sm"
+                value={form.district_id}
+                onChange={(e) => {
+                  const district = districts.find(
+                    (item) => item.district_id === e.target.value,
+                  );
+                  setForm((current) => ({
+                    ...current,
+                    district_id: e.target.value,
+                    district: district?.name ?? current.district,
+                  }));
+                }}
+                disabled={districtsQ.isLoading}
+              >
+                <option value={form.district_id}>{form.district}</option>
+                {districts
+                  .filter((item) => item.district_id !== form.district_id)
+                  .map((item) => (
+                    <option key={item.district_id} value={item.district_id}>
+                      {item.name}
+                    </option>
+                  ))}
+              </select>
+            </div>
             <div>
               <label className="block text-xs font-medium text-gray-600 mb-1">
                 {t("state")}

@@ -160,7 +160,7 @@ export default function MoleculeApprovalsPage() {
                     <td className="px-4 py-3 text-gray-600">
                       {row.doc_expires_at
                         ? new Date(row.doc_expires_at).toLocaleDateString("en-IN")
-                        : "—"}
+                        : "â€”"}
                     </td>
                     <td className="px-4 py-3 text-gray-600">{row.skus.length}</td>
                     <td className="px-4 py-3">
@@ -169,7 +169,7 @@ export default function MoleculeApprovalsPage() {
                     <td className="px-4 py-3 text-xs text-gray-500">
                       {row.reviewed_at
                         ? new Date(row.reviewed_at).toLocaleDateString("en-IN")
-                        : "—"}
+                        : "â€”"}
                       {row.review_notes && (
                         <div className="text-amber-700 mt-0.5">&ldquo;{row.review_notes}&rdquo;</div>
                       )}
@@ -267,7 +267,7 @@ function SkuList({
       {skus.map((sku) => (
         <div key={sku.sku_id} className="flex items-center justify-between text-sm">
           <span className="text-gray-700">
-            {sku.dosage_form} · {sku.strength_value} {sku.strength_unit}
+            {sku.dosage_form} Â· {sku.strength_value} {sku.strength_unit}
           </span>
           {canEdit && (
             <Button
@@ -303,6 +303,7 @@ function CreateModal({
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!file) return toast.error(t("pickApprovalDocument"))
+    if (!docExpires) return toast.error(t("pickDocumentExpiry"))
     if (busy) return
     setBusy(true)
     try {
@@ -310,7 +311,7 @@ function CreateModal({
       const body: MoleculeApprovalCreateRequest = {
         drug_code: drugCode,
         doc_s3_key: s3Key,
-        ...(docExpires ? { doc_expires_at: docExpires } : {}),
+        doc_expires_at: docExpires,
       }
       await apiPost("/v1/firms/me/molecule-approvals", body)
       toast.success(t("submittedForReview"))
@@ -351,9 +352,9 @@ function CreateModal({
             </select>
           </div>
           <div>
-            <Label>{t("documentExpiryOptional")}</Label>
+            <Label>{t("documentExpiryRequired")}</Label>
             <Input
-              type="date" value={docExpires}
+              type="date" required value={docExpires}
               onChange={(e) => setDocExpires(e.target.value)}
             />
           </div>
@@ -400,13 +401,14 @@ function ReuploadModal({
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!file) return toast.error(t("pickFreshDocument"))
+    if (!docExpires) return toast.error(t("pickDocumentExpiry"))
     if (busy) return
     setBusy(true)
     try {
       const s3Key = await uploadApprovalDoc(file)
       const body: MoleculeApprovalReuploadRequest = {
         doc_s3_key: s3Key,
-        ...(docExpires ? { doc_expires_at: docExpires } : {}),
+        doc_expires_at: docExpires,
       }
       await apiPatch(`/v1/firms/me/molecule-approvals/${row.approval_id}/reupload`, body)
       toast.success(t("resubmitted"))
@@ -429,8 +431,8 @@ function ReuploadModal({
         </div>
         <div className="px-6 py-4 space-y-3">
           <div>
-            <Label>{t("newDocumentExpiryOptional")}</Label>
-            <Input type="date" value={docExpires}
+            <Label>{t("newDocumentExpiryRequired")}</Label>
+            <Input type="date" required value={docExpires}
               onChange={(e) => setDocExpires(e.target.value)} />
           </div>
           <div>

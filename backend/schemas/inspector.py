@@ -27,6 +27,7 @@ class FirmListItem(BaseModel):
     cin: str | None
     address: str
     district: str
+    district_id: str
     state: str
     pincode: str
     police_station: str | None

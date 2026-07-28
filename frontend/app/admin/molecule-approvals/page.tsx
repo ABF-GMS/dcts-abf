@@ -3,7 +3,7 @@
 import { useState } from "react"
 import { useLocale, useTranslations } from "next-intl"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { FileText, FlaskConical, ChevronDown, ChevronRight } from "lucide-react"
+import { Check, FileText, FlaskConical, ChevronDown, ChevronRight, X } from "lucide-react"
 import { toast } from "sonner"
 import { apiGet, apiPatch } from "@/lib/api"
 import { Button } from "@/components/ui/button"
@@ -169,6 +169,30 @@ export default function InspectorMoleculeApprovalsPage() {
                       </div>
                     </td>
                     <td className="px-4 py-3 text-right space-x-1 whitespace-nowrap">
+                      {row.status === "PENDING" && (
+                        <>
+                          <Button
+                            size="icon"
+                            variant="outline"
+                            className="h-8 w-8 border-emerald-200 text-emerald-700 hover:bg-emerald-50"
+                            onClick={() => act(row, "approve", "")}
+                            title={t("approve")}
+                            aria-label={t("approve")}
+                          >
+                            <Check className="h-4 w-4" />
+                          </Button>
+                          <Button
+                            size="icon"
+                            variant="outline"
+                            className="h-8 w-8 border-red-200 text-red-700 hover:bg-red-50"
+                            onClick={() => act(row, "reject", "")}
+                            title={t("reject")}
+                            aria-label={t("reject")}
+                          >
+                            <X className="h-4 w-4" />
+                          </Button>
+                        </>
+                      )}
                       <Button
                         size="sm"
                         variant="outline"

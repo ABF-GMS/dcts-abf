@@ -10,7 +10,6 @@ import {
   RefreshCw,
   ChevronLeft,
   ChevronRight,
-  ExternalLink,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -410,17 +409,6 @@ export default function FirmTransactionsPage() {
           </div>
         )}
       </Card>
-
-      <p className="text-xs text-muted-foreground">
-        {tr("inventoryGuidance")}{" "}
-        <Link
-          href="/dashboard/inventory"
-          className="text-violet-700 hover:underline inline-flex items-center gap-0.5"
-        >
-          {tr("inventory")} <ExternalLink className="h-3 w-3" />
-        </Link>
-        {isMfr ? ` (${tr("manufacturerTabs")}).` : ` (${tr("firmTabs")}).`}
-      </p>
     </div>
   );
 }

@@ -29,3 +29,6 @@
 *.sql
 *.sql.gz
 dump*.sql*
+
+.codex/
+Drugs of Concern Feedback.docx       
