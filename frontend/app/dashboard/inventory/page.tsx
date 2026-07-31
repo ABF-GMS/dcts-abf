@@ -381,11 +381,6 @@ function BatchesSection() {
     queryKey: ["inventory", "batches"],
     queryFn: () => inventoryApi.listBatches(),
   })
-  const { data: profile } = useQuery<FirmProfile>({
-    queryKey: ["firm-profile"],
-    queryFn: () => apiGet<FirmProfile>("/v1/firms/me"),
-  })
-
   const [showForm, setShowForm] = useState(false)
   const [form, setForm] = useState({
     mfr_sku_id: "",
@@ -433,10 +428,6 @@ function BatchesSection() {
   })
 
   const totalUnits = Number(form.pack_size) * Number(form.num_packs)
-  const licenseExpired = Boolean(
-    profile?.license_validity
-    && new Date(profile.license_validity) < new Date(new Date().toISOString().slice(0, 10)),
-  )
   const formValid =
     form.mfr_sku_id &&
     form.batch_no.trim() &&
@@ -494,11 +485,6 @@ function BatchesSection() {
                 </p>
               )}
             </div>
-            {licenseExpired && (
-              <div className="md:col-span-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                {t("licenceExpiredStock", { date: fmtDate(profile!.license_validity) })}
-              </div>
-            )}
             <div>
               <Label>{t("batchNumber")}</Label>
               <Input
@@ -565,7 +551,7 @@ function BatchesSection() {
             <div className="md:col-span-2 flex justify-end">
               <Button
                 onClick={() => create.mutate()}
-                disabled={licenseExpired || !formValid || create.isPending}
+                disabled={!formValid || create.isPending}
               >
                 {create.isPending ? tCommon("registering") : t("registerBatch")}
               </Button>

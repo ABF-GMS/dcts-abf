@@ -88,7 +88,7 @@ export default function AdminTransactionsPage() {
   }
 
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-6">
+    <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-6">
       <AdminMonitoringTabs />
       <div className="flex items-start justify-between">
         <div>

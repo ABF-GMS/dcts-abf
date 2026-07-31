@@ -44,7 +44,7 @@ export default function AdminStockAlertsPage() {
   const total = data?.counts?.HIGH ?? 0
 
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-5">
+    <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-5">
       <header>
         <h1 className="text-xl font-bold text-gray-900 flex items-center gap-2">
           <ArrowUpFromLine className="h-5 w-5 text-red-600" />
@@ -56,7 +56,7 @@ export default function AdminStockAlertsPage() {
       </header>
 
       {/* Cap reference */}
-      <div className="grid grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 min-[420px]:grid-cols-3 gap-3">
         {(["RETAILER", "WHOLESALER", "CF_AGENT"] as const).map((roleType) => (
           <div key={roleType} className="rounded-xl border border-gray-200 bg-white p-4">
             <p className="text-[10px] uppercase tracking-wide text-gray-400">{tRoles(roleType)}</p>
@@ -67,7 +67,7 @@ export default function AdminStockAlertsPage() {
       </div>
 
       {/* Filters */}
-      <div className="bg-white rounded-xl border border-gray-200 p-4 flex flex-wrap items-end gap-3">
+      <div className="bg-white rounded-xl border border-gray-200 p-4 flex flex-col sm:flex-row sm:flex-wrap sm:items-end gap-3">
         <div className="space-y-1">
           <label className="text-[11px] uppercase tracking-wide text-gray-500">{t("licenseeType")}</label>
           <select
@@ -94,7 +94,7 @@ export default function AdminStockAlertsPage() {
             <option value="Bathinda">{tInsights("bathinda")}</option>
           </select>
         </div>
-        <div className="ml-auto text-sm text-gray-500">
+        <div className="sm:ml-auto text-sm text-gray-500">
           {t("pairCount", { count: total })}
         </div>
       </div>

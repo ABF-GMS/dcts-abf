@@ -181,7 +181,7 @@ function FirmCard({ firm, onAction }: { firm: FirmRow; onAction: () => void }) {
         </div>
       </div>
 
-      <div className="grid grid-cols-2 lg:grid-cols-3 gap-x-4 gap-y-2 text-xs">
+      <div className="grid grid-cols-1 min-[420px]:grid-cols-2 lg:grid-cols-3 gap-x-4 gap-y-2 text-xs">
         <div>
           <span className="text-gray-400">{t("licenceNo")}</span>{" "}
           <span className="font-medium">{firm.license_no}</span>

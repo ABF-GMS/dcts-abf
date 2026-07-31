@@ -266,7 +266,7 @@ async def test_duplicate_batch_no_blocked(
     assert exc.value.detail["code"] == "DUPLICATE_BATCH"
 
 
-async def test_expired_manufacturer_license_blocks_batch_registration(
+async def test_expired_manufacturer_firm_license_does_not_block_valid_drug_batch(
     db, manufacturer, seed_drug, fake_request, cleanup_db
 ):
     svc = InventoryService(db)
@@ -275,20 +275,19 @@ async def test_expired_manufacturer_license_blocks_batch_registration(
     await db.commit()
 
     sku_id = await _active_sku_id(db, manufacturer, seed_drug)
-    with pytest.raises(HTTPException) as exc:
-        await svc.register_batch(
-            manufacturer,
-            BatchRegisterRequest(
-                mfr_sku_id=sku_id,
-                batch_no="EXPIRED-LIC-001",
-                mfg_date=date.today() - timedelta(days=10),
-                expiry_date=date.today() + timedelta(days=365),
-                pack_size=1,
-                num_packs=100,
-            ),
-            fake_request,
-        )
-    assert exc.value.detail["code"] == "LICENSE_EXPIRED"
+    batch = await svc.register_batch(
+        manufacturer,
+        BatchRegisterRequest(
+            mfr_sku_id=sku_id,
+            batch_no="EXPIRED-LIC-001",
+            mfg_date=date.today() - timedelta(days=10),
+            expiry_date=date.today() + timedelta(days=365),
+            pack_size=1,
+            num_packs=100,
+        ),
+        fake_request,
+    )
+    assert batch.batch_no == "EXPIRED-LIC-001"
 
 
 # ── Outward dispatch ────────────────────────────────────────────────────────
@@ -325,7 +324,7 @@ async def test_outward_dispatch_decrements_sender_only(
     assert refreshed_batch.qty_released == 120
 
 
-async def test_expired_manufacturer_license_blocks_existing_stock_dispatch(
+async def test_expired_manufacturer_firm_license_does_not_block_valid_drug_dispatch(
     db, manufacturer, cf_agent, seed_drug, fake_request, cleanup_db
 ):
     svc = InventoryService(db)
@@ -335,6 +334,35 @@ async def test_expired_manufacturer_license_blocks_existing_stock_dispatch(
     db.add(manufacturer)
     await db.commit()
 
+    txn = await svc.dispatch_outward(
+        manufacturer,
+        _dispatch_payload(
+            to_ufid=cf_agent.ufid,
+            batch_id=batch.batch_id,
+            num_packs=10,
+            invoice_no="INV-LIC-EXPIRED",
+            invoice_date=date.today(),
+            vehicle_no="PB10AB1234",
+            logistics_partner="Test Logistics",
+            logistics_phone="9810000000",
+            invoice_doc_s3_key="s3://demo-dcts/invoice.pdf",
+        ),
+        fake_request,
+    )
+
+    assert txn.status == TxnStatusEnum.INITIATED
+    assert await _stock(db, manufacturer.node_id, batch.batch_id) == 90
+
+
+async def test_expired_cf_distribution_license_blocks_stock_dispatch(
+    db, manufacturer, cf_agent, seed_drug, fake_request, cleanup_db
+):
+    svc = InventoryService(db)
+    batch = await _register_batch(svc, manufacturer, seed_drug, fake_request, 100)
+    cf_agent.license_validity = date.today() - timedelta(days=1)
+    db.add(cf_agent)
+    await db.commit()
+
     with pytest.raises(HTTPException) as exc:
         await svc.dispatch_outward(
             manufacturer,
@@ -342,17 +370,45 @@ async def test_expired_manufacturer_license_blocks_existing_stock_dispatch(
                 to_ufid=cf_agent.ufid,
                 batch_id=batch.batch_id,
                 num_packs=10,
-                invoice_no="INV-LIC-EXPIRED",
+                invoice_no="INV-CF-LIC-EXPIRED",
                 invoice_date=date.today(),
-                vehicle_no="PB10AB1234",
-                logistics_partner="Test Logistics",
-                logistics_phone="9810000000",
-                invoice_doc_s3_key="s3://demo-dcts/invoice.pdf",
             ),
             fake_request,
         )
 
-    assert exc.value.detail["code"] == "LICENSE_EXPIRED"
+    assert exc.value.detail["code"] == "DISTRIBUTION_LICENSE_EXPIRED"
+    assert await _stock(db, manufacturer.node_id, batch.batch_id) == 100
+
+
+async def test_expired_molecule_document_blocks_only_its_batch_dispatch(
+    db, manufacturer, cf_agent, seed_drug, fake_request, cleanup_db
+):
+    svc = InventoryService(db)
+    batch = await _register_batch(svc, manufacturer, seed_drug, fake_request, 100)
+    approval = (await db.execute(
+        select(ManufacturerMoleculeApproval).where(
+            ManufacturerMoleculeApproval.mfr_node_id == manufacturer.node_id,
+            ManufacturerMoleculeApproval.drug_code == seed_drug.drug_code,
+        )
+    )).scalar_one()
+    approval.doc_expires_at = date.today() - timedelta(days=1)
+    db.add(approval)
+    await db.commit()
+
+    with pytest.raises(HTTPException) as exc:
+        await svc.dispatch_outward(
+            manufacturer,
+            _dispatch_payload(
+                to_ufid=cf_agent.ufid,
+                batch_id=batch.batch_id,
+                num_packs=10,
+                invoice_no="INV-DRUG-DOC-EXPIRED",
+                invoice_date=date.today(),
+            ),
+            fake_request,
+        )
+
+    assert exc.value.detail["code"] == "APPROVAL_NOT_ACTIVE"
     assert await _stock(db, manufacturer.node_id, batch.batch_id) == 100
 
 async def test_outward_oversell_rejected(

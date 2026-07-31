@@ -293,7 +293,7 @@ function FormulationModal({
           {isEdit ? t("editFormulation") : t("addFormulation")}
         </p>
 
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div className="space-y-1">
             <label className="text-xs font-medium">{t("drugCode")}</label>
             <input
@@ -350,7 +350,7 @@ function FormulationModal({
             <p className="text-[11px] uppercase tracking-wide text-muted-foreground mb-2">
               {t("thresholds")}
             </p>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
                 <label className="text-xs font-medium">{t("low")}</label>
                 <input

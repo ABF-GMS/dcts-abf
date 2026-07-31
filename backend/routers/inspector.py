@@ -936,6 +936,35 @@ async def _do_da_action(db, inspector, authorization_id, action, notes):
 
 
 @router.patch(
+    "/drug-authorizations/groups/{license_group_id}/{action}",
+    response_model=ApiResponse[_DAList],
+    summary="Apply a review action to every drug in one C&F licence",
+)
+async def inspector_review_cf_drug_licence_group(
+    license_group_id: str,
+    action: str,
+    body: _DAReview,
+    inspector: NodeRegistry = _inspector_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        result = await _drug_auth.reviewer_group_action(
+            db, inspector, license_group_id, action, body.notes,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail={"code": "OUT_OF_DISTRICT", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail={"code": "INVALID_STATE", "message": str(exc)}) from exc
+    await db.commit()
+    return ApiResponse.ok(result)
+
+
+@router.patch(
     "/drug-authorizations/{authorization_id}/approve",
     response_model=ApiResponse[_DAResp],
     summary="Approve a PENDING drug authorization",

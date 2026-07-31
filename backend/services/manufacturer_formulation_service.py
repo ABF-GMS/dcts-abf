@@ -598,4 +598,9 @@ async def assert_sku_dispatchable(
             "While the approval is not ACTIVE the MFR cannot create new "
             "batches or dispatch existing stock under this molecule."
         )
+    if approval.doc_expires_at < date.today():
+        raise ValueError(
+            f"Molecule approval document expired on {approval.doc_expires_at:%d %b %Y}. "
+            "Re-upload and obtain approval before creating or dispatching this drug."
+        )
     return approval

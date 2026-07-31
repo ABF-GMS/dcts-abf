@@ -13,7 +13,7 @@ import { ExpiryStockSection } from "@/components/ExpiryStockSection"
 import { useTranslations } from "next-intl"
 import type {
   Formulation, FormulationListResponse,
-  AdminTransactionsResponse, FlowResponse, ScheduleClass, TrendMetric, TrendResponse,
+  FlowResponse, ScheduleClass, TrendMetric, TrendResponse,
 } from "@/types"
 
 type BatchTraceItem = {
@@ -29,6 +29,20 @@ type BatchTraceItem = {
   logistics_phone: string | null
   from_trade_name: string
   to_trade_name: string
+}
+
+type SuspiciousMovementItem = {
+  alert_id: string
+  txn_id: string
+  generic_name: string
+  batch_no: string
+  qty: number
+  stock_limit: number
+  qty_before: number
+  qty_after: number
+  recipient_name: string
+  recipient_district: string
+  sender_name: string
 }
 
 type SinceFilter = 30 | 90 | 180 | 365
@@ -66,9 +80,9 @@ export default function AdminInsightsPage() {
     enabled: Boolean(traceBatchNo),
   })
 
-  const { data: suspicious } = useQuery<AdminTransactionsResponse>({
+  const { data: suspicious } = useQuery<{ items: SuspiciousMovementItem[]; total: number }>({
     queryKey: ["admin", "insights", "suspicious-movements"],
-    queryFn: () => apiGet("/v1/admin/transactions?status=REJECTED&status=CANCELLED&page_size=10"),
+    queryFn: () => apiGet("/v1/admin/insights/suspicious-movements?limit=10"),
     refetchInterval: 60_000,
   })
 
@@ -117,12 +131,12 @@ export default function AdminInsightsPage() {
   const trendSeries = trend?.series ?? []
   const trendInterval = trend?.interval ?? "day"
   const trendMax = trendSeries.reduce((m, p) => Math.max(m, p.value), 0)
-  const isPercentMetric = metric === "anomaly_rate" || metric === "schedule_x_share"
+  const isPercentMetric = false
   const metricLabels: Record<TrendMetric, string> = {
-    dispatched_qty: t("dispatchedQty"), accepted_qty: t("acceptedQty"), destroyed_qty: t("destroyedQty"), anomaly_rate: t("anomalyRate"), schedule_x_share: t("scheduleXShare"),
+    dispatched_qty: t("dispatchedQty"), accepted_qty: t("acceptedQty"), destroyed_qty: t("destroyedQty"), expired_stock: t("expiredStock"),
   }
   const metricHints: Record<TrendMetric, string> = {
-    dispatched_qty: t("dispatchedHint"), accepted_qty: t("acceptedHint"), destroyed_qty: t("destroyedHint"), anomaly_rate: t("anomalyHint"), schedule_x_share: t("scheduleXHint"),
+    dispatched_qty: t("dispatchedHint"), accepted_qty: t("acceptedHint"), destroyed_qty: t("destroyedHint"), expired_stock: t("expiredStockHint"),
   }
   const districtLabels: Record<string, string> = {
     Ludhiana: t("ludhiana"), Gurdaspur: t("gurdaspur"), Bathinda: t("bathinda"),
@@ -156,7 +170,7 @@ export default function AdminInsightsPage() {
   }
 
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-5">
+    <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-5">
       <AdminMonitoringTabs />
       <header>
         <h1 className="text-xl font-bold text-gray-900 flex items-center gap-2">
@@ -175,13 +189,12 @@ export default function AdminInsightsPage() {
               <h2 className="flex items-center gap-2 text-sm font-semibold text-gray-900"><AlertTriangle className="h-4 w-4 text-amber-700" /> {t("suspiciousMovements")}</h2>
               <p className="mt-1 text-xs text-gray-600">{t("suspiciousDescription")}</p>
             </div>
-            <Link href="/admin/transactions?status=REJECTED&status=CANCELLED" className="shrink-0 text-xs font-medium text-violet-700 hover:underline">{t("openTransactions")}</Link>
           </div>
           <div className="mt-3 space-y-2">
             {(suspicious?.items ?? []).slice(0, 4).map((item) => (
-              <Link key={item.txn_id} href={`/admin/transactions?search=${encodeURIComponent(item.txn_id)}`} className="block border border-amber-100 bg-white px-3 py-2 text-xs hover:bg-amber-50">
-                <span className="font-medium text-gray-900">{item.batch_no ?? item.txn_id}</span><span className="mx-1 text-gray-400">-</span><span className="text-gray-600">{item.from_trade_name} to {item.to_trade_name}</span><span className="float-right font-medium text-amber-800">{item.status}</span>
-              </Link>
+              <div key={item.txn_id} className="border border-amber-100 bg-white px-3 py-2 text-xs">
+                <span className="font-medium text-gray-900">{item.batch_no}</span><span className="mx-1 text-gray-400">-</span><span className="text-gray-600">{item.sender_name} to {item.recipient_name}</span><span className="float-right font-medium text-amber-800">{item.qty_before.toLocaleString("en-IN")} to {item.qty_after.toLocaleString("en-IN")} / {item.stock_limit.toLocaleString("en-IN")}</span>
+              </div>
             ))}
             {suspicious && suspicious.items.length === 0 && <p className="py-4 text-center text-xs text-emerald-700">{t("noSuspiciousMovements")}</p>}
           </div>

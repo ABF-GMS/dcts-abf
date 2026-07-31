@@ -1,4 +1,4 @@
-"""Per-firm drug authorization — for Wholesalers and Retailers.
+"""Per-firm drug authorization for resellers and C&F agents.
 
 A wholesaler or retailer registers one authorization **per drug (molecule)**,
 carrying a proof document and its expiry. Unlike the manufacturer's molecule
@@ -64,6 +64,11 @@ class FirmDrugAuthorization(Base, TimestampMixin):
 
     doc_s3_key: Mapped[str] = mapped_column(Text, nullable=False)
     doc_expires_at: Mapped[date] = mapped_column(Date, nullable=False)
+    # A C&F licence may cover multiple drugs.  Rows created from one upload
+    # share this value so document renewals remain in sync.
+    license_group_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True, index=True)
+    license_no: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    license_authority: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
 
     status: Mapped[MfrFormulationStatusEnum] = mapped_column(
         SAEnum(MfrFormulationStatusEnum, name="mfr_formulation_status_enum",

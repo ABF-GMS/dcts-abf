@@ -38,6 +38,7 @@ from models.node_registry import NodeRegistry
 from models.product_master import ProductMaster
 from models.stock_destruction import StockDestruction
 from models.stock_ledger import StockLedger
+from models.suspicious_movement_alert import SuspiciousMovementAlert
 from models.transaction_log import TransactionLog
 from schemas.common import ApiResponse
 from schemas.admin_inspectors import (
@@ -68,7 +69,6 @@ _admin_dep = Depends(require_roles(NodeTypeEnum.ADMIN))
 
 EXPIRY_DAYS_WARNING = 30
 LICENSE_EXPIRY_WARN_DAYS = 30
-ANOMALY_WINDOW_HOURS = 24
 IST = ZoneInfo("Asia/Kolkata")
 
 SORT_COLUMNS = {
@@ -234,11 +234,10 @@ async def get_dashboard(
     )).scalar_one()
 
     now = datetime.now(UTC)
-    anomalies_24h = (await db.execute(
-        select(func.count()).select_from(TransactionLog)
+    suspicious_movements_24h = (await db.execute(
+        select(func.count()).select_from(SuspiciousMovementAlert)
         .where(
-            TransactionLog.status.in_([TxnStatusEnum.REJECTED, TxnStatusEnum.CANCELLED]),
-            TransactionLog.logged_at >= now - timedelta(hours=ANOMALY_WINDOW_HOURS),
+            SuspiciousMovementAlert.detected_at >= now - timedelta(hours=24),
         )
     )).scalar_one()
 
@@ -333,7 +332,7 @@ async def get_dashboard(
             "expiring_soon_batches": expiring_soon_count,
             "pending_destructions": pending_destructions,
             "licenses_expiring_30d": licenses_expiring_30d,
-            "anomalies_24h": anomalies_24h,
+            "suspicious_movements_24h": suspicious_movements_24h,
             "expired_stock_not_destroyed": expired_stock_not_destroyed,
             "firms_with_bad_docs": firms_with_bad_docs,
             "pending_license_renewals": pending_license_renewals,

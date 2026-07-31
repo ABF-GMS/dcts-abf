@@ -25,10 +25,12 @@ from models.batch_registry import BatchRegistry
 from models.enums import (
     DocVerificationStatusEnum,
     GstinVerificationStatusEnum,
+    MfrFormulationStatusEnum,
     NodeStatusEnum,
     NodeTypeEnum,
 )
 from models.node_registry import NodeRegistry
+from models.firm_drug_authorization import FirmDrugAuthorization
 from models.product_master import ProductMaster
 from models.stock_ledger import StockLedger
 from models.transaction_acknowledgement import TransactionAcknowledgement
@@ -84,6 +86,7 @@ async def db(engine) -> AsyncIterator[AsyncSession]:
         try:
             await conn.execute(text("DELETE FROM transaction_acknowledgement"))
             await conn.execute(text("DELETE FROM audit_log"))
+            await conn.execute(text("DELETE FROM firm_drug_authorization"))
             await conn.execute(text("DELETE FROM customer_sale"))
             await conn.execute(text("DELETE FROM stock_ledger"))
             await conn.execute(text("DELETE FROM transaction_log"))
@@ -183,13 +186,33 @@ async def inspector(db: AsyncSession) -> NodeRegistry:
 
 
 @pytest_asyncio.fixture
-async def cf_agent(db: AsyncSession) -> NodeRegistry:
-    return await _persist_firm(db, NodeTypeEnum.CF_AGENT, "cnf")
+async def cf_agent(db: AsyncSession, seed_drug: ProductMaster) -> NodeRegistry:
+    node = await _persist_firm(db, NodeTypeEnum.CF_AGENT, "cnf")
+    db.add(FirmDrugAuthorization(
+        authorization_id=str(ulid.new()), node_id=node.node_id,
+        drug_code=seed_drug.drug_code, doc_s3_key="test/cf-drug-license.pdf",
+        doc_expires_at=date.today() + timedelta(days=365),
+        license_group_id=str(ulid.new()), license_no="CF-TEST-001",
+        license_authority="Punjab Drug Control",
+        status=MfrFormulationStatusEnum.ACTIVE,
+    ))
+    await db.commit()
+    return node
 
 
 @pytest_asyncio.fixture
-async def second_cf_agent(db: AsyncSession) -> NodeRegistry:
-    return await _persist_firm(db, NodeTypeEnum.CF_AGENT, "cnf2")
+async def second_cf_agent(db: AsyncSession, seed_drug: ProductMaster) -> NodeRegistry:
+    node = await _persist_firm(db, NodeTypeEnum.CF_AGENT, "cnf2")
+    db.add(FirmDrugAuthorization(
+        authorization_id=str(ulid.new()), node_id=node.node_id,
+        drug_code=seed_drug.drug_code, doc_s3_key="test/cf-drug-license.pdf",
+        doc_expires_at=date.today() + timedelta(days=365),
+        license_group_id=str(ulid.new()), license_no="CF-TEST-002",
+        license_authority="Punjab Drug Control",
+        status=MfrFormulationStatusEnum.ACTIVE,
+    ))
+    await db.commit()
+    return node
 
 
 @pytest_asyncio.fixture

@@ -40,7 +40,7 @@ from services.notification_service import notify
 logger = logging.getLogger(__name__)
 
 # Only these firm types carry per-drug authorizations / are gated.
-GATED_TYPES = {NodeTypeEnum.WHOLESALER, NodeTypeEnum.RETAILER}
+GATED_TYPES = {NodeTypeEnum.CF_AGENT, NodeTypeEnum.WHOLESALER, NodeTypeEnum.RETAILER}
 
 
 # ── Hydration ────────────────────────────────────────────────────────────────
@@ -63,6 +63,9 @@ def _hydrate(
         schedule_class=schedule_class,
         doc_s3_key=row.doc_s3_key,
         doc_expires_at=row.doc_expires_at,
+        license_group_id=row.license_group_id,
+        license_no=row.license_no,
+        license_authority=row.license_authority,
         status=row.status,
         reviewed_by=row.reviewed_by,
         reviewed_at=row.reviewed_at,
@@ -107,38 +110,56 @@ async def authorization_create(
 ) -> DrugAuthorizationResponse:
     if firm.node_type not in GATED_TYPES:
         raise PermissionError(
-            "Only wholesalers and retailers register drug authorizations."
+            "Only C&F agents, wholesalers, and retailers register drug authorizations."
         )
-    drug = await db.get(ProductMaster, payload.drug_code)
-    if drug is None:
-        raise LookupError(f"Unknown drug_code: {payload.drug_code}")
+    drugs = (await db.execute(
+        select(ProductMaster).where(ProductMaster.drug_code.in_(payload.drug_codes))
+    )).scalars().all()
+    found_codes = {drug.drug_code for drug in drugs}
+    missing_codes = set(payload.drug_codes) - found_codes
+    if missing_codes:
+        raise LookupError(f"Unknown drug_code(s): {', '.join(sorted(missing_codes))}")
     if payload.doc_expires_at <= date.today():
         raise ValueError("Document expiry must be in the future.")
+    if firm.node_type == NodeTypeEnum.CF_AGENT and (
+        not (payload.license_no or "").strip()
+        or not (payload.license_authority or "").strip()
+    ):
+        raise ValueError("C&F drug licence number and authority are required.")
 
-    row = FirmDrugAuthorization(
-        authorization_id=str(ulid.new()),
-        node_id=firm.node_id,
-        drug_code=payload.drug_code,
-        doc_s3_key=payload.doc_s3_key,
-        doc_expires_at=payload.doc_expires_at,
-        status=MfrFormulationStatusEnum.PENDING,
-    )
-    db.add(row)
-    try:
-        await db.flush()
-    except IntegrityError as exc:
-        await db.rollback()
+    existing = (await db.execute(
+        select(FirmDrugAuthorization.drug_code).where(
+            FirmDrugAuthorization.node_id == firm.node_id,
+            FirmDrugAuthorization.drug_code.in_(payload.drug_codes),
+        )
+    )).scalars().all()
+    if existing:
         raise ValueError(
-            "You already have an authorization for this drug. "
-            "Use re-upload to refresh the document."
-        ) from exc
+            "You already have an authorization for: " + ", ".join(sorted(existing)) + "."
+        )
+
+    group_id = str(ulid.new()) if firm.node_type == NodeTypeEnum.CF_AGENT else None
+    rows = [
+        FirmDrugAuthorization(
+            authorization_id=str(ulid.new()), node_id=firm.node_id,
+            drug_code=drug_code, doc_s3_key=payload.doc_s3_key,
+            doc_expires_at=payload.doc_expires_at,
+            license_group_id=group_id,
+            license_no=(payload.license_no or "").strip() or None,
+            license_authority=(payload.license_authority or "").strip() or None,
+            status=MfrFormulationStatusEnum.PENDING,
+        )
+        for drug_code in payload.drug_codes
+    ]
+    db.add_all(rows)
+    await db.flush()
 
     await _notify_reviewers(
         db, firm, title=f"New drug authorization · {firm.trade_name}",
-        body=f"{drug.generic_name} — awaiting verification.",
+        body=f"{len(rows)} drug(s) awaiting verification.",
     )
 
-    bundle = await _load_full(db, row.authorization_id)
+    bundle = await _load_full(db, rows[0].authorization_id)
     assert bundle is not None
     row, node, drug = bundle
     return _hydrate(row, trade_name=node.trade_name, node_type=node.node_type.value,
@@ -165,14 +186,33 @@ async def authorization_reupload(
         )
     if payload.doc_expires_at <= date.today():
         raise ValueError("Document expiry must be in the future.")
+    if firm.node_type == NodeTypeEnum.CF_AGENT:
+        licence_no = payload.license_no.strip() if payload.license_no is not None else row.license_no
+        authority = (payload.license_authority.strip()
+                     if payload.license_authority is not None else row.license_authority)
+        if not licence_no or not authority:
+            raise ValueError("C&F drug licence number and authority are required.")
 
-    row.doc_s3_key = payload.doc_s3_key
-    row.doc_expires_at = payload.doc_expires_at
-    row.status = MfrFormulationStatusEnum.PENDING
-    row.reviewed_by = None
-    row.reviewed_at = None
-    row.review_notes = None
-    db.add(row)
+    rows = [row]
+    if row.license_group_id:
+        rows = (await db.execute(
+            select(FirmDrugAuthorization).where(
+                FirmDrugAuthorization.node_id == firm.node_id,
+                FirmDrugAuthorization.license_group_id == row.license_group_id,
+            )
+        )).scalars().all()
+    for linked in rows:
+        linked.doc_s3_key = payload.doc_s3_key
+        linked.doc_expires_at = payload.doc_expires_at
+        if payload.license_no is not None:
+            linked.license_no = payload.license_no.strip() or None
+        if payload.license_authority is not None:
+            linked.license_authority = payload.license_authority.strip() or None
+        linked.status = MfrFormulationStatusEnum.PENDING
+        linked.reviewed_by = None
+        linked.reviewed_at = None
+        linked.review_notes = None
+        db.add(linked)
     await db.flush()
 
     await _notify_reviewers(
@@ -198,6 +238,25 @@ async def authorization_withdraw(
     if row.status != MfrFormulationStatusEnum.PENDING:
         raise ValueError("Only PENDING authorizations can be withdrawn.")
     await db.delete(row)
+    await db.flush()
+
+
+async def authorization_withdraw_group(
+    db: AsyncSession, firm: NodeRegistry, license_group_id: str,
+) -> None:
+    """Withdraw every pending authorization created by one C&F licence upload."""
+    rows = (await db.execute(
+        select(FirmDrugAuthorization).where(
+            FirmDrugAuthorization.node_id == firm.node_id,
+            FirmDrugAuthorization.license_group_id == license_group_id,
+        )
+    )).scalars().all()
+    if not rows:
+        raise LookupError(f"C&F drug licence group not found: {license_group_id}")
+    if any(row.status != MfrFormulationStatusEnum.PENDING for row in rows):
+        raise ValueError("Only a fully PENDING C&F drug licence can be withdrawn.")
+    for row in rows:
+        await db.delete(row)
     await db.flush()
 
 
@@ -329,6 +388,53 @@ async def reviewer_reinstate(db, reviewer, authorization_id, notes):
     )
 
 
+async def reviewer_group_action(
+    db: AsyncSession,
+    reviewer: NodeRegistry,
+    license_group_id: str,
+    action: str,
+    notes: str | None,
+) -> DrugAuthorizationListResponse:
+    """Apply one review decision to every drug covered by a C&F licence."""
+    rows = (await db.execute(
+        select(FirmDrugAuthorization, NodeRegistry, ProductMaster)
+        .join(NodeRegistry, NodeRegistry.node_id == FirmDrugAuthorization.node_id)
+        .join(ProductMaster, ProductMaster.drug_code == FirmDrugAuthorization.drug_code)
+        .where(FirmDrugAuthorization.license_group_id == license_group_id)
+        .order_by(FirmDrugAuthorization.created_at, FirmDrugAuthorization.drug_code)
+    )).all()
+    if not rows:
+        raise LookupError(f"C&F drug licence group not found: {license_group_id}")
+
+    first_row, firm, _ = rows[0]
+    if firm.node_type != NodeTypeEnum.CF_AGENT:
+        raise ValueError("Only C&F drug licence groups can be reviewed together.")
+    if not await _reviewer_can_see(db, reviewer, firm.district_id):
+        raise PermissionError("Out of district scope.")
+
+    handlers = {
+        "approve": (reviewer_approve, MfrFormulationStatusEnum.PENDING),
+        "reject": (reviewer_reject, MfrFormulationStatusEnum.PENDING),
+        "suspend": (reviewer_suspend, MfrFormulationStatusEnum.ACTIVE),
+        "reinstate": (reviewer_reinstate, MfrFormulationStatusEnum.SUSPENDED),
+    }
+    if action not in handlers:
+        raise ValueError(f"Unsupported review action: {action}")
+    handler, required_status = handlers[action]
+    invalid = [row.drug_code for row, _, _ in rows if row.status != required_status]
+    if invalid:
+        raise ValueError(
+            f"All drugs in this licence must be {required_status.value} before {action}."
+        )
+    if action in {"approve", "reinstate"}:
+        expired = [row.drug_code for row, _, _ in rows if row.doc_expires_at <= date.today()]
+        if expired:
+            raise ValueError("Document is expired; require a re-upload first.")
+
+    results = [await handler(db, reviewer, row.authorization_id, notes) for row, _, _ in rows]
+    return DrugAuthorizationListResponse(items=results, total=len(results))
+
+
 # ── Cron ─────────────────────────────────────────────────────────────────────
 
 async def sweep_expired_authorizations(db: AsyncSession) -> int:
@@ -364,7 +470,7 @@ async def assert_drug_authorized(
 ) -> None:
     """Raise ValueError unless `node` may trade `drug_code`.
 
-    No-op for node types that don't carry authorizations (manufacturer, C&F).
+    No-op for node types that don't carry authorizations (manufacturer).
     """
     if node.node_type not in GATED_TYPES:
         return
@@ -383,6 +489,11 @@ async def assert_drug_authorized(
         raise ValueError(
             f"Drug authorization is {row.status.value}. Trading this drug is "
             "blocked until it is ACTIVE (re-upload the document if expired/rejected)."
+        )
+    if row.doc_expires_at < date.today():
+        raise ValueError(
+            f"Drug authorization document expired on {row.doc_expires_at:%d %b %Y}. "
+            "Re-upload and obtain approval before trading this drug."
         )
 
 

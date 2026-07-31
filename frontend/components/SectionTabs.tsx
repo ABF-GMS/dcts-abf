@@ -21,7 +21,7 @@ export function SectionTabs({ tabs, tone = "violet" }: SectionTabsProps) {
     : "border-violet-500 bg-violet-50 text-violet-700"
 
   return (
-    <div className="flex flex-wrap gap-2 border-b border-gray-200 pb-2">
+    <div className="flex gap-2 overflow-x-auto border-b border-gray-200 pb-2 [scrollbar-width:thin]">
       {tabs.map((tab) => {
         const active = tab.exact
           ? pathname === tab.href
@@ -30,7 +30,7 @@ export function SectionTabs({ tabs, tone = "violet" }: SectionTabsProps) {
           <Link
             key={tab.href}
             href={tab.href}
-            className={`rounded-md border px-3 py-1.5 text-sm font-medium transition-colors ${
+            className={`shrink-0 rounded-md border px-3 py-2 text-sm font-medium transition-colors ${
               active
                 ? activeClass
                 : "border-gray-200 bg-white text-gray-600 hover:bg-gray-50 hover:text-gray-900"

@@ -17,6 +17,7 @@ from sqlalchemy.orm import aliased
 from core.database import get_db
 from core.deps import get_current_node, require_approved
 from models.batch_registry import BatchRegistry
+from models.firm_drug_authorization import FirmDrugAuthorization
 from models.enums import (
     DestructionStatusEnum,
     GstinVerificationStatusEnum,
@@ -661,6 +662,12 @@ async def get_document_view_url(
     }
     if full:
         owned_keys.update(lic.doc_s3_key for lic in full.additional_licenses)
+    authorization_docs = (await db.execute(
+        select(FirmDrugAuthorization.doc_s3_key).where(
+            FirmDrugAuthorization.node_id == node.node_id,
+        )
+    )).scalars().all()
+    owned_keys.update(authorization_docs)
     # Renewal docs submitted by this firm (pending or historical)
     renewal_doc_rows = (await db.execute(
         select(
@@ -840,11 +847,11 @@ def _require_mfr(node: NodeRegistry) -> None:
 
 
 def _require_reseller(node: NodeRegistry) -> None:
-    if node.node_type not in (NodeTypeEnum.WHOLESALER, NodeTypeEnum.RETAILER):
+    if node.node_type not in (NodeTypeEnum.CF_AGENT, NodeTypeEnum.WHOLESALER, NodeTypeEnum.RETAILER):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail={"code": "ROLE_FORBIDDEN",
-                    "message": "Only wholesalers and retailers manage drug authorizations"},
+                    "message": "Only C&F agents, wholesalers, and retailers manage drug authorizations"},
         )
 
 
@@ -915,6 +922,28 @@ async def reupload_my_drug_authorization(
                             detail={"code": "AUTHORIZATION_CONFLICT", "message": str(exc)}) from exc
     await db.commit()
     return ApiResponse.ok(result)
+
+
+@router.delete(
+    "/me/drug-authorizations/groups/{license_group_id}",
+    summary="Withdraw all pending drugs submitted under one C&F licence",
+)
+async def withdraw_my_cf_drug_licence_group(
+    license_group_id: str,
+    node: NodeRegistry = Depends(require_approved),
+    db: AsyncSession = Depends(get_db),
+):
+    _require_reseller(node)
+    try:
+        await drug_auth.authorization_withdraw_group(db, node, license_group_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail={"code": "AUTHORIZATION_CONFLICT", "message": str(exc)}) from exc
+    await db.commit()
+    return ApiResponse.ok({"deleted": license_group_id})
 
 
 @router.delete(

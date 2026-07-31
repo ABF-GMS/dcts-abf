@@ -318,15 +318,15 @@ function EditDrawer({
             </select>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Field label={t("tradeName")} k="trade_name" />
             <Field label={t("legalName")} k="legal_name" />
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Field label={t("licenceNo")} k="license_no" />
             <Field label={t("licenceAuthority")} k="license_authority" />
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Field
               label={t("licenceValidity")}
               k="license_validity"
@@ -336,7 +336,7 @@ function EditDrawer({
           </div>
           <Field label="GSTIN" k="gstin" disabled />
           <Field label={t("address")} k="address" />
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-gray-600 mb-1">
                 {t("district")}
@@ -385,12 +385,12 @@ function EditDrawer({
               </select>
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Field label={t("pincode")} k="pincode" />
             <Field label={t("policeStation")} k="police_station" />
           </div>
           <Separator />
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Field label={t("contactName")} k="contact_name" />
             <Field label={t("contactPhone")} k="contact_phone" />
           </div>
@@ -804,7 +804,7 @@ function ReviewDrawer({
               title={t("premisePhotos", { count: firm.premise_photos.length })}
               icon={ImageIcon}
             >
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 {firm.premise_photos.map((ph) => (
                   <button
                     key={ph.photo_id}
@@ -1176,7 +1176,7 @@ export default function AdminNodesPage() {
   const totalPages = data ? Math.ceil(data.total / PAGE_SIZE) : 1;
 
   return (
-    <div className="p-6 space-y-4 max-w-[1400px] mx-auto">
+    <div className="p-4 sm:p-6 space-y-4 max-w-[1400px] mx-auto">
       <AdminRegistryTabs />
       {/* Header */}
       <div className="flex items-center justify-between">

@@ -513,7 +513,7 @@ function CreateInspectorModal({
             </p>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Field
               label={t("displayName")}
               value={form.trade_name}
@@ -533,7 +533,7 @@ function CreateInspectorModal({
             onChange={(v) => setForm({ ...form, contact_name: v })}
             required
           />
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Field
               label={t("email")}
               value={form.contact_email}

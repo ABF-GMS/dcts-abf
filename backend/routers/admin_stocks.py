@@ -34,6 +34,7 @@ from models.node_registry import NodeRegistry
 from models.product_master import ProductMaster
 from models.stock_destruction import StockDestruction
 from models.stock_ledger import StockLedger
+from models.suspicious_movement_alert import SuspiciousMovementAlert
 from models.transaction_acknowledgement import TransactionAcknowledgement
 from models.transaction_log import TransactionLog
 from schemas.common import ApiResponse
@@ -105,6 +106,28 @@ class StockAlertsResponse(BaseModel):
     counts: dict[str, int]   # {"HIGH": 5}
 
 
+class SuspiciousMovementRow(BaseModel):
+    alert_id: str
+    txn_id: str
+    detected_at: datetime
+    drug_code: str
+    generic_name: str
+    batch_no: str
+    qty: int
+    stock_limit: int
+    qty_before: int
+    qty_after: int
+    recipient_name: str
+    recipient_district: str
+    recipient_type: NodeTypeEnum
+    sender_name: str
+
+
+class SuspiciousMovementResponse(BaseModel):
+    items: list[SuspiciousMovementRow]
+    total: int
+
+
 class TrendPoint(BaseModel):
     bucket: date
     value: int
@@ -136,8 +159,7 @@ METRICS = {
     "dispatched_qty",
     "accepted_qty",
     "destroyed_qty",
-    "anomaly_rate",
-    "schedule_x_share",
+    "expired_stock",
 }
 
 
@@ -437,6 +459,26 @@ async def stock_alerts(
     if node_type:
         q = q.where(NodeRegistry.node_type == node_type)
 
+    else:  # expired_stock: current holdings grouped by the date they expired
+        bucket_expr = func.date_trunc(trunc_fn, BatchRegistry.expiry_date).label("bucket")
+        q = (
+            select(bucket_expr, func.sum(StockLedger.qty_in_hand).label("value"))
+            .select_from(StockLedger)
+            .join(BatchRegistry, BatchRegistry.batch_id == StockLedger.batch_id)
+            .join(NodeRegistry, NodeRegistry.node_id == StockLedger.node_id)
+            .join(ProductMaster, ProductMaster.drug_code == BatchRegistry.drug_code)
+            .where(BatchRegistry.expiry_date < date.today())
+            .where(BatchRegistry.expiry_date >= start.date())
+            .where(BatchRegistry.expiry_date < end.date())
+            .where(StockLedger.qty_in_hand > 0)
+        )
+        if drug_code:
+            q = q.where(BatchRegistry.drug_code == drug_code)
+        if district:
+            q = q.where(NodeRegistry.district == district)
+        if schedule_class:
+            q = q.where(ProductMaster.schedule_class == schedule_class)
+        q = q.group_by(bucket_expr).order_by(bucket_expr)
     rows = (await db.execute(q)).all()
 
     items: list[StockAlertRow] = []
@@ -461,6 +503,58 @@ async def stock_alerts(
     # Largest overage first (most urgent diversion risk).
     items.sort(key=lambda r: -(r.qty_in_hand - r.high_threshold))
     return ApiResponse.ok(StockAlertsResponse(items=items, counts={"HIGH": len(items)}))
+
+@router.get(
+    "/insights/suspicious-movements",
+    response_model=ApiResponse[SuspiciousMovementResponse],
+    summary="Accepted movements that crossed a recipient excess-stock cap",
+)
+async def suspicious_movements(
+    limit: int = Query(default=25, ge=1, le=100),
+    admin: NodeRegistry = _admin_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    recipient = aliased(NodeRegistry)
+    sender = aliased(NodeRegistry)
+    rows = (await db.execute(
+        select(
+            SuspiciousMovementAlert,
+            TransactionLog,
+            BatchRegistry.batch_no,
+            ProductMaster.generic_name,
+            recipient.trade_name.label("recipient_name"),
+            recipient.district.label("recipient_district"),
+            recipient.node_type.label("recipient_type"),
+            sender.trade_name.label("sender_name"),
+        )
+        .join(TransactionLog, TransactionLog.txn_id == SuspiciousMovementAlert.txn_id)
+        .join(BatchRegistry, BatchRegistry.batch_id == TransactionLog.batch_id)
+        .join(ProductMaster, ProductMaster.drug_code == TransactionLog.drug_code)
+        .join(recipient, recipient.node_id == SuspiciousMovementAlert.recipient_node_id)
+        .join(sender, sender.node_id == TransactionLog.from_node_id)
+        .order_by(SuspiciousMovementAlert.detected_at.desc())
+        .limit(limit)
+    )).all()
+    items = [
+        SuspiciousMovementRow(
+            alert_id=alert.alert_id,
+            txn_id=txn.txn_id,
+            detected_at=alert.detected_at,
+            drug_code=alert.drug_code,
+            generic_name=generic_name,
+            batch_no=batch_no,
+            qty=int(txn.qty),
+            stock_limit=alert.stock_limit,
+            qty_before=alert.qty_before,
+            qty_after=alert.qty_after,
+            recipient_name=recipient_name,
+            recipient_district=recipient_district,
+            recipient_type=recipient_type,
+            sender_name=sender_name,
+        )
+        for (alert, txn, batch_no, generic_name, recipient_name, recipient_district, recipient_type, sender_name) in rows
+    ]
+    return ApiResponse.ok(SuspiciousMovementResponse(items=items, total=len(items)))
 
 
 # ─── 3. Trends ───────────────────────────────────────────────────────────────
@@ -492,7 +586,7 @@ async def trends(
     trunc_fn = "week" if bucket_size == "week" else "day"
 
     # ── Build per-metric query ────────────────────────────────────────────
-    if metric in ("dispatched_qty", "anomaly_rate", "schedule_x_share"):
+    if metric == "dispatched_qty":
         from_node = aliased(NodeRegistry)
         to_node = aliased(NodeRegistry)
         # Anchor on transaction_log.logged_at
@@ -515,28 +609,7 @@ async def trends(
         if schedule_class:
             q = q.where(ProductMaster.schedule_class == schedule_class)
 
-        if metric == "dispatched_qty":
-            q = q.add_columns(func.sum(TransactionLog.qty).label("value"))
-        elif metric == "anomaly_rate":
-            # Percent points (0-100), rounded to nearest int.
-            anom = func.sum(case(
-                (TransactionLog.status.in_(
-                    [TxnStatusEnum.REJECTED, TxnStatusEnum.CANCELLED]
-                ), 1), else_=0
-            ))
-            total = func.count(TransactionLog.txn_id)
-            q = q.add_columns(
-                (func.round(100.0 * anom / func.greatest(total, literal(1)))).label("value")
-            )
-        else:  # schedule_x_share — qty share of Schedule-X
-            x_qty = func.sum(case(
-                (ProductMaster.schedule_class == ScheduleClassEnum.X, TransactionLog.qty),
-                else_=0,
-            ))
-            total_qty = func.sum(TransactionLog.qty)
-            q = q.add_columns(
-                (func.round(100.0 * x_qty / func.greatest(total_qty, literal(1)))).label("value")
-            )
+        q = q.add_columns(func.sum(TransactionLog.qty).label("value"))
         q = q.group_by(bucket_expr).order_by(bucket_expr)
 
     elif metric == "accepted_qty":
@@ -564,7 +637,7 @@ async def trends(
             q = q.where(ProductMaster.schedule_class == schedule_class)
         q = q.group_by(bucket_expr).order_by(bucket_expr)
 
-    else:  # destroyed_qty
+    elif metric == "destroyed_qty":
         bucket_expr = func.date_trunc(trunc_fn, StockDestruction.phase2_reviewed_at).label("bucket")
         q = (
             select(bucket_expr, func.sum(StockDestruction.qty_to_destroy).label("value"))
@@ -584,6 +657,26 @@ async def trends(
             q = q.where(ProductMaster.schedule_class == schedule_class)
         q = q.group_by(bucket_expr).order_by(bucket_expr)
 
+    else:  # expired_stock: current holdings grouped by the date they expired
+        bucket_expr = func.date_trunc(trunc_fn, BatchRegistry.expiry_date).label("bucket")
+        q = (
+            select(bucket_expr, func.sum(StockLedger.qty_in_hand).label("value"))
+            .select_from(StockLedger)
+            .join(BatchRegistry, BatchRegistry.batch_id == StockLedger.batch_id)
+            .join(NodeRegistry, NodeRegistry.node_id == StockLedger.node_id)
+            .join(ProductMaster, ProductMaster.drug_code == BatchRegistry.drug_code)
+            .where(BatchRegistry.expiry_date < date.today())
+            .where(BatchRegistry.expiry_date >= start.date())
+            .where(BatchRegistry.expiry_date < end.date())
+            .where(StockLedger.qty_in_hand > 0)
+        )
+        if drug_code:
+            q = q.where(BatchRegistry.drug_code == drug_code)
+        if district:
+            q = q.where(NodeRegistry.district == district)
+        if schedule_class:
+            q = q.where(ProductMaster.schedule_class == schedule_class)
+        q = q.group_by(bucket_expr).order_by(bucket_expr)
     rows = (await db.execute(q)).all()
     series = [
         TrendPoint(bucket=r.bucket.date() if hasattr(r.bucket, "date") else r.bucket,

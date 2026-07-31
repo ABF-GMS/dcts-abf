@@ -47,6 +47,7 @@ from models.stock_destruction import StockDestruction
 from models.node_registry import NodeRegistry
 from models.product_master import ProductMaster
 from models.stock_ledger import StockLedger
+from models.suspicious_movement_alert import SuspiciousMovementAlert
 from models.transaction_acknowledgement import TransactionAcknowledgement
 from models.transaction_log import TransactionLog
 from models.customer_sale import CustomerSale
@@ -135,20 +136,68 @@ def _can_return(from_type: NodeTypeEnum, to_type: NodeTypeEnum) -> bool:
 
 
 # ── Licence-validity guards ─────────────────────────────────────────────────
-def _assert_license_allows_stock_addition(node: NodeRegistry) -> None:
-    """Block adding fresh stock once the firm's drug licence has expired."""
-    _assert_license_allows_trading(node, action="adding new stock")
+async def _assert_party_can_trade_batch(
+    db: AsyncSession,
+    node: NodeRegistry,
+    batch: BatchRegistry,
+    *,
+    action: str,
+) -> None:
+    """Check the licence or authorization that applies to this batch and role."""
+    if node.node_type == NodeTypeEnum.CF_AGENT:
+        if node.license_validity < date.today():
+            raise _bad(
+                "DISTRIBUTION_LICENSE_EXPIRED",
+                f"Your distribution license expired on {node.license_validity:%d %b %Y}. "
+                f"Renew it before {action}.",
+                http=status.HTTP_403_FORBIDDEN,
+            )
+    if node.node_type == NodeTypeEnum.MANUFACTURER:
+        from services.manufacturer_formulation_service import assert_sku_dispatchable
+        try:
+            await assert_sku_dispatchable(db, batch.mfr_sku_id)
+        except LookupError as exc:
+            raise _bad("UNKNOWN_SKU", str(exc), field="batch_id", http=status.HTTP_404_NOT_FOUND) from exc
+        except ValueError as exc:
+            raise _bad("APPROVAL_NOT_ACTIVE", str(exc), field="batch_id", http=status.HTTP_409_CONFLICT) from exc
+        return
+
+    from services.firm_drug_authorization_service import assert_drug_authorized
+    try:
+        await assert_drug_authorized(db, node, batch.drug_code)
+    except ValueError as exc:
+        raise _bad("DRUG_NOT_AUTHORIZED", str(exc), field="batch_id", http=status.HTTP_409_CONFLICT) from exc
 
 
-def _assert_license_allows_trading(node: NodeRegistry, *, action: str = "trading") -> None:
-    """Block stock movements while the firm's drug licence is expired."""
-    if node.license_validity is not None and node.license_validity < date.today():
-        raise _bad(
-            "LICENSE_EXPIRED",
-            f"Your drug license expired on {node.license_validity:%d %b %Y}. "
-            f"Renew your license before {action}.",
-            http=status.HTTP_403_FORBIDDEN,
+async def _excess_crossing_details(
+    db: AsyncSession,
+    recipient: NodeRegistry,
+    batch: BatchRegistry,
+    qty: int,
+) -> tuple[int, int, int] | None:
+    """Return (cap, before, after) only when this receipt crosses its cap."""
+    from models.manufacturer_sku import ManufacturerSku
+    from services.stock_alert_service import EXCESS_DRUG_CODES, EXCESS_LIMIT_BY_TYPE, OSD_FORMS
+
+    cap = EXCESS_LIMIT_BY_TYPE.get(recipient.node_type)
+    if cap is None or batch.drug_code not in EXCESS_DRUG_CODES:
+        return None
+    sku = await db.get(ManufacturerSku, batch.mfr_sku_id)
+    if sku is None or getattr(sku.dosage_form, "value", sku.dosage_form) not in OSD_FORMS:
+        return None
+
+    before = int((await db.execute(
+        select(func.coalesce(func.sum(StockLedger.qty_in_hand), 0))
+        .join(BatchRegistry, BatchRegistry.batch_id == StockLedger.batch_id)
+        .join(ManufacturerSku, ManufacturerSku.sku_id == BatchRegistry.mfr_sku_id)
+        .where(
+            StockLedger.node_id == recipient.node_id,
+            BatchRegistry.drug_code == batch.drug_code,
+            ManufacturerSku.dosage_form.in_(OSD_FORMS),
         )
+    )).scalar_one() or 0)
+    after = before + qty
+    return (cap, before, after) if before <= cap < after else None
 
 
 # ── Service ──────────────────────────────────────────────────────────────────
@@ -177,8 +226,6 @@ class InventoryService:
         if manufacturer.node_type != NodeTypeEnum.MANUFACTURER:
             raise _bad("ROLE_FORBIDDEN", "Only manufacturers can register batches",
                        http=status.HTTP_403_FORBIDDEN)
-        _assert_license_allows_stock_addition(manufacturer)
-
         # Phase 3.1: the batch's SKU must exist, belong to this MFR, and its
         # parent molecule approval must be ACTIVE. Same gate is reused on
         # outward dispatch — see `_assert_sku_dispatchable`.
@@ -333,7 +380,6 @@ class InventoryService:
         goods onward leaves qty_released untouched — the units were already
         counted as released when they first left the manufacturer.
         """
-        _assert_license_allows_trading(sender, action="dispatching stock")
         receiver = await self._lookup_node_by_ufid(payload.to_ufid)
         if not _can_dispatch(sender.node_type, receiver.node_type):
             raise _bad(
@@ -342,8 +388,6 @@ class InventoryService:
                 f"{receiver.node_type.value}",
                 field="to_ufid",
             )
-        _assert_license_allows_trading(receiver, action="receiving stock")
-
         if receiver.status != NodeStatusEnum.APPROVED:
             raise _bad("FIRM_NOT_APPROVED",
                        "Destination firm is not approved", field="to_ufid",
@@ -369,6 +413,9 @@ class InventoryService:
             # that it actually holds enough.
             batch = await self._load_batch(payload.batch_id)
 
+        await _assert_party_can_trade_batch(self._db, sender, batch, action="dispatching stock")
+        await _assert_party_can_trade_batch(self._db, receiver, batch, action="receiving stock")
+
         # ── Guard: expired batch must not be dispatched ───────────────────
         if batch.expiry_date < date.today():
             raise _bad(
@@ -384,21 +431,6 @@ class InventoryService:
         # cannot send out any stock under that molecule, even from batches
         # produced when the approval was still valid. Resellers downstream are
         # not gated on the manufacturer's approval state.
-        if is_manufacturer_origin:
-            from services.manufacturer_formulation_service import assert_sku_dispatchable
-            try:
-                await assert_sku_dispatchable(self._db, batch.mfr_sku_id)
-            except LookupError as exc:
-                raise _bad(
-                    "UNKNOWN_SKU", str(exc),
-                    field="batch_id", http=status.HTTP_404_NOT_FOUND,
-                ) from exc
-            except ValueError as exc:
-                raise _bad(
-                    "APPROVAL_NOT_ACTIVE", str(exc),
-                    field="batch_id", http=status.HTTP_409_CONFLICT,
-                ) from exc
-
         # ── Guard: active destruction request blocks dispatch ─────────────
         active_dr_count_row = await self._db.execute(
             select(func.count(StockDestruction.destruction_id)).where(
@@ -419,14 +451,6 @@ class InventoryService:
         # A wholesaler/retailer may only trade drugs it is verified for. Both
         # the sender and the receiver must be cleared for this drug (no-op for
         # manufacturers and C&F agents, which carry no authorizations).
-        from services.firm_drug_authorization_service import assert_drug_authorized
-        for party in (sender, receiver):
-            try:
-                await assert_drug_authorized(self._db, party, batch.drug_code)
-            except ValueError as exc:
-                raise _bad("DRUG_NOT_AUTHORIZED", str(exc),
-                           field="batch_id", http=status.HTTP_409_CONFLICT) from exc
-
         # Packs are the unit of trade — convert to atomic units for the ledger.
         qty = payload.num_packs * batch.pack_size
 
@@ -477,14 +501,13 @@ class InventoryService:
             raise _bad("ROLE_FORBIDDEN",
                        "Only retailers can sell to customers",
                        http=status.HTTP_403_FORBIDDEN)
-        _assert_license_allows_trading(seller, action="selling stock")
-
         if seller.status != NodeStatusEnum.APPROVED:
             raise _bad("FIRM_NOT_APPROVED",
                        "Your firm is not approved to trade",
                        http=status.HTTP_403_FORBIDDEN)
 
         batch = await self._load_batch(payload.batch_id)
+        await _assert_party_can_trade_batch(self._db, seller, batch, action="selling stock")
 
         if batch.expiry_date < date.today():
             raise _bad(
@@ -509,14 +532,6 @@ class InventoryService:
                 "Cancel or complete it before selling.",
                 field="batch_id",
             )
-
-        # A retailer may only sell drugs it is authorized for.
-        from services.firm_drug_authorization_service import assert_drug_authorized
-        try:
-            await assert_drug_authorized(self._db, seller, batch.drug_code)
-        except ValueError as exc:
-            raise _bad("DRUG_NOT_AUTHORIZED", str(exc),
-                       field="batch_id", http=status.HTTP_409_CONFLICT) from exc
 
         qty = payload.num_packs * batch.pack_size
         if qty <= 0:
@@ -668,7 +683,6 @@ class InventoryService:
         A return that lands at a reseller (e.g. Wholesaler → C&F) leaves
         qty_released untouched — the goods are still in the market.
         """
-        _assert_license_allows_trading(sender, action="returning stock")
         receiver = await self._lookup_node_by_ufid(payload.to_ufid)
         if not _can_return(sender.node_type, receiver.node_type):
             raise _bad(
@@ -677,8 +691,6 @@ class InventoryService:
                 f"{receiver.node_type.value}",
                 field="to_ufid",
             )
-        _assert_license_allows_trading(receiver, action="receiving returned stock")
-
         if receiver.status != NodeStatusEnum.APPROVED:
             raise _bad("FIRM_NOT_APPROVED",
                        "Destination firm is not approved",
@@ -688,6 +700,8 @@ class InventoryService:
                        field="to_ufid")
 
         batch = await self._load_batch(payload.batch_id)
+        await _assert_party_can_trade_batch(self._db, sender, batch, action="returning stock")
+        await _assert_party_can_trade_batch(self._db, receiver, batch, action="receiving returned stock")
         # When returning to a manufacturer, it must be the batch's own
         # manufacturer. Returns to a reseller carry no such constraint.
         if (receiver.node_type == NodeTypeEnum.MANUFACTURER
@@ -738,7 +752,6 @@ class InventoryService:
 
     async def accept(self, txn_id: str, actor: NodeRegistry,
                      payload: AcceptRequest, request: Request) -> TransactionResponse:
-        _assert_license_allows_trading(actor, action="accepting stock")
         return await self._acknowledge(
             txn_id=txn_id, actor=actor,
             new_status=TxnStatusEnum.CONFIRMED,
@@ -1215,18 +1228,31 @@ class InventoryService:
             # Re-check the receiver's drug authorization at accept time — it may
             # have expired/suspended since the dispatch was created. (Returns
             # are never gated, so only guard SALEs.)
-            if txn.txn_type == TxnTypeEnum.SALE:
-                from services.firm_drug_authorization_service import assert_drug_authorized
-                try:
-                    await assert_drug_authorized(self._db, actor, txn.drug_code)
-                except ValueError as exc:
-                    raise _bad("DRUG_NOT_AUTHORIZED", str(exc),
-                               http=status.HTTP_409_CONFLICT) from exc
+            batch = await self._load_batch(txn.batch_id)
+            await _assert_party_can_trade_batch(
+                self._db, actor, batch, action="accepting stock",
+            )
+            excess_crossing = (
+                await _excess_crossing_details(self._db, actor, batch, txn.qty)
+                if txn.txn_type == TxnTypeEnum.SALE else None
+            )
             await self._credit(
                 node_id=txn.to_node_id, batch_id=txn.batch_id,
                 drug_code=txn.drug_code, qty=txn.qty,
                 last_txn_id=txn.txn_id, when=now,
             )
+            if excess_crossing is not None:
+                cap, qty_before, qty_after = excess_crossing
+                self._db.add(SuspiciousMovementAlert(
+                    alert_id=str(ulid.new()),
+                    txn_id=txn.txn_id,
+                    recipient_node_id=actor.node_id,
+                    drug_code=txn.drug_code,
+                    stock_limit=cap,
+                    qty_before=qty_before,
+                    qty_after=qty_after,
+                    detected_at=now,
+                ))
             # On CONFIRMED return: qty_released only decreases when the goods
             # land back with the batch's *manufacturer* (no longer "released"
             # once in the manufacturer's hands). A return that lands at a

@@ -36,6 +36,7 @@ from .firm_drug_authorization import FirmDrugAuthorization
 from .enums import CfWholesalerLinkStatusEnum
 from .notification import Notification
 from .audit_log import AuditLog
+from .suspicious_movement_alert import SuspiciousMovementAlert
 
 __all__ = [
     "Base",
@@ -75,4 +76,5 @@ __all__ = [
     "Notification",
     "NotificationKindEnum",
     "AuditLog",
+    "SuspiciousMovementAlert",
 ]

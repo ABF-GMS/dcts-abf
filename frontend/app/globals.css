@@ -58,3 +58,15 @@ body {
 html[lang="pa-IN"] body {
   font-family: "Noto Sans Gurmukhi", "Nirmala UI", var(--font-geist-sans), Arial, sans-serif;
 }
+
+@media (max-width: 767px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+
+  .mobile-table-scroll {
+    -webkit-overflow-scrolling: touch;
+  }
+}

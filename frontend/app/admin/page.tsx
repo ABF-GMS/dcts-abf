@@ -835,7 +835,7 @@ export default function AdminDashboardPage() {
   }
 
   return (
-    <div className="p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="p-4 sm:p-6 space-y-6 max-w-7xl mx-auto">
       {/* ── Header ────────────────────────────────────────────────────────── */}
       <div className="flex items-start justify-between gap-4 flex-wrap">
         <div>
@@ -934,7 +934,7 @@ export default function AdminDashboardPage() {
         <div className="mb-3">
           <SectionTitle>{t("actionCenter")}</SectionTitle>
         </div>
-        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+        <div className="grid grid-cols-1 min-[420px]:grid-cols-2 lg:grid-cols-5 gap-3">
           {isLoading ? (
             Array.from({ length: 5 }).map((_, i) => <Skeleton key={i} className="h-32" />)
           ) : (
@@ -973,11 +973,11 @@ export default function AdminDashboardPage() {
               />
               <ActionCenterCard
                 icon={AlertTriangle}
-                label={t("anomalies")}
-                count={data?.alerts.anomalies_24h ?? 0}
+                label={t("suspiciousMovements")}
+                count={data?.alerts.suspicious_movements_24h ?? 0}
                 href="/admin/insights?tab=suspicious-movements"
                 tone="warn"
-                sub={t("rejectedCancelledTransactions")}
+                sub={t("crossedStockCap")}
               />
             </>
           )}

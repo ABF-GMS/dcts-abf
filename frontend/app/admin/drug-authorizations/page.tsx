@@ -31,6 +31,7 @@ const STATUS_COLOR: Record<MfrFormulationStatus, string> = {
 }
 
 const FILTERS: MfrFormulationStatus[] = ["PENDING", "ACTIVE", "EXPIRED", "SUSPENDED", "REJECTED"]
+type ReviewRow = DrugAuthorization & { coveredDrugs?: DrugAuthorization[] }
 
 export default function DrugAuthorizationsReviewPage() {
   const t = useTranslations("adminReview")
@@ -40,7 +41,7 @@ export default function DrugAuthorizationsReviewPage() {
   const locale = useLocale()
   const qc = useQueryClient()
   const [statusFilter, setStatusFilter] = useState<MfrFormulationStatus>("PENDING")
-  const [reviewing, setReviewing] = useState<DrugAuthorization | null>(null)
+  const [reviewing, setReviewing] = useState<ReviewRow | null>(null)
 
   const { data, isLoading } = useQuery({
     queryKey: ["drug-auth", "review", statusFilter],
@@ -52,13 +53,16 @@ export default function DrugAuthorizationsReviewPage() {
   const refresh = () => qc.invalidateQueries({ queryKey: ["drug-auth", "review"] })
 
   const act = async (
-    row: DrugAuthorization,
+    row: ReviewRow,
     action: "approve" | "reject" | "suspend" | "reinstate",
     notes: string,
   ) => {
     try {
+      const target = row.license_group_id && row.node_type === "CF_AGENT"
+        ? `/v1/inspector/drug-authorizations/groups/${row.license_group_id}/${action}`
+        : `/v1/inspector/drug-authorizations/${row.authorization_id}/${action}`
       await apiPatch(
-        `/v1/inspector/drug-authorizations/${row.authorization_id}/${action}`,
+        target,
         { notes: notes || null },
       )
       toast.success(t("actionSuccess"))
@@ -79,9 +83,22 @@ export default function DrugAuthorizationsReviewPage() {
       toast.error(extractError(err))
     }
   }
+  const reviewRows: ReviewRow[] = []
+  const cfGroups = new Map<string, ReviewRow>()
+  for (const row of data?.items ?? []) {
+    if (row.node_type === "CF_AGENT" && row.license_group_id) {
+      const existing = cfGroups.get(row.license_group_id)
+      if (existing) existing.coveredDrugs?.push(row)
+      else {
+        const grouped = { ...row, coveredDrugs: [row] }
+        cfGroups.set(row.license_group_id, grouped)
+        reviewRows.push(grouped)
+      }
+    } else reviewRows.push(row)
+  }
 
   return (
-    <div className="px-6 py-6 max-w-6xl mx-auto">
+    <div className="px-4 sm:px-6 py-6 max-w-6xl mx-auto">
       <div className="mb-6">
         <ComplianceReviewTabs />
       </div>
@@ -128,22 +145,36 @@ export default function DrugAuthorizationsReviewPage() {
             {isLoading && (
               <tr><td className="px-4 py-6 text-gray-400" colSpan={5}>{tCommon("loading")}</td></tr>
             )}
-            {data?.items.length === 0 && (
+            {reviewRows.length === 0 && (
               <tr><td className="px-4 py-6 text-gray-400" colSpan={5}>
                 {t("noAuthorizations")}
               </td></tr>
             )}
-            {data?.items.map((row) => (
+            {reviewRows.map((row) => (
               <tr key={row.authorization_id} className="hover:bg-gray-50">
                 <td className="px-4 py-3">
                   <div className="text-gray-900">{row.trade_name ?? row.node_id}</div>
                   <div className="text-xs text-gray-500">{row.node_type ? tRoles(row.node_type) : "-"}</div>
                 </td>
                 <td className="px-4 py-3">
-                  <div className="text-gray-900">{row.generic_name ?? row.drug_code}</div>
-                  <div className="text-xs text-gray-500">
-                    {row.drug_code}{row.schedule_class && ` - ${t("schedule", { value: row.schedule_class })}`}
-                  </div>
+                  {row.coveredDrugs ? (
+                    <div className="space-y-1">
+                      {row.coveredDrugs.map((drug) => (
+                        <div key={drug.authorization_id} className="text-gray-900">
+                          {drug.generic_name ?? drug.drug_code}
+                          <span className="ml-1 text-xs text-gray-500">({drug.drug_code})</span>
+                        </div>
+                      ))}
+                      <div className="text-xs text-gray-500">{row.license_no}</div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="text-gray-900">{row.generic_name ?? row.drug_code}</div>
+                      <div className="text-xs text-gray-500">
+                        {row.drug_code}{row.schedule_class && ` - ${t("schedule", { value: row.schedule_class })}`}
+                      </div>
+                    </>
+                  )}
                 </td>
                 <td className="px-4 py-3 text-gray-600">
                   {new Date(row.doc_expires_at).toLocaleDateString(locale === "pa" ? "pa-IN" : "en-IN")}

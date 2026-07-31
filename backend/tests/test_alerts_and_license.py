@@ -17,6 +17,8 @@ from models.product_master import ProductMaster
 from models.stock_ledger import StockLedger
 from schemas.inventory import CustomerSaleRequest
 from services.inventory_service import InventoryService
+from services import firm_drug_authorization_service
+from schemas.firm_drug_authorizations import DrugAuthorizationCreateRequest
 from services.stock_alert_service import compute_excess_stock
 
 pytestmark = pytest.mark.asyncio
@@ -121,3 +123,51 @@ async def test_expired_license_allows_existing_stock_sale(db, manufacturer, reta
         fake_request,
     )
     assert resp.qty == 10
+
+
+async def test_cf_drug_licence_covers_multiple_drugs_and_is_required(
+    db, cf_agent, seed_drug, admin,
+):
+    """One C&F drug licence can cover multiple named molecules."""
+    first = ProductMaster(
+        drug_code="CF-LIC-001", generic_name="C&F Licence Test Drug One",
+        schedule_class=seed_drug.schedule_class,
+    )
+    second = ProductMaster(
+        drug_code="CF-LIC-002", generic_name="C&F Licence Test Drug Two",
+        schedule_class=seed_drug.schedule_class,
+    )
+    db.add_all([first, second])
+    await db.flush()
+
+    await firm_drug_authorization_service.authorization_create(
+        db, cf_agent,
+        DrugAuthorizationCreateRequest(
+            drug_codes=[first.drug_code, second.drug_code],
+            doc_s3_key="firm-drug-auth/cf-test.pdf",
+            doc_expires_at=date.today() + timedelta(days=365),
+            license_no="CF-DRUG-001",
+            license_authority="Punjab Drug Control",
+        ),
+    )
+    rows = (await db.execute(
+        select(FirmDrugAuthorization).where(
+            FirmDrugAuthorization.node_id == cf_agent.node_id,
+        )
+    )).scalars().all()
+    rows = [row for row in rows if row.license_no == "CF-DRUG-001"]
+    assert len(rows) == 2
+    assert len({row.license_group_id for row in rows}) == 1
+
+    result = await firm_drug_authorization_service.reviewer_group_action(
+        db, admin, rows[0].license_group_id, "approve", "Licence verified",
+    )
+    assert result.total == 2
+    assert {item.status for item in result.items} == {MfrFormulationStatusEnum.ACTIVE}
+    await firm_drug_authorization_service.assert_drug_authorized(
+        db, cf_agent, first.drug_code,
+    )
+    with pytest.raises(ValueError, match="no authorization"):
+        await firm_drug_authorization_service.assert_drug_authorized(
+            db, cf_agent, "NOT-LICENSED",
+        )

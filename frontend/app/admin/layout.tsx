@@ -15,6 +15,8 @@ import {
   Boxes,
   FileCheck2,
   LineChart,
+  Menu,
+  X,
   type LucideIcon,
 } from "lucide-react"
 import { useAuthStore } from "@/store/auth"
@@ -33,6 +35,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const { profile, accessToken, fetchProfile, signOut } = useAuthStore()
   const [loading, setLoading] = useState(true)
   const [collapsed, setCollapsed] = useState(false)
+  const [mobileNavOpen, setMobileNavOpen] = useState(false)
 
   useEffect(() => {
     if (typeof window === "undefined") return
@@ -129,9 +132,13 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
   return (
     <div className="min-h-screen bg-gray-50 flex">
+      {mobileNavOpen && (
+        <button type="button" aria-label={t("closeNavigation")} className="fixed inset-0 z-40 bg-black/40 md:hidden" onClick={() => setMobileNavOpen(false)} />
+      )}
       <aside
-        className={`${collapsed ? "w-16" : "w-56"} shrink-0 bg-white border-r border-gray-200 flex flex-col transition-[width] duration-200 sticky top-0 h-screen`}
+        className={`fixed inset-y-0 left-0 z-50 w-72 bg-white border-r border-gray-200 flex flex-col relative transition-transform duration-200 ${mobileNavOpen ? "translate-x-0" : "-translate-x-full"} md:sticky md:top-0 md:h-screen md:z-auto md:translate-x-0 md:shrink-0 md:transition-[width] ${collapsed ? "md:w-16" : "md:w-56"}`}
       >
+        <Button variant="ghost" size="icon" className="absolute right-2 top-3 md:hidden" onClick={() => setMobileNavOpen(false)} aria-label={t("closeNavigation")}><X className="h-5 w-5" /></Button>
         <div className={`px-3 py-5 border-b border-gray-100 flex items-center ${collapsed ? "justify-center" : "justify-start"}`}>
           {!collapsed ? (
             <div className="flex items-center gap-2 px-1">
@@ -161,6 +168,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
               <Link
                 key={href}
                 href={href}
+                onClick={() => setMobileNavOpen(false)}
                 title={collapsed ? label : undefined}
                 className={`flex items-center gap-2.5 px-3 py-2 rounded-md text-sm font-medium transition-colors ${
                   active
@@ -209,7 +217,8 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       </aside>
 
       <main className="flex-1 overflow-auto flex flex-col">
-        <div className="sticky top-0 z-20 bg-white/80 backdrop-blur border-b border-gray-200 h-12 flex items-center justify-end gap-3 px-4">
+        <div className="sticky top-0 z-20 bg-white/80 backdrop-blur border-b border-gray-200 h-12 flex items-center justify-between gap-3 px-4">
+          <Button variant="ghost" size="icon" className="md:hidden h-10 w-10 -ml-2" onClick={() => setMobileNavOpen(true)} aria-label={t("openNavigation")}><Menu className="h-5 w-5" /></Button>
           <LanguageSwitcher />
           <NotificationBell />
         </div>

@@ -96,7 +96,7 @@ export default function MoleculeApprovalsPage() {
   })
 
   return (
-    <div className="px-6 py-6 max-w-6xl mx-auto">
+    <div className="px-4 sm:px-6 py-6 max-w-6xl mx-auto">
       <div className="flex items-start justify-between mb-6">
         <div className="flex items-center gap-3">
           <div className="h-10 w-10 rounded-lg bg-violet-600 flex items-center justify-center">
@@ -169,7 +169,7 @@ export default function MoleculeApprovalsPage() {
                     <td className="px-4 py-3 text-xs text-gray-500">
                       {row.reviewed_at
                         ? new Date(row.reviewed_at).toLocaleDateString("en-IN")
-                        : "â€”"}
+                        : t("notReviewed")}
                       {row.review_notes && (
                         <div className="text-amber-700 mt-0.5">&ldquo;{row.review_notes}&rdquo;</div>
                       )}
@@ -422,7 +422,7 @@ function ReuploadModal({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
-      <form onSubmit={submit} className="bg-white rounded-lg w-full max-w-md">
+      <form onSubmit={submit} className="bg-white rounded-lg w-full max-w-md max-h-[90vh] overflow-y-auto">
         <div className="px-6 py-4 border-b border-gray-200">
           <h2 className="text-lg font-semibold">{t("reuploadApproval")}</h2>
           <p className="text-xs text-gray-500 mt-1">
@@ -502,7 +502,7 @@ function AddSkuModal({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
-      <form onSubmit={submit} className="bg-white rounded-lg w-full max-w-md">
+      <form onSubmit={submit} className="bg-white rounded-lg w-full max-w-md max-h-[90vh] overflow-y-auto">
         <div className="px-6 py-4 border-b border-gray-200">
           <h2 className="text-lg font-semibold">{t("addSku")}</h2>
           <p className="text-xs text-gray-500 mt-1">
@@ -510,7 +510,7 @@ function AddSkuModal({
           </p>
         </div>
         <div className="px-6 py-4 space-y-3">
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <Label>{t("dosageForm")}</Label>
               <select

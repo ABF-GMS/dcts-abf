@@ -155,6 +155,9 @@ export interface DrugAuthorization {
   schedule_class: ScheduleClass | null
   doc_s3_key: string
   doc_expires_at: string
+  license_group_id: string | null
+  license_no: string | null
+  license_authority: string | null
   status: MfrFormulationStatus
   reviewed_by: string | null
   reviewed_at: string | null
@@ -168,14 +171,19 @@ export interface DrugAuthorizationListResponse {
 }
 
 export interface DrugAuthorizationCreateRequest {
-  drug_code: string
+  drug_code?: string
+  drug_codes?: string[]
   doc_s3_key: string
   doc_expires_at: string
+  license_no?: string
+  license_authority?: string
 }
 
 export interface DrugAuthorizationReuploadRequest {
   doc_s3_key: string
   doc_expires_at: string
+  license_no?: string
+  license_authority?: string
 }
 
 export interface FormulationListResponse {
@@ -783,7 +791,7 @@ export interface AdminAlerts {
   expiring_soon_batches: number
   pending_destructions: number
   licenses_expiring_30d: number
-  anomalies_24h: number
+  suspicious_movements_24h: number
   expired_stock_not_destroyed: number
   firms_with_bad_docs: number
   pending_license_renewals: number
@@ -938,8 +946,7 @@ export type TrendMetric =
   | "dispatched_qty"
   | "accepted_qty"
   | "destroyed_qty"
-  | "anomaly_rate"
-  | "schedule_x_share"
+  | "expired_stock"
 
 export interface TrendPoint {
   bucket: string
