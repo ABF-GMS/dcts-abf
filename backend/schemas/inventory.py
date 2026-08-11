@@ -115,8 +115,13 @@ class CustomerSaleRequest(BaseModel):
     is num_packs * batch.pack_size.
     """
     batch_id: str = Field(min_length=1, max_length=36)
-    num_packs: int = Field(gt=0, description="Number of packs sold")
-    customer_name: str = Field(min_length=2, max_length=255)
+    units_dispensed: int = Field(gt=0, description="Individual units dispensed from held stock")
+    customer_name: str = Field(min_length=2, max_length=255, description="Patient name")
+    patient_mobile: Optional[str] = Field(default=None, max_length=20)
+    patient_aadhaar: Optional[str] = Field(default=None, max_length=20)
+    prescriber_name: str = Field(min_length=2, max_length=255)
+    prescriber_registration_no: str = Field(min_length=2, max_length=100)
+    prescription_doc_s3_key: str = Field(min_length=1, max_length=500)
     invoice_no: str = Field(min_length=1, max_length=100)
     invoice_date: date
 
@@ -130,6 +135,11 @@ class CustomerSaleResponse(BaseModel):
     drug_generic_name: Optional[str] = None
     qty: int = Field(description="Atomic units sold (num_packs * pack_size)")
     customer_name: str
+    patient_mobile_masked: Optional[str] = None
+    patient_aadhaar_masked: Optional[str] = None
+    prescriber_name: str
+    prescriber_registration_no: str
+    prescription_doc_s3_key: Optional[str] = None
     invoice_no: str
     invoice_date: date
     sold_at: datetime

@@ -10,7 +10,7 @@ website. The two **staff** accounts below (Inspector and Admin) are created by a
 seed script — they cannot self-register, so their logins are recorded here.
 
 All users log in at the same place: **`/sign-in`** on the website
-(`http://localhost:3000/sign-in` in local development). The system reads the
+(`http://localhost:3101/sign-in` in local development). The system reads the
 account type after login and sends each person to the right dashboard.
 
 ---

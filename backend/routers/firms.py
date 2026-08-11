@@ -17,6 +17,7 @@ from sqlalchemy.orm import aliased
 from core.database import get_db
 from core.deps import get_current_node, require_approved
 from models.batch_registry import BatchRegistry
+from models.customer_sale import CustomerSale
 from models.firm_drug_authorization import FirmDrugAuthorization
 from models.enums import (
     DestructionStatusEnum,
@@ -668,6 +669,13 @@ async def get_document_view_url(
         )
     )).scalars().all()
     owned_keys.update(authorization_docs)
+    prescription_docs = (await db.execute(
+        select(CustomerSale.prescription_doc_s3_key).where(
+            CustomerSale.retailer_node_id == node.node_id,
+            CustomerSale.prescription_doc_s3_key.is_not(None),
+        )
+    )).scalars().all()
+    owned_keys.update(prescription_docs)
     # Renewal docs submitted by this firm (pending or historical)
     renewal_doc_rows = (await db.execute(
         select(
@@ -847,11 +855,17 @@ def _require_mfr(node: NodeRegistry) -> None:
 
 
 def _require_reseller(node: NodeRegistry) -> None:
-    if node.node_type not in (NodeTypeEnum.CF_AGENT, NodeTypeEnum.WHOLESALER, NodeTypeEnum.RETAILER):
+    if node.node_type not in (
+        NodeTypeEnum.CF_AGENT,
+        NodeTypeEnum.WHOLESALER,
+        NodeTypeEnum.RETAILER,
+        NodeTypeEnum.HOSPITAL,
+        NodeTypeEnum.DE_ADDICTION_CENTER,
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail={"code": "ROLE_FORBIDDEN",
-                    "message": "Only C&F agents, wholesalers, and retailers manage drug authorizations"},
+                    "message": "Only C&F agents, wholesalers, retailers, hospitals, and de-addiction centres manage drug authorizations"},
         )
 
 

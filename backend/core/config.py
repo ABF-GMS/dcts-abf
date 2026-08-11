@@ -52,6 +52,11 @@ class Settings(BaseSettings):
     # In prod this comes from SSM SecureString; in dev set directly in .env
     cloudfront_private_key: str = ""
 
+    # Fernet key used for optional patient identifiers in terminal dispensing.
+    # Production must provide a 32-byte url-safe base64 Fernet key through the
+    # PATIENT_DATA_ENCRYPTION_KEY environment variable.
+    patient_data_encryption_key: str = ""
+
     # ── GSTIN verification ───────────────────────────────────
     # Configurable upstream — empty disables live verification.
     # Endpoint should accept GET {url}/{gstin} and return JSON with at least

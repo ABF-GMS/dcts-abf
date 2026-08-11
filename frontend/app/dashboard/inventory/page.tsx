@@ -51,7 +51,7 @@ import {
   RETURN_REASON_LABELS,
   packsOf,
 } from "@/lib/inventory"
-import { uploadDestructionCert, uploadTxnDoc } from "@/lib/manufacturer"
+import { uploadDestructionCert, uploadPrescription, uploadTxnDoc } from "@/lib/manufacturer"
 import type {
   AckReasonCode,
   BatchSummary,
@@ -184,6 +184,7 @@ export default function InventoryPage() {
   const isCf = profile.node_type === "CF_AGENT"
   const isWholesaler = profile.node_type === "WHOLESALER"
   const isRetailer = profile.node_type === "RETAILER"
+  const isPatientDispenser = ["RETAILER", "HOSPITAL", "DE_ADDICTION_CENTER"].includes(profile.node_type)
 
   const tabs: { key: string; label: string; icon: React.ReactNode }[] =
     isManufacturer
@@ -213,10 +214,17 @@ export default function InventoryPage() {
                 { key: "stock", label: t("stock"), icon: <Layers className="h-3.5 w-3.5" /> },
                 { key: "inbound", label: t("inbound"), icon: <Inbox className="h-3.5 w-3.5" /> },
                 { key: "outbound", label: t("dispatch"), icon: <Truck className="h-3.5 w-3.5" /> },
-                { key: "customer_sales", label: t("customerSales"), icon: <Store className="h-3.5 w-3.5" /> },
+                { key: "customer_sales", label: t("patientDispensing"), icon: <Store className="h-3.5 w-3.5" /> },
                 { key: "returns", label: t("returns"), icon: <Undo2 className="h-3.5 w-3.5" /> },
               ]
-            : []
+            : isPatientDispenser
+              ? [
+                  { key: "stock", label: t("stock"), icon: <Layers className="h-3.5 w-3.5" /> },
+                  { key: "inbound", label: t("inbound"), icon: <Inbox className="h-3.5 w-3.5" /> },
+                  { key: "customer_sales", label: t("patientDispensing"), icon: <Store className="h-3.5 w-3.5" /> },
+                  { key: "returns", label: t("returns"), icon: <Undo2 className="h-3.5 w-3.5" /> },
+                ]
+              : []
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -272,10 +280,10 @@ export default function InventoryPage() {
         {isWholesaler && tab === "outbound" && <OutboundSection />}
         {isWholesaler && tab === "returns" && <ReturnsSection />}
 
-        {isRetailer && tab === "inbound" && <InboundSection />}
+        {isPatientDispenser && tab === "inbound" && <InboundSection />}
         {isRetailer && tab === "outbound" && <RetailerDispatchSection />}
-        {isRetailer && tab === "customer_sales" && <CustomerSalesSection />}
-        {isRetailer && tab === "returns" && <ReturnsSection />}
+        {isPatientDispenser && tab === "customer_sales" && <CustomerSalesSection />}
+        {isPatientDispenser && tab === "returns" && <ReturnsSection />}
       </main>
     </div>
   )
@@ -730,9 +738,9 @@ function CustomerSalesSection() {
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-base font-semibold">{t("customerSalesTitle")}</h2>
+          <h2 className="text-base font-semibold">{t("patientDispensingTitle")}</h2>
           <p className="text-sm text-muted-foreground">
-            {t("customerSalesDescription")}
+            {t("patientDispensingDescription")}
           </p>
         </div>
         <NewCustomerSaleForm refetch={() => sales.refetch()} />
@@ -743,7 +751,7 @@ function CustomerSalesSection() {
       ) : (sales.data?.length ?? 0) === 0 ? (
         <Card>
           <CardContent className="py-10 text-center text-sm text-muted-foreground">
-            {t("noCustomerSales")}
+            {t("noPatientDispensing")}
           </CardContent>
         </Card>
       ) : (
@@ -753,7 +761,8 @@ function CustomerSalesSection() {
               <thead className="border-b bg-slate-50/60">
                 <tr className="text-left text-xs text-muted-foreground">
                   <th className="px-4 py-2 font-medium">{t("date")}</th>
-                  <th className="px-4 py-2 font-medium">{t("customer")}</th>
+                  <th className="px-4 py-2 font-medium">{t("patient")}</th>
+                  <th className="px-4 py-2 font-medium">{t("prescriber")}</th>
                   <th className="px-4 py-2 font-medium">{t("drug")}</th>
                   <th className="px-4 py-2 font-medium">{t("batch")}</th>
                   <th className="px-4 py-2 font-medium">{t("quantityShort")}</th>
@@ -765,6 +774,7 @@ function CustomerSalesSection() {
                   <tr key={s.sale_id} className="border-b last:border-0">
                     <td className="px-4 py-2">{s.invoice_date}</td>
                     <td className="px-4 py-2 font-medium">{s.customer_name}</td>
+                    <td className="px-4 py-2">{s.prescriber_name}</td>
                     <td className="px-4 py-2">{s.drug_generic_name ?? s.drug_code}</td>
                     <td className="px-4 py-2">{s.batch_no ?? "—"}</td>
                     <td className="px-4 py-2">{s.qty} {t("units")}</td>
@@ -787,11 +797,16 @@ function NewCustomerSaleForm({ refetch }: { refetch: () => void }) {
   const [open, setOpen] = useState(false)
   const [form, setForm] = useState({
     batch_id: "",
-    num_packs: "",
+    units_dispensed: "",
     customer_name: "",
+    patient_mobile: "",
+    patient_aadhaar: "",
+    prescriber_name: "",
+    prescriber_registration_no: "",
     invoice_no: "",
     invoice_date: new Date().toISOString().slice(0, 10),
   })
+  const [prescriptionFile, setPrescriptionFile] = useState<File | null>(null)
 
   const stock = useQuery<StockLedgerRow[]>({
     queryKey: ["inventory", "stock"],
@@ -799,24 +814,38 @@ function NewCustomerSaleForm({ refetch }: { refetch: () => void }) {
     enabled: open,
   })
 
-  const resetForm = () =>
+  const resetForm = () => {
     setForm({
       batch_id: "",
-      num_packs: "",
+      units_dispensed: "",
       customer_name: "",
+      patient_mobile: "",
+      patient_aadhaar: "",
+      prescriber_name: "",
+      prescriber_registration_no: "",
       invoice_no: "",
       invoice_date: new Date().toISOString().slice(0, 10),
     })
+    setPrescriptionFile(null)
+  }
 
   const submit = useMutation({
-    mutationFn: () =>
-      inventoryApi.sellToCustomer({
+    mutationFn: async () => {
+      if (!prescriptionFile) throw new Error(t("prescriptionRequired"))
+      const prescription_doc_s3_key = await uploadPrescription(prescriptionFile)
+      return inventoryApi.sellToCustomer({
         batch_id: form.batch_id,
-        num_packs: Number(form.num_packs),
+        units_dispensed: Number(form.units_dispensed),
         customer_name: form.customer_name.trim(),
+        patient_mobile: form.patient_mobile.trim() || null,
+        patient_aadhaar: form.patient_aadhaar.trim() || null,
+        prescriber_name: form.prescriber_name.trim(),
+        prescriber_registration_no: form.prescriber_registration_no.trim(),
+        prescription_doc_s3_key,
         invoice_no: form.invoice_no.trim(),
         invoice_date: form.invoice_date,
-      }),
+      })
+    },
     onSuccess: () => {
       toast.success(t("saleRecorded"))
       setOpen(false)
@@ -828,22 +857,23 @@ function NewCustomerSaleForm({ refetch }: { refetch: () => void }) {
   })
 
   const selectedBatch = (stock.data ?? []).find((b) => b.batch_id === form.batch_id)
-  const availablePacks = selectedBatch
-    ? packsOf(selectedBatch.qty_in_hand, selectedBatch.pack_size)
-    : 0
+  const availableUnits = selectedBatch?.qty_in_hand ?? 0
   const formValid =
     form.batch_id &&
-    Number(form.num_packs) > 0 &&
+    Number(form.units_dispensed) > 0 &&
     form.customer_name.trim().length >= 2 &&
+    form.prescriber_name.trim().length >= 2 &&
+    form.prescriber_registration_no.trim().length >= 2 &&
     form.invoice_no.trim() &&
     form.invoice_date &&
-    (selectedBatch ? availablePacks >= Number(form.num_packs) : true)
+    prescriptionFile &&
+    (selectedBatch ? availableUnits >= Number(form.units_dispensed) : true)
 
   if (!open) {
     return (
       <Button size="sm" onClick={() => setOpen(true)} className="gap-1">
         <PlusCircle className="h-3.5 w-3.5" />
-        {t("newSale")}
+        {t("newPatientDispense")}
       </Button>
     )
   }
@@ -851,9 +881,9 @@ function NewCustomerSaleForm({ refetch }: { refetch: () => void }) {
   return (
     <Card className="w-full">
       <CardHeader>
-        <CardTitle className="text-base">{t("newCustomerSale")}</CardTitle>
+        <CardTitle className="text-base">{t("newPatientDispense")}</CardTitle>
         <CardDescription>
-          {t("newCustomerSaleDescription")}
+          {t("newPatientDispenseDescription")}
         </CardDescription>
       </CardHeader>
       <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -872,34 +902,50 @@ function NewCustomerSaleForm({ refetch }: { refetch: () => void }) {
                 .map((b) => (
                   <SelectItem key={b.batch_id} value={b.batch_id}>
                     {b.batch_no} — {b.drug_generic_name} ·{" "}
-                    {t("packsAvailable", { count: packsOf(b.qty_in_hand, b.pack_size) })}
+                    {b.qty_in_hand} {t("unitsAvailable")}
                   </SelectItem>
                 ))}
             </SelectContent>
           </Select>
         </div>
         <div>
-          <Label>{t("numberOfPacks")}</Label>
+          <Label>{t("unitsDispensed")}</Label>
           <Input
             type="number"
             min={1}
-            value={form.num_packs}
-            onChange={(e) => setForm({ ...form, num_packs: e.target.value })}
+            value={form.units_dispensed}
+            onChange={(e) => setForm({ ...form, units_dispensed: e.target.value })}
             placeholder="0"
           />
           {selectedBatch && (
             <p className="text-xs text-muted-foreground mt-1">
-              {t("packsAvailable", { count: availablePacks })}
+              {availableUnits} {t("unitsAvailable")}
             </p>
           )}
         </div>
         <div>
-          <Label>{t("customerName")}</Label>
+          <Label>{t("patientName")}</Label>
           <Input
             value={form.customer_name}
             onChange={(e) => setForm({ ...form, customer_name: e.target.value })}
-            placeholder={t("walkInCustomer")}
+            placeholder={t("patientName")}
           />
+        </div>
+        <div>
+          <Label>{t("patientMobileOptional")}</Label>
+          <Input value={form.patient_mobile} onChange={(e) => setForm({ ...form, patient_mobile: e.target.value })} />
+        </div>
+        <div>
+          <Label>{t("patientAadhaarOptional")}</Label>
+          <Input value={form.patient_aadhaar} onChange={(e) => setForm({ ...form, patient_aadhaar: e.target.value })} />
+        </div>
+        <div>
+          <Label>{t("prescriberName")}</Label>
+          <Input value={form.prescriber_name} onChange={(e) => setForm({ ...form, prescriber_name: e.target.value })} />
+        </div>
+        <div>
+          <Label>{t("doctorRegistrationNumber")}</Label>
+          <Input value={form.prescriber_registration_no} onChange={(e) => setForm({ ...form, prescriber_registration_no: e.target.value })} />
         </div>
         <div>
           <Label>{t("invoiceBillNumber")}</Label>
@@ -917,6 +963,10 @@ function NewCustomerSaleForm({ refetch }: { refetch: () => void }) {
             onChange={(e) => setForm({ ...form, invoice_date: e.target.value })}
           />
         </div>
+        <div className="md:col-span-2">
+          <Label>{t("prescriptionDocument")}</Label>
+          <Input type="file" accept="application/pdf,image/jpeg,image/jpg,image/png" onChange={(e) => setPrescriptionFile(e.target.files?.[0] ?? null)} />
+        </div>
         <div className="md:col-span-2 flex justify-end gap-2">
           <Button
             variant="outline"
@@ -931,7 +981,7 @@ function NewCustomerSaleForm({ refetch }: { refetch: () => void }) {
             onClick={() => submit.mutate()}
             disabled={!formValid || submit.isPending}
           >
-            {submit.isPending ? t("recording") : t("recordSale")}
+            {submit.isPending ? t("recording") : t("recordDispense")}
           </Button>
         </div>
       </CardContent>

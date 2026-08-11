@@ -50,8 +50,13 @@ export const inventoryApi = {
   // customer sale (retailer → walk-in consumer, terminal)
   sellToCustomer: (body: {
     batch_id: string
-    num_packs: number
+    units_dispensed: number
     customer_name: string
+    patient_mobile?: string | null
+    patient_aadhaar?: string | null
+    prescriber_name: string
+    prescriber_registration_no: string
+    prescription_doc_s3_key: string
     invoice_no: string
     invoice_date: string
   }) => apiPost<CustomerSale>("/v1/inventory/customer-sales", body),

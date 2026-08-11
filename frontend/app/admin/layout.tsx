@@ -14,6 +14,7 @@ import {
   ChevronRight,
   Boxes,
   FileCheck2,
+  FileBarChart,
   LineChart,
   Menu,
   X,
@@ -128,6 +129,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       icon: Pill,
       activeHrefs: ["/admin/formulations", "/admin/geography"],
     },
+    { href: "/admin/reports", label: tNav("reports"), icon: FileBarChart },
   ]
 
   return (

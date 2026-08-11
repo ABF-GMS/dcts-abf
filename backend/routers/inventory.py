@@ -121,7 +121,7 @@ async def create_outward(
     "/customer-sales",
     response_model=ApiResponse[CustomerSaleResponse],
     status_code=status.HTTP_201_CREATED,
-    summary="Retailer sells stock to a walk-in customer (terminal, no acknowledgement)",
+    summary="Dispense held stock to a patient (terminal, no acknowledgement)",
 )
 async def create_customer_sale(
     body: CustomerSaleRequest,
@@ -137,7 +137,7 @@ async def create_customer_sale(
 @router.get(
     "/customer-sales",
     response_model=ApiResponse[list[CustomerSaleResponse]],
-    summary="List the retailer's customer sales (most recent first)",
+    summary="List the caller's patient dispensing records (most recent first)",
 )
 async def list_customer_sales(
     db: AsyncSession = Depends(get_db),
@@ -155,17 +155,17 @@ async def list_customer_sales(
 class TxnDocUploadRequest(BaseModel):
     filename: str
     content_type: str
-    doc_type: str  # validated below: "invoice" or "eway_bill"
+    doc_type: str  # validated below
 
 
 @router.post(
     "/transactions/upload-url",
     response_model=ApiResponse[PresignedUrlResponse],
-    summary="Get a presigned S3 URL for uploading an invoice or e-way bill",
+    summary="Get a presigned S3 URL for a transaction or prescription document",
     description=(
         "Returns a presigned PUT URL so the frontend can upload a document "
-        "directly to S3. doc_type must be 'invoice', 'eway_bill', or "
-        "'destruction_cert'. Upload the file, then pass the s3_key in the "
+        "directly to S3. doc_type may be invoice, e-way bill, destruction "
+        "certificate, or prescription. Upload the file, then pass the s3_key in the "
         "relevant request body."
     ),
 )
@@ -173,11 +173,11 @@ async def get_txn_doc_upload_url(
     body: TxnDocUploadRequest,
     _: NodeRegistry = Depends(require_approved),
 ):
-    if body.doc_type not in ("invoice", "eway_bill", "destruction_cert"):
+    if body.doc_type not in ("invoice", "eway_bill", "destruction_cert", "prescription"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={"code": "INVALID_DOC_TYPE",
-                    "message": "doc_type must be 'invoice' or 'eway_bill'"},
+                    "message": "Unsupported document type"},
         )
     s3 = get_s3_service()
     try:

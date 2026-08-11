@@ -17,11 +17,14 @@ Locking discipline (the single most important rule in this file):
     order: ascending (node_id, batch_id) tuple.
 """
 import logging
+import base64
+import hashlib
 from datetime import UTC, date, datetime, timedelta
 from typing import Iterable, Optional
 
 import ulid
 from fastapi import HTTPException, Request, status
+from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -113,9 +116,9 @@ def _client_ip(request: Request) -> str:
 # source of truth for routing — extend it here rather than adding new
 # node-type checks scattered through the dispatch/return entry points.
 SUPPLY_EDGES: dict[NodeTypeEnum, set[NodeTypeEnum]] = {
-    NodeTypeEnum.MANUFACTURER: {NodeTypeEnum.CF_AGENT, NodeTypeEnum.WHOLESALER},
-    NodeTypeEnum.CF_AGENT: {NodeTypeEnum.WHOLESALER, NodeTypeEnum.RETAILER},
-    NodeTypeEnum.WHOLESALER: {NodeTypeEnum.RETAILER},
+    NodeTypeEnum.MANUFACTURER: {NodeTypeEnum.CF_AGENT, NodeTypeEnum.WHOLESALER, NodeTypeEnum.HOSPITAL, NodeTypeEnum.DE_ADDICTION_CENTER},
+    NodeTypeEnum.CF_AGENT: {NodeTypeEnum.WHOLESALER, NodeTypeEnum.RETAILER, NodeTypeEnum.HOSPITAL, NodeTypeEnum.DE_ADDICTION_CENTER},
+    NodeTypeEnum.WHOLESALER: {NodeTypeEnum.RETAILER, NodeTypeEnum.HOSPITAL, NodeTypeEnum.DE_ADDICTION_CENTER},
     # Retailer outbound: a retailer dispatches to registered end-points
     # (hospitals, de-addiction centres). Sales to walk-in customers have no
     # UFID and are handled out-of-band via CustomerSale, not this graph.
@@ -123,6 +126,31 @@ SUPPLY_EDGES: dict[NodeTypeEnum, set[NodeTypeEnum]] = {
         NodeTypeEnum.HOSPITAL, NodeTypeEnum.DE_ADDICTION_CENTER,
     },
 }
+
+
+def _patient_cipher() -> Fernet:
+    """Return the configured patient-data cipher, with a stable local-dev fallback."""
+    from core.config import get_settings
+    configured = get_settings().patient_data_encryption_key.strip()
+    if configured:
+        return Fernet(configured.encode())
+    # Keeps local/demo data unreadable at rest without pretending to be a KMS key.
+    key = base64.urlsafe_b64encode(hashlib.sha256(b"dcts-local-dev-patient-data").digest())
+    return Fernet(key)
+
+
+def _encrypt_patient_value(value: str | None) -> str | None:
+    return _patient_cipher().encrypt(value.encode()).decode() if value else None
+
+
+def _mask_patient_value(encrypted: str | None, *, visible: int = 4) -> str | None:
+    if not encrypted:
+        return None
+    try:
+        value = _patient_cipher().decrypt(encrypted.encode()).decode()
+    except (InvalidToken, ValueError):
+        return "Masked"
+    return ("*" * max(0, len(value) - visible)) + value[-visible:]
 
 
 def _can_dispatch(from_type: NodeTypeEnum, to_type: NodeTypeEnum) -> bool:
@@ -497,9 +525,14 @@ class InventoryService:
         batch_registry.qty_released is untouched — the units were counted as
         released when they first left the manufacturer.
         """
-        if seller.node_type != NodeTypeEnum.RETAILER:
+        dispensing_types = {
+            NodeTypeEnum.RETAILER,
+            NodeTypeEnum.HOSPITAL,
+            NodeTypeEnum.DE_ADDICTION_CENTER,
+        }
+        if seller.node_type not in dispensing_types:
             raise _bad("ROLE_FORBIDDEN",
-                       "Only retailers can sell to customers",
+                       "Only retailers, hospitals, and de-addiction centres can dispense to patients",
                        http=status.HTTP_403_FORBIDDEN)
         if seller.status != NodeStatusEnum.APPROVED:
             raise _bad("FIRM_NOT_APPROVED",
@@ -533,9 +566,9 @@ class InventoryService:
                 field="batch_id",
             )
 
-        qty = payload.num_packs * batch.pack_size
+        qty = payload.units_dispensed
         if qty <= 0:
-            raise _bad("INVALID_QTY", "qty must be positive", field="num_packs")
+            raise _bad("INVALID_QTY", "units dispensed must be positive", field="units_dispensed")
 
         # Lock + validate the retailer's stock on hand.
         ledger_row = await self._lock_ledger_row(seller.node_id, batch.batch_id)
@@ -547,7 +580,7 @@ class InventoryService:
                 "STOCK_INSUFFICIENT",
                 f"Stock on hand ({ledger_row.qty_in_hand}) is less than "
                 f"requested qty ({qty})",
-                field="num_packs",
+                field="units_dispensed",
             )
 
         now = _now()
@@ -562,6 +595,11 @@ class InventoryService:
             drug_code=batch.drug_code,
             qty=qty,
             customer_name=payload.customer_name,
+            patient_mobile_encrypted=_encrypt_patient_value(payload.patient_mobile),
+            patient_aadhaar_encrypted=_encrypt_patient_value(payload.patient_aadhaar),
+            prescriber_name=payload.prescriber_name,
+            prescriber_registration_no=payload.prescriber_registration_no,
+            prescription_doc_s3_key=payload.prescription_doc_s3_key,
             invoice_no=payload.invoice_no,
             invoice_date=payload.invoice_date,
             logged_by=seller.node_id,
@@ -586,6 +624,8 @@ class InventoryService:
                 "qty": qty,
                 "customer_name": payload.customer_name,
                 "invoice_no": payload.invoice_no,
+                "prescriber_name": payload.prescriber_name,
+                "prescription_document_attached": True,
             },
             user_agent=user_agent,
             logged_at=now,
@@ -619,6 +659,11 @@ class InventoryService:
             drug_generic_name=drug.generic_name if drug else None,
             qty=qty,
             customer_name=payload.customer_name,
+            patient_mobile_masked=_mask_patient_value(sale.patient_mobile_encrypted),
+            patient_aadhaar_masked=_mask_patient_value(sale.patient_aadhaar_encrypted),
+            prescriber_name=payload.prescriber_name,
+            prescriber_registration_no=payload.prescriber_registration_no,
+            prescription_doc_s3_key=payload.prescription_doc_s3_key,
             invoice_no=payload.invoice_no,
             invoice_date=payload.invoice_date,
             sold_at=now,
@@ -653,6 +698,11 @@ class InventoryService:
                 drug_generic_name=drug.generic_name,
                 qty=sale.qty,
                 customer_name=sale.customer_name,
+                patient_mobile_masked=_mask_patient_value(sale.patient_mobile_encrypted),
+                patient_aadhaar_masked=_mask_patient_value(sale.patient_aadhaar_encrypted),
+                prescriber_name=sale.prescriber_name,
+                prescriber_registration_no=sale.prescriber_registration_no,
+                prescription_doc_s3_key=sale.prescription_doc_s3_key,
                 invoice_no=sale.invoice_no,
                 invoice_date=sale.invoice_date,
                 sold_at=sale.sold_at,

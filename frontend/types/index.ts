@@ -345,6 +345,11 @@ export interface CustomerSale {
   drug_generic_name: string | null
   qty: number
   customer_name: string
+  patient_mobile_masked: string | null
+  patient_aadhaar_masked: string | null
+  prescriber_name: string
+  prescriber_registration_no: string
+  prescription_doc_s3_key: string | null
   invoice_no: string
   invoice_date: string
   sold_at: string

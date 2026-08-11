@@ -234,10 +234,11 @@ class FirmBaseRequest(BaseModel):
     @model_validator(mode="after")
     def drug_authorizations_only_for_resellers(self) -> "FirmBaseRequest":
         if self.drug_authorizations and self.node_type not in (
-            NodeTypeEnum.WHOLESALER, NodeTypeEnum.RETAILER,
+            NodeTypeEnum.CF_AGENT, NodeTypeEnum.WHOLESALER, NodeTypeEnum.RETAILER,
+            NodeTypeEnum.HOSPITAL, NodeTypeEnum.DE_ADDICTION_CENTER,
         ):
             raise ValueError(
-                "Per-drug authorizations can only be declared by wholesalers and retailers."
+                "Per-drug authorizations can only be declared by C&F agents, wholesalers, retailers, hospitals, and de-addiction centres."
             )
         return self
 

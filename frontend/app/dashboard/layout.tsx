@@ -11,6 +11,7 @@ import {
   ShieldCheck,
   FlaskConical,
   FileCheck2,
+  FileBarChart,
   UserCircle,
   KeyRound,
   Handshake,
@@ -149,8 +150,9 @@ export default function DashboardLayout({
   const isCf = profile.node_type === "CF_AGENT";
   const isWholesaler = profile.node_type === "WHOLESALER";
   const isRetailer = profile.node_type === "RETAILER";
+  const isHealthcare = profile.node_type === "HOSPITAL" || profile.node_type === "DE_ADDICTION_CENTER";
   const isParty = isCf || isWholesaler; // C&F ↔ Wholesaler partnership eligible
-  const isReseller = isCf || isWholesaler || isRetailer; // carry per-drug authorizations
+  const isReseller = isCf || isWholesaler || isRetailer || isHealthcare; // carry per-drug authorizations
 
   const allNavItems = [
     {
@@ -172,6 +174,13 @@ export default function DashboardLayout({
       href: "/dashboard/transactions",
       label: tNav("transactions"),
       icon: ArrowLeftRight,
+      alwaysShow: false,
+      show: true,
+    },
+    {
+      href: "/dashboard/reports",
+      label: tNav("reports"),
+      icon: FileBarChart,
       alwaysShow: false,
       show: true,
     },

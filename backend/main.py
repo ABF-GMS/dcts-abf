@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse
 from core.cognito import get_verifier
 from core.config import get_settings
 from middleware.audit import audit_trail_middleware
-from routers import admin, admin_stocks, audit, auth, cf_wholesaler_links, firms, geography, inspector, inventory, notifications, products
+from routers import admin, admin_stocks, audit, auth, cf_wholesaler_links, firms, geography, inspector, inventory, notifications, products, reports
 
 settings = get_settings()
 
@@ -76,7 +76,7 @@ app.add_middleware(
         ["*"]
         if settings.debug
         else [
-            "http://localhost:3000",
+            "http://localhost:3101",
             "http://46.225.136.102:9000",
         ]
     ),
@@ -176,6 +176,7 @@ app.include_router(admin_stocks.router, prefix=PREFIX)
 app.include_router(notifications.router, prefix=PREFIX)
 app.include_router(cf_wholesaler_links.router, prefix=PREFIX)
 app.include_router(products.router, prefix=PREFIX)
+app.include_router(reports.router, prefix=PREFIX)
 
 
 # ── Health check ──────────────────────────────────────────────────────────────

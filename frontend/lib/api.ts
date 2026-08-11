@@ -2,7 +2,7 @@ import axios, { AxiosError, type InternalAxiosRequestConfig } from "axios"
 import { localizeApiError } from "@/i18n/client"
 
 export const api = axios.create({
-  baseURL: process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000",
+  baseURL: process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8101",
   headers: { 
     "Content-Type": "application/json",
   },
@@ -44,7 +44,7 @@ api.interceptors.response.use(
           if (refreshToken) {
             // Call the refresh endpoint
             const res = await axios.post<{ data: { access_token: string, id_token: string } }>(
-              `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000"}/v1/auth/refresh`,
+              `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8101"}/v1/auth/refresh`,
               { refresh_token: refreshToken }
             )
 

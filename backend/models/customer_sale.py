@@ -59,6 +59,11 @@ class CustomerSale(Base):
     # ── Sale details ─────────────────────────────────────────────────────
     qty: Mapped[int] = mapped_column(Integer, nullable=False)  # atomic units
     customer_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    patient_mobile_encrypted: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    patient_aadhaar_encrypted: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    prescriber_name: Mapped[str] = mapped_column(String(255), nullable=False, server_default="")
+    prescriber_registration_no: Mapped[str] = mapped_column(String(100), nullable=False, server_default="")
+    prescription_doc_s3_key: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
 
     invoice_no: Mapped[str] = mapped_column(String(100), nullable=False)
     invoice_date: Mapped[date] = mapped_column(Date, nullable=False)

@@ -118,8 +118,11 @@ async def test_expired_license_allows_existing_stock_sale(db, manufacturer, reta
     svc = InventoryService(db)
     resp = await svc.sell_to_customer(
         retailer,
-        CustomerSaleRequest(batch_id=batch.batch_id, num_packs=10,
-                            customer_name="Walk-in", invoice_no="L-1", invoice_date=date.today()),
+        CustomerSaleRequest(batch_id=batch.batch_id, units_dispensed=10,
+                            customer_name="Walk-in", prescriber_name="Dr Test",
+                            prescriber_registration_no="REG-001",
+                            prescription_doc_s3_key="s3://demo-dcts/prescriptions/test.pdf",
+                            invoice_no="L-1", invoice_date=date.today()),
         fake_request,
     )
     assert resp.qty == 10

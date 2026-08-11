@@ -10,7 +10,7 @@ services:
       POSTGRES_USER: dcts
       POSTGRES_PASSWORD: dcts
     ports:
-      - "5433:5432"   # 5432 already occupied by local Postgres; use 5433 on host
+      - "5441:5432"   # DCTS local Postgres host port; 5432 inside the Docker network
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -29,7 +29,7 @@ services:
     env_file:
       - ./backend/.env
     ports:
-      - "8000:8000"
+      - "8101:8000"
     depends_on:
       postgres:
         condition: service_healthy
@@ -58,12 +58,12 @@ services:
     container_name: dcts-frontend
     restart: unless-stopped
     ports:
-      - "3000:3000"
+      - "3101:3000"
     depends_on:
       - backend
     environment:
       # API URL used by the browser — must be reachable from the host machine
-      NEXT_PUBLIC_API_URL: http://localhost:8000
+      NEXT_PUBLIC_API_URL: http://localhost:8101
     volumes:
       # Mount source for hot-reload; node_modules stays inside the container
       - ./frontend:/app

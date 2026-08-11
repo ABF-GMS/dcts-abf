@@ -1658,7 +1658,7 @@ async def main() -> None:
         await seed_partnerships(db, cfas, whls)
 
         print("\n[3f] Drug authorizations (wholesalers + retailers)")
-        await grant_drug_authorizations(db, whls + rets)
+        await grant_drug_authorizations(db, whls + rets + hosps + dacs)
 
         print("\n[4] Edge-case firms")
         await sprinkle_edge_case_firms(db, admin)

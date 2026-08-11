@@ -40,7 +40,13 @@ from services.notification_service import notify
 logger = logging.getLogger(__name__)
 
 # Only these firm types carry per-drug authorizations / are gated.
-GATED_TYPES = {NodeTypeEnum.CF_AGENT, NodeTypeEnum.WHOLESALER, NodeTypeEnum.RETAILER}
+GATED_TYPES = {
+    NodeTypeEnum.CF_AGENT,
+    NodeTypeEnum.WHOLESALER,
+    NodeTypeEnum.RETAILER,
+    NodeTypeEnum.HOSPITAL,
+    NodeTypeEnum.DE_ADDICTION_CENTER,
+}
 
 
 # ── Hydration ────────────────────────────────────────────────────────────────
@@ -110,7 +116,7 @@ async def authorization_create(
 ) -> DrugAuthorizationResponse:
     if firm.node_type not in GATED_TYPES:
         raise PermissionError(
-            "Only C&F agents, wholesalers, and retailers register drug authorizations."
+            "Only C&F agents, wholesalers, retailers, hospitals, and de-addiction centres register drug authorizations."
         )
     drugs = (await db.execute(
         select(ProductMaster).where(ProductMaster.drug_code.in_(payload.drug_codes))

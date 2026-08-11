@@ -2,7 +2,7 @@
 
 ## Test Scope
 
-Run these tests against the local stack at `http://localhost:3000`.
+Run these tests against the local stack at `http://localhost:3101`.
 Use a new invoice number and batch number for every movement test.
 
 ## Role Login Coverage

@@ -18,9 +18,9 @@ docker compose up -d
 
 | Service  | URL                   |
 |----------|-----------------------|
-| Frontend | http://localhost:3000 |
-| Backend  | http://localhost:8000 |
-| Postgres | localhost:5433        |
+| Frontend | http://localhost:3101 |
+| Backend  | http://localhost:8101 |
+| Postgres | localhost:5441        |
 
 Run migrations (first run or after schema changes):
 
@@ -112,8 +112,8 @@ docker compose exec backend uv run python scripts/seed_inspector.py
 
 ## API reference
 
-Base URL (local): `http://localhost:8000`
-Full interactive docs: http://localhost:8000/docs
+Base URL (local): `http://localhost:8101`
+Full interactive docs: http://localhost:8101/docs
 
 All responses follow: `{ success, data, meta: { request_id, timestamp } }`
 

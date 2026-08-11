@@ -180,9 +180,9 @@ Stock-summary launch cards now sit in a 2-column layout below the overview.
 2. **Endpoints**
    ```bash
    # As any approved firm:
-   curl -H "Authorization: Bearer $TOKEN" http://localhost:8000/v1/firms/me/dashboard | jq
-   curl -H "Authorization: Bearer $TOKEN" http://localhost:8000/v1/firms/me/summary | jq
-   curl -H "Authorization: Bearer $TOKEN" http://localhost:8000/v1/notifications/unread-count
+   curl -H "Authorization: Bearer $TOKEN" http://localhost:8101/v1/firms/me/dashboard | jq
+   curl -H "Authorization: Bearer $TOKEN" http://localhost:8101/v1/firms/me/summary | jq
+   curl -H "Authorization: Bearer $TOKEN" http://localhost:8101/v1/notifications/unread-count
    ```
 
 3. **End-to-end notification**

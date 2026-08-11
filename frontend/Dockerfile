@@ -14,7 +14,7 @@ COPY . .
 
 # NEXT_PUBLIC_API_URL is baked into the client bundle at build time.
 # Pass it in via --build-arg when building for non-local environments.
-ARG NEXT_PUBLIC_API_URL=http://localhost:8000
+ARG NEXT_PUBLIC_API_URL=http://localhost:8101
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 
 RUN npm run build

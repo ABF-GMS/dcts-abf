@@ -22,6 +22,7 @@ from models.firm_drug_authorization import FirmDrugAuthorization
 from models.manufacturer_molecule_approval import ManufacturerMoleculeApproval
 from models.manufacturer_sku import ManufacturerSku
 from models.stock_ledger import StockLedger
+from routers.reports import ReportFilters, current_stock, filter_options
 from schemas.inventory import CustomerSaleRequest
 from services.inventory_service import InventoryService
 
@@ -103,6 +104,31 @@ async def _qty(db, node_id, batch_id) -> int:
     return row.qty_in_hand if row else 0
 
 
+def _dispense_request(batch_id: str, units: int, invoice_no: str) -> CustomerSaleRequest:
+    return CustomerSaleRequest(
+        batch_id=batch_id, units_dispensed=units, customer_name="Walk-in Patient",
+        prescriber_name="Dr Test", prescriber_registration_no="REG-001",
+        prescription_doc_s3_key="s3://demo-dcts/prescriptions/test.pdf",
+        invoice_no=invoice_no, invoice_date=date.today(),
+    )
+
+
+def _report_filters(**overrides) -> ReportFilters:
+    defaults = {
+        "date_from": None,
+        "date_to": None,
+        "drug_code": None,
+        "dosage_form": None,
+        "strength_value": None,
+        "strength_unit": None,
+        "batch_no": None,
+        "manufacturer_id": None,
+        "firm_id": None,
+    }
+    defaults.update(overrides)
+    return ReportFilters(**defaults)
+
+
 async def test_customer_sale_decrements_ledger(
     db, manufacturer, retailer, seed_drug, fake_request
 ):
@@ -111,13 +137,7 @@ async def test_customer_sale_decrements_ledger(
 
     resp = await svc.sell_to_customer(
         retailer,
-        CustomerSaleRequest(
-            batch_id=batch.batch_id,
-            num_packs=30,
-            customer_name="Walk-in Patient",
-            invoice_no="CS-001",
-            invoice_date=date.today(),
-        ),
+        _dispense_request(batch.batch_id, 30, "CS-001"),
         fake_request,
     )
 
@@ -141,10 +161,7 @@ async def test_customer_sale_oversell_blocked(
     with pytest.raises(Exception) as exc:
         await svc.sell_to_customer(
             retailer,
-            CustomerSaleRequest(
-                batch_id=batch.batch_id, num_packs=50,
-                customer_name="Walk-in", invoice_no="CS-002", invoice_date=date.today(),
-            ),
+            _dispense_request(batch.batch_id, 50, "CS-002"),
             fake_request,
         )
     assert "STOCK_INSUFFICIENT" in str(exc.value.detail)
@@ -162,16 +179,63 @@ async def test_customer_sale_unauthorized_drug_blocked(
     with pytest.raises(Exception) as exc:
         await svc.sell_to_customer(
             retailer,
-            CustomerSaleRequest(
-                batch_id=batch.batch_id, num_packs=5,
-                customer_name="Walk-in", invoice_no="CS-003", invoice_date=date.today(),
-            ),
+            _dispense_request(batch.batch_id, 5, "CS-003"),
             fake_request,
         )
     assert "DRUG_NOT_AUTHORIZED" in str(exc.value.detail)
 
 
-async def test_only_retailer_can_sell_to_customer(
+async def test_current_stock_report_filters_and_options(
+    db, manufacturer, retailer, seed_drug
+):
+    batch = await _stocked_batch(db, manufacturer, retailer, seed_drug, qty_in_hand=100)
+
+    filtered = await current_stock(
+        _report_filters(batch_no=batch.batch_no, dosage_form="TABLET"), db, retailer,
+    )
+    assert len(filtered.data) == 1
+    assert filtered.data[0]["batch_no"] == batch.batch_no
+    assert filtered.data[0]["formulation"] == "TABLET 500.0000 MG"
+
+    no_match = await current_stock(_report_filters(batch_no="missing"), db, retailer)
+    assert no_match.data == []
+
+    options = await filter_options(db, retailer)
+    assert options.data["drugs"] == [{"drug_code": seed_drug.drug_code, "name": seed_drug.generic_name}]
+    assert options.data["formulations"][0]["label"] == "TABLET 500.0000 MG"
+
+
+async def test_hospital_can_dispense_authorized_stock(
+    db, manufacturer, hospital, seed_drug, fake_request
+):
+    batch = await _stocked_batch(db, manufacturer, hospital, seed_drug, qty_in_hand=100)
+    response = await InventoryService(db).sell_to_customer(
+        hospital,
+        _dispense_request(batch.batch_id, 25, "CS-HOSP-001"),
+        fake_request,
+    )
+
+    assert response.qty == 25
+    assert await _qty(db, hospital.node_id, batch.batch_id) == 75
+
+
+async def test_de_addiction_center_can_dispense_authorized_stock(
+    db, manufacturer, de_addiction_center, seed_drug, fake_request
+):
+    batch = await _stocked_batch(
+        db, manufacturer, de_addiction_center, seed_drug, qty_in_hand=100,
+    )
+    response = await InventoryService(db).sell_to_customer(
+        de_addiction_center,
+        _dispense_request(batch.batch_id, 25, "CS-DAC-001"),
+        fake_request,
+    )
+
+    assert response.qty == 25
+    assert await _qty(db, de_addiction_center.node_id, batch.batch_id) == 75
+
+
+async def test_non_dispensing_firm_cannot_sell_to_customer(
     db, manufacturer, retailer, seed_drug, fake_request
 ):
     batch = await _stocked_batch(db, manufacturer, retailer, seed_drug, qty_in_hand=100)
@@ -181,10 +245,7 @@ async def test_only_retailer_can_sell_to_customer(
     with pytest.raises(Exception) as exc:
         await svc.sell_to_customer(
             manufacturer,
-            CustomerSaleRequest(
-                batch_id=batch.batch_id, num_packs=5,
-                customer_name="Walk-in", invoice_no="CS-004", invoice_date=date.today(),
-            ),
+            _dispense_request(batch.batch_id, 5, "CS-004"),
             fake_request,
         )
     assert "ROLE_FORBIDDEN" in str(exc.value.detail)

@@ -8,6 +8,7 @@ import {
   LayoutDashboard,
   Users,
   FileCheck2,
+  FileBarChart,
   ArrowLeftRight,
   KeyRound,
   LogOut,
@@ -106,6 +107,7 @@ export default function InspectorLayout({ children }: { children: React.ReactNod
       ],
     },
     { href: "/inspector/transactions", label: tNav("transactions"), icon: ArrowLeftRight },
+    { href: "/inspector/reports", label: tNav("reports"), icon: FileBarChart },
   ]
 
   return (

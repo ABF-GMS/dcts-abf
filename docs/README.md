@@ -38,8 +38,8 @@ Pick the document that matches what you need:
 ```bash
 docker compose up -d --build
 docker compose exec backend uv run alembic upgrade head
-# Frontend → http://localhost:3000
-# Backend  → http://localhost:8000   (OpenAPI docs at /docs)
+# Frontend → http://localhost:3101
+# Backend  → http://localhost:8101   (OpenAPI docs at /docs)
 ```
 
 Sign in with the accounts in [CREDENTIALS.md](./CREDENTIALS.md).

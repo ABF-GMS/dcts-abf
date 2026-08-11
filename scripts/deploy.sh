@@ -198,7 +198,7 @@ fi
 echo
 echo "▸ Waiting for backend to come up …"
 # Resolve the host-side port the backend is mapped to (prod uses 10000:8000,
-# dev uses 8000:8000). Read it from `docker compose port` so we don't have
+# dev uses 8101:8000). Read it from `docker compose port` so we don't have
 # to keep the script in sync with the compose file.
 BACKEND_PORT="$(dc port backend 8000 2>/dev/null | awk -F: '{print $NF}' | head -1)"
 BACKEND_PORT="${BACKEND_PORT:-8000}"

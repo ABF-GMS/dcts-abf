@@ -1,7 +1,7 @@
 """
 Test fixtures for inventory integration tests.
 
-These hit the real Postgres database (docker-compose at localhost:5433) so we
+These hit the real Postgres database (docker-compose at localhost:5441) so we
 exercise actual DB constraints, triggers, and FOR UPDATE locking. Tests are
 isolated by deleting all data they create after each test, scoped under
 fixture-created node_ids.
@@ -39,7 +39,7 @@ from models.transaction_log import TransactionLog
 
 TEST_DB_URL = os.environ.get(
     "TEST_DATABASE_URL",
-    "postgresql+asyncpg://dcts:dcts@localhost:5433/dcts",
+    "postgresql+asyncpg://dcts:dcts@localhost:5441/dcts",
 )
 
 
@@ -223,6 +223,11 @@ async def retailer(db: AsyncSession) -> NodeRegistry:
 @pytest_asyncio.fixture
 async def hospital(db: AsyncSession) -> NodeRegistry:
     return await _persist_firm(db, NodeTypeEnum.HOSPITAL, "hosp")
+
+
+@pytest_asyncio.fixture
+async def de_addiction_center(db: AsyncSession) -> NodeRegistry:
+    return await _persist_firm(db, NodeTypeEnum.DE_ADDICTION_CENTER, "dac")
 
 
 class FakeRequest:
