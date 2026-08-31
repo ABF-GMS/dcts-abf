@@ -33,6 +33,7 @@ from .geography_district import GeographyDistrict
 from .inspector_district import InspectorDistrict
 from .cf_wholesaler_link import CfWholesalerLink
 from .firm_drug_authorization import FirmDrugAuthorization
+from .official_order import OfficialOrder, OfficialOrderDrug
 from .enums import CfWholesalerLinkStatusEnum
 from .notification import Notification
 from .audit_log import AuditLog
@@ -59,6 +60,8 @@ __all__ = [
     "ManufacturerMoleculeApproval",
     "ManufacturerSku",
     "FirmDrugAuthorization",
+    "OfficialOrder",
+    "OfficialOrderDrug",
     "BatchRegistry",
     "DosageFormEnum",
     "StrengthUnitEnum",

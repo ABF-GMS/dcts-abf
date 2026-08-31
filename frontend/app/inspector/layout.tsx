@@ -103,6 +103,7 @@ export default function InspectorLayout({ children }: { children: React.ReactNod
         "/inspector/license-renewals",
         "/inspector/molecule-approvals",
         "/inspector/drug-authorizations",
+        "/inspector/official-orders",
         "/inspector/destruction",
       ],
     },

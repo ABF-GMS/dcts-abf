@@ -186,6 +186,33 @@ export interface DrugAuthorizationReuploadRequest {
   license_authority?: string
 }
 
+export interface OfficialOrderDrug {
+  drug_code: string
+  generic_name: string | null
+  schedule_class: ScheduleClass | null
+}
+
+export interface OfficialOrder {
+  order_id: string
+  node_id: string
+  trade_name: string | null
+  order_no: string
+  issuing_authority: string
+  expires_at: string
+  doc_s3_key: string
+  status: MfrFormulationStatus
+  drugs: OfficialOrderDrug[]
+  reviewed_by: string | null
+  reviewed_at: string | null
+  review_notes: string | null
+  created_at: string
+}
+
+export interface OfficialOrderListResponse {
+  items: OfficialOrder[]
+  total: number
+}
+
 export interface FormulationListResponse {
   items: Formulation[]
   total: number
@@ -276,6 +303,9 @@ export interface InventoryTransaction {
   logistics_phone: string | null
   invoice_doc_s3_key: string | null
   eway_bill_s3_key: string | null
+  payment_mode: string | null
+  payment_reference: string | null
+  payment_proof_s3_key: string | null
   original_txn_id: string | null
   reason_note: string | null
   logged_by: string

@@ -31,6 +31,7 @@ from models.enums import (
 )
 from models.node_registry import NodeRegistry
 from models.firm_drug_authorization import FirmDrugAuthorization
+from models.official_order import OfficialOrder, OfficialOrderDrug
 from models.product_master import ProductMaster
 from models.stock_ledger import StockLedger
 from models.transaction_acknowledgement import TransactionAcknowledgement
@@ -86,6 +87,8 @@ async def db(engine) -> AsyncIterator[AsyncSession]:
         try:
             await conn.execute(text("DELETE FROM transaction_acknowledgement"))
             await conn.execute(text("DELETE FROM audit_log"))
+            await conn.execute(text("DELETE FROM official_order_drug"))
+            await conn.execute(text("DELETE FROM official_order"))
             await conn.execute(text("DELETE FROM firm_drug_authorization"))
             await conn.execute(text("DELETE FROM customer_sale"))
             await conn.execute(text("DELETE FROM stock_ledger"))

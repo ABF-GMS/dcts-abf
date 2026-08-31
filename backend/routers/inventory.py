@@ -165,7 +165,7 @@ class TxnDocUploadRequest(BaseModel):
     description=(
         "Returns a presigned PUT URL so the frontend can upload a document "
         "directly to S3. doc_type may be invoice, e-way bill, destruction "
-        "certificate, or prescription. Upload the file, then pass the s3_key in the "
+        "certificate, prescription, or payment proof. Upload the file, then pass the s3_key in the "
         "relevant request body."
     ),
 )
@@ -173,7 +173,7 @@ async def get_txn_doc_upload_url(
     body: TxnDocUploadRequest,
     _: NodeRegistry = Depends(require_approved),
 ):
-    if body.doc_type not in ("invoice", "eway_bill", "destruction_cert", "prescription"):
+    if body.doc_type not in ("invoice", "eway_bill", "destruction_cert", "prescription", "payment_proof"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={"code": "INVALID_DOC_TYPE",

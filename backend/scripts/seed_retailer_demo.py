@@ -72,6 +72,7 @@ from models.geography_district import GeographyDistrict  # noqa: E402
 from models.manufacturer_molecule_approval import ManufacturerMoleculeApproval  # noqa: E402
 from models.manufacturer_sku import ManufacturerSku  # noqa: E402
 from models.node_registry import NodeRegistry  # noqa: E402
+from models.official_order import OfficialOrder, OfficialOrderDrug  # noqa: E402
 from models.product_master import ProductMaster  # noqa: E402
 from models.stock_ledger import StockLedger  # noqa: E402
 from models.transaction_acknowledgement import TransactionAcknowledgement  # noqa: E402
@@ -236,6 +237,14 @@ async def reset(db: AsyncSession) -> None:
 
         await db.execute(delete(CustomerSale).where(
             CustomerSale.retailer_node_id.in_(node_ids)))
+        order_ids = [
+            order_id for (order_id,) in (await db.execute(
+                select(OfficialOrder.order_id).where(OfficialOrder.node_id.in_(node_ids))
+            )).all()
+        ]
+        if order_ids:
+            await db.execute(delete(OfficialOrderDrug).where(OfficialOrderDrug.order_id.in_(order_ids)))
+            await db.execute(delete(OfficialOrder).where(OfficialOrder.order_id.in_(order_ids)))
         await db.execute(delete(FirmDrugAuthorization).where(
             FirmDrugAuthorization.node_id.in_(node_ids)))
         await db.execute(delete(StockLedger).where(StockLedger.node_id.in_(node_ids)))

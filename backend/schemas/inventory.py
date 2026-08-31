@@ -103,6 +103,9 @@ class OutwardDispatchRequest(BaseModel):
         default=None,
         description="S3 key of the uploaded e-way bill PDF (optional for sub-₹50k shipments)",
     )
+    payment_mode: str = Field(min_length=2, max_length=30)
+    payment_reference: str = Field(min_length=2, max_length=150)
+    payment_proof_s3_key: str = Field(description="S3 key of the uploaded payment proof")
 
 
 # ── Customer sale (retailer → walk-in consumer, terminal) ────────────────────
@@ -172,6 +175,9 @@ class ReturnInitiateRequest(BaseModel):
         default=None, max_length=36,
         description="Optional reference to a specific outward txn being returned against",
     )
+    payment_mode: str = Field(min_length=2, max_length=30)
+    payment_reference: str = Field(min_length=2, max_length=150)
+    payment_proof_s3_key: str = Field(description="S3 key of the uploaded payment proof")
 
 
 # ── Acknowledgement (receiver-side: accept / reject; sender-side: cancel) ────
@@ -238,6 +244,9 @@ class TransactionResponse(BaseModel):
     logistics_phone: Optional[str] = None
     invoice_doc_s3_key: Optional[str] = None
     eway_bill_s3_key: Optional[str] = None
+    payment_mode: Optional[str] = None
+    payment_reference: Optional[str] = None
+    payment_proof_s3_key: Optional[str] = None
 
     original_txn_id: Optional[str]
     reason_note: Optional[str]

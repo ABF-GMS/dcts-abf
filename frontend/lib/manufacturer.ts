@@ -9,7 +9,7 @@ interface PresignedUrlData {
 
 export async function uploadTxnDoc(
   file: File,
-  docType: "invoice" | "eway_bill",
+  docType: "invoice" | "eway_bill" | "payment_proof",
 ): Promise<string> {
   const res = await apiPost<PresignedUrlData>(
     "/v1/inventory/transactions/upload-url",

@@ -199,6 +199,13 @@ export default function DashboardLayout({
       show: isReseller,
     },
     {
+      href: "/dashboard/official-orders",
+      label: tNav("officialOrders"),
+      icon: FileCheck2,
+      alwaysShow: false,
+      show: isReseller,
+    },
+    {
       href: "/dashboard/partners",
       label: isCf ? tNav("wholesalerPartners") : tNav("cfPartners"),
       icon: Handshake,

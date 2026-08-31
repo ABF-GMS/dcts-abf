@@ -88,6 +88,9 @@ class TransactionLog(Base):
     # Document uploads (set at dispatch time; immutable once written)
     invoice_doc_s3_key: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     eway_bill_s3_key: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    payment_mode: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+    payment_reference: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
+    payment_proof_s3_key: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     txn_type: Mapped[TxnTypeEnum] = mapped_column(
         SAEnum(TxnTypeEnum, name="txn_type_enum"),

@@ -1604,6 +1604,11 @@ function TxnRow({
               {txn.logistics_phone ? ` · ${txn.logistics_phone}` : ""}
             </div>
           )}
+          {txn.payment_mode && (
+            <div className="text-xs text-muted-foreground mt-0.5">
+              {t("payment")}: {txn.payment_mode} · {txn.payment_reference ?? "—"}
+            </div>
+          )}
           {txn.latest_acknowledgement?.reason_code && (
             <div className="text-xs text-muted-foreground mt-1">
               <b>{t("reasonLabel")}</b>{" "}
@@ -1731,9 +1736,12 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
     logistics_partner: "",
     logistics_phone: "",
     reason_note: "",
+    payment_mode: "UPI",
+    payment_reference: "",
   })
   const [invoiceFile, setInvoiceFile] = useState<File | null>(null)
   const [ewayFile, setEwayFile] = useState<File | null>(null)
+  const [paymentProofFile, setPaymentProofFile] = useState<File | null>(null)
   const [uploading, setUploading] = useState(false)
 
   const { data: profile } = useQuery<FirmProfile>({
@@ -1811,18 +1819,22 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
       logistics_partner: "",
       logistics_phone: "",
       reason_note: "",
+      payment_mode: "UPI",
+      payment_reference: "",
     })
     setInvoiceFile(null)
     setEwayFile(null)
+    setPaymentProofFile(null)
   }
 
   const submit = useMutation({
     mutationFn: async () => {
-      if (!invoiceFile) throw new Error(t("invoiceRequired"))
+      if (!invoiceFile || !paymentProofFile) throw new Error(t("paymentProofRequired"))
       setUploading(true)
-      const [invoiceKey, ewayKey] = await Promise.all([
+      const [invoiceKey, ewayKey, paymentProofKey] = await Promise.all([
         uploadTxnDoc(invoiceFile, "invoice"),
         ewayFile ? uploadTxnDoc(ewayFile, "eway_bill") : Promise.resolve(null),
+        uploadTxnDoc(paymentProofFile, "payment_proof"),
       ])
       setUploading(false)
       return inventoryApi.dispatchOutward({
@@ -1838,6 +1850,9 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
         reason_note: form.reason_note.trim() || null,
         invoice_doc_s3_key: invoiceKey,
         eway_bill_s3_key: ewayKey,
+        payment_mode: form.payment_mode,
+        payment_reference: form.payment_reference.trim(),
+        payment_proof_s3_key: paymentProofKey,
       })
     },
     onSuccess: () => {
@@ -1866,6 +1881,8 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
     form.vehicle_no.trim() &&
     form.logistics_partner.trim() &&
     invoiceFile &&
+    form.payment_reference.trim() &&
+    paymentProofFile &&
     (selectedBatch ? availablePacks >= Number(form.num_packs) : true)
 
   if (!open) {
@@ -2028,6 +2045,16 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
           />
         </div>
         <div>
+          <Label>{t("paymentMode")}</Label>
+          <select className="w-full h-10 px-3 border border-input rounded-md text-sm bg-background" value={form.payment_mode} onChange={(e) => setForm({ ...form, payment_mode: e.target.value })}>
+            <option value="UPI">UPI</option><option value="BANK_TRANSFER">Bank transfer</option><option value="CHEQUE">Cheque</option><option value="CARD">Card</option><option value="CASH">Cash</option><option value="OTHER">Other</option>
+          </select>
+        </div>
+        <div>
+          <Label>{t("paymentReference")}</Label>
+          <Input value={form.payment_reference} onChange={(e) => setForm({ ...form, payment_reference: e.target.value })} placeholder={t("paymentReferencePlaceholder")} />
+        </div>
+        <div>
           <Label>
             {t("invoiceDocument")} <span className="text-red-500">*</span>
           </Label>
@@ -2055,6 +2082,11 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
           <p className="text-xs text-muted-foreground mt-1">
             {t("ewayNotRequired")}
           </p>
+        </div>
+        <div>
+          <Label>{t("paymentProof")} <span className="text-red-500">*</span></Label>
+          <input type="file" accept="application/pdf,image/jpeg,image/jpg,image/png" className="mt-1 block w-full text-sm text-muted-foreground file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border file:border-input file:text-sm file:cursor-pointer" onChange={(e) => setPaymentProofFile(e.target.files?.[0] ?? null)} />
+          {paymentProofFile && <p className="text-xs text-green-700 mt-1">✓ {paymentProofFile.name}</p>}
         </div>
         <div className="md:col-span-2">
           <Label>{t("noteOptional")}</Label>
@@ -2097,8 +2129,11 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
     logistics_phone: "",
     return_reason_code: "OTHER" as ReturnReasonCode,
     reason_note: "",
+    payment_mode: "UPI",
+    payment_reference: "",
   })
   const [nameQuery, setNameQuery] = useState("")
+  const [paymentProofFile, setPaymentProofFile] = useState<File | null>(null)
 
   const { data: profile } = useQuery<FirmProfile>({
     queryKey: ["firm-profile"],
@@ -2133,8 +2168,10 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
   })
 
   const submit = useMutation({
-    mutationFn: () =>
-      inventoryApi.initiateReturn({
+    mutationFn: async () => {
+      if (!paymentProofFile) throw new Error(t("paymentProofRequired"))
+      const paymentProofKey = await uploadTxnDoc(paymentProofFile, "payment_proof")
+      return inventoryApi.initiateReturn({
         to_ufid: form.to_ufid.trim(),
         batch_id: form.batch_id,
         num_packs: Number(form.num_packs),
@@ -2145,7 +2182,11 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
         logistics_phone: form.logistics_phone.trim() || null,
         return_reason_code: form.return_reason_code,
         reason_note: form.reason_note.trim() || null,
-      }),
+        payment_mode: form.payment_mode,
+        payment_reference: form.payment_reference.trim(),
+        payment_proof_s3_key: paymentProofKey,
+      })
+    },
     onSuccess: () => {
       toast.success(t("returnLogged"))
       setOpen(false)
@@ -2160,7 +2201,10 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
         logistics_phone: "",
         return_reason_code: "OTHER",
         reason_note: "",
+        payment_mode: "UPI",
+        payment_reference: "",
       })
+      setPaymentProofFile(null)
       setNameQuery("")
       qc.invalidateQueries({ queryKey: ["inventory"] })
       refetch()
@@ -2180,6 +2224,8 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
     form.invoice_date &&
     form.vehicle_no.trim() &&
     form.logistics_partner.trim() &&
+    form.payment_reference.trim() &&
+    paymentProofFile &&
     (selectedRow ? availablePacks >= Number(form.num_packs) : true)
 
   if (!open) {
@@ -2359,6 +2405,21 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
             onChange={(e) => setForm({ ...form, logistics_phone: e.target.value })}
             placeholder={t("phonePlaceholder")}
           />
+        </div>
+        <div>
+          <Label>{t("paymentMode")}</Label>
+          <select className="w-full h-10 px-3 border border-input rounded-md text-sm bg-background" value={form.payment_mode} onChange={(e) => setForm({ ...form, payment_mode: e.target.value })}>
+            <option value="UPI">UPI</option><option value="BANK_TRANSFER">Bank transfer</option><option value="CHEQUE">Cheque</option><option value="CARD">Card</option><option value="CASH">Cash</option><option value="OTHER">Other</option>
+          </select>
+        </div>
+        <div>
+          <Label>{t("paymentReference")}</Label>
+          <Input value={form.payment_reference} onChange={(e) => setForm({ ...form, payment_reference: e.target.value })} placeholder={t("paymentReferencePlaceholder")} />
+        </div>
+        <div>
+          <Label>{t("paymentProof")} <span className="text-red-500">*</span></Label>
+          <input type="file" accept="application/pdf,image/jpeg,image/jpg,image/png" className="mt-1 block w-full text-sm text-muted-foreground file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border file:border-input file:text-sm file:cursor-pointer" onChange={(e) => setPaymentProofFile(e.target.files?.[0] ?? null)} />
+          {paymentProofFile && <p className="text-xs text-green-700 mt-1">✓ {paymentProofFile.name}</p>}
         </div>
         <div className="md:col-span-2">
           <Label>{t("noteOptional")}</Label>

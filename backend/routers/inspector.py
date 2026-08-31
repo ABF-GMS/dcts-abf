@@ -34,6 +34,13 @@ from models.enums import (
     LicenseRenewalStatusEnum,
     NotificationKindEnum,
 )
+from models.enums import MfrFormulationStatusEnum as _MFStat
+from schemas.official_orders import (
+    OfficialOrderListResponse as _OOList,
+    OfficialOrderResponse as _OOResp,
+    OfficialOrderReviewRequest as _OOReview,
+)
+from services import official_order_service as _official_orders
 from models.license_renewal import LicenseRenewalRequest
 from schemas.inspector import (
     ApproveRequest,
@@ -781,7 +788,6 @@ async def inspector_renewal_doc_url(
 
 # ── Molecule approvals (inspector + admin review, district-scoped) ──────────
 
-from models.enums import MfrFormulationStatusEnum as _MFStat
 from schemas.manufacturer_formulations import (
     MoleculeApprovalListResponse as _MAList,
     MoleculeApprovalResponse as _MAResp,
@@ -1016,5 +1022,41 @@ async def inspector_reinstate_drug_authorization(
     inspector: NodeRegistry = _inspector_dep, db: AsyncSession = Depends(get_db),
 ):
     result = await _do_da_action(db, inspector, authorization_id, "reinstate", body.notes)
+    await db.commit()
+    return ApiResponse.ok(result)
+
+
+# ── Official orders (district-scoped review) ─────────────────────────────────
+
+@router.get(
+    "/official-orders", response_model=ApiResponse[_OOList],
+    summary="List official orders in district (admins see all)",
+)
+async def inspector_list_official_orders(
+    status_filter: _MFStat | None = Query(default=None, alias="status"),
+    inspector: NodeRegistry = _inspector_dep, db: AsyncSession = Depends(get_db),
+):
+    return ApiResponse.ok(await _official_orders.reviewer_list(db, inspector, status_filter))
+
+
+@router.patch(
+    "/official-orders/{order_id}/{action}", response_model=ApiResponse[_OOResp],
+    summary="Approve, reject, suspend, or reinstate an official order",
+)
+async def inspector_review_official_order(
+    order_id: str, action: str, body: _OOReview,
+    inspector: NodeRegistry = _inspector_dep, db: AsyncSession = Depends(get_db),
+):
+    try:
+        result = await _official_orders.reviewer_action(db, inspector, order_id, action, body.notes)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail={"code": "OUT_OF_DISTRICT", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail={"code": "INVALID_STATE", "message": str(exc)}) from exc
     await db.commit()
     return ApiResponse.ok(result)

@@ -19,6 +19,7 @@ from core.deps import get_current_node, require_approved
 from models.batch_registry import BatchRegistry
 from models.customer_sale import CustomerSale
 from models.firm_drug_authorization import FirmDrugAuthorization
+from models.official_order import OfficialOrder
 from models.enums import (
     DestructionStatusEnum,
     GstinVerificationStatusEnum,
@@ -67,6 +68,10 @@ from schemas.firm_drug_authorizations import (
     DrugAuthorizationResponse,
     DrugAuthorizationReuploadRequest,
 )
+from schemas.official_orders import (
+    OfficialOrderCreateRequest, OfficialOrderListResponse, OfficialOrderResponse,
+)
+from services import official_order_service as official_orders
 from services.cognito_service import get_cognito_service
 from services.firm_service import FirmService
 from services.gstin_service import get_gstin_service
@@ -669,6 +674,17 @@ async def get_document_view_url(
         )
     )).scalars().all()
     owned_keys.update(authorization_docs)
+    order_docs = (await db.execute(
+        select(OfficialOrder.doc_s3_key).where(OfficialOrder.node_id == node.node_id)
+    )).scalars().all()
+    owned_keys.update(order_docs)
+    transaction_docs = (await db.execute(
+        select(TransactionLog.payment_proof_s3_key).where(
+            (TransactionLog.from_node_id == node.node_id) | (TransactionLog.to_node_id == node.node_id),
+            TransactionLog.payment_proof_s3_key.is_not(None),
+        )
+    )).scalars().all()
+    owned_keys.update(transaction_docs)
     prescription_docs = (await db.execute(
         select(CustomerSale.prescription_doc_s3_key).where(
             CustomerSale.retailer_node_id == node.node_id,
@@ -983,6 +999,41 @@ async def withdraw_my_drug_authorization(
                             detail={"code": "AUTHORIZATION_CONFLICT", "message": str(exc)}) from exc
     await db.commit()
     return ApiResponse.ok({"deleted": authorization_id})
+
+
+# ── Official orders (temporary alternative to normal drug authorization) ────
+
+@router.get(
+    "/me/official-orders", response_model=ApiResponse[OfficialOrderListResponse],
+    summary="List the firm's official orders",
+)
+async def list_my_official_orders(
+    node: NodeRegistry = Depends(require_approved), db: AsyncSession = Depends(get_db),
+):
+    _require_reseller(node)
+    return ApiResponse.ok(await official_orders.list_for_firm(db, node))
+
+
+@router.post(
+    "/me/official-orders", response_model=ApiResponse[OfficialOrderResponse],
+    status_code=status.HTTP_201_CREATED,
+    summary="Submit an official order covering one or more drugs",
+)
+async def create_my_official_order(
+    body: OfficialOrderCreateRequest,
+    node: NodeRegistry = Depends(require_approved), db: AsyncSession = Depends(get_db),
+):
+    _require_reseller(node)
+    try:
+        result = await official_orders.create(db, node, body)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail={"code": "UNKNOWN_DRUG", "message": str(exc)}) from exc
+    except (PermissionError, ValueError) as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail={"code": "OFFICIAL_ORDER_INVALID", "message": str(exc)}) from exc
+    await db.commit()
+    return ApiResponse.ok(result)
 
 
 @router.get(

@@ -131,6 +131,9 @@ def _dispatch_payload(**overrides) -> OutwardDispatchRequest:
         "logistics_partner": "Test Logistics",
         "logistics_phone": "9810000000",
         "invoice_doc_s3_key": "s3://demo-dcts/invoice.pdf",
+        "payment_mode": "UPI",
+        "payment_reference": "UPI-TEST-001",
+        "payment_proof_s3_key": "s3://demo-dcts/payments/proof.pdf",
     }
     defaults.update(overrides)
     return OutwardDispatchRequest(**defaults)
@@ -141,6 +144,9 @@ def _return_payload(**overrides) -> ReturnInitiateRequest:
         "vehicle_no": "PB10CD1234",
         "logistics_partner": "Return Logistics",
         "logistics_phone": "9810000001",
+        "payment_mode": "BANK_TRANSFER",
+        "payment_reference": "BANK-TEST-001",
+        "payment_proof_s3_key": "s3://demo-dcts/payments/proof.pdf",
     }
     defaults.update(overrides)
     return ReturnInitiateRequest(**defaults)
@@ -313,6 +319,9 @@ async def test_outward_dispatch_decrements_sender_only(
 
     assert txn.txn_type == TxnTypeEnum.SALE
     assert txn.status == TxnStatusEnum.INITIATED  # in escrow
+    assert txn.payment_mode == "UPI"
+    assert txn.payment_reference == "UPI-TEST-001"
+    assert txn.payment_proof_s3_key == "s3://demo-dcts/payments/proof.pdf"
 
     # Sender ledger decremented
     assert await _stock(db, manufacturer.node_id, batch.batch_id) == 500 - 120

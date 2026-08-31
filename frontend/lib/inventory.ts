@@ -45,6 +45,9 @@ export const inventoryApi = {
     reason_note?: string | null
     invoice_doc_s3_key: string
     eway_bill_s3_key?: string | null
+    payment_mode: string
+    payment_reference: string
+    payment_proof_s3_key: string
   }) => apiPost<InventoryTransaction>("/v1/inventory/transactions/outward", body),
 
   // customer sale (retailer → walk-in consumer, terminal)
@@ -81,6 +84,9 @@ export const inventoryApi = {
     return_reason_code: ReturnReasonCode
     reason_note?: string | null
     original_txn_id?: string | null
+    payment_mode: string
+    payment_reference: string
+    payment_proof_s3_key: string
   }) => apiPost<InventoryTransaction>("/v1/inventory/transactions/return", body),
 
   // acknowledgement

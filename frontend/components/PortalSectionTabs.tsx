@@ -26,6 +26,7 @@ function usePortalTabs() {
     compliance: [
       { href: "/admin/molecule-approvals", label: t("moleculeApprovals") },
       { href: "/admin/drug-authorizations", label: t("drugAuthorizations") },
+      { href: "/admin/official-orders", label: t("officialOrders") },
       { href: "/admin/license-renewals", label: t("licenseRenewals") },
       { href: "/admin/destruction", label: t("destruction") },
     ] satisfies SectionTab[],
@@ -41,6 +42,7 @@ function usePortalTabs() {
       { href: "/inspector/license-renewals", label: t("licenseRenewals") },
       { href: "/inspector/molecule-approvals", label: t("moleculeApprovals") },
       { href: "/inspector/drug-authorizations", label: t("drugAuthorizations") },
+      { href: "/inspector/official-orders", label: t("officialOrders") },
       { href: "/inspector/destruction", label: t("destruction") },
     ] satisfies SectionTab[],
   }

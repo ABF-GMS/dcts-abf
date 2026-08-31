@@ -194,7 +194,9 @@ async def _assert_party_can_trade_batch(
     try:
         await assert_drug_authorized(db, node, batch.drug_code)
     except ValueError as exc:
-        raise _bad("DRUG_NOT_AUTHORIZED", str(exc), field="batch_id", http=status.HTTP_409_CONFLICT) from exc
+        from services.official_order_service import has_active_order_for_drug
+        if not await has_active_order_for_drug(db, node.node_id, batch.drug_code):
+            raise _bad("DRUG_NOT_AUTHORIZED", str(exc), field="batch_id", http=status.HTTP_409_CONFLICT) from exc
 
 
 async def _excess_crossing_details(
@@ -498,6 +500,9 @@ class InventoryService:
             original_txn_id=None,
             invoice_doc_s3_key=payload.invoice_doc_s3_key,
             eway_bill_s3_key=payload.eway_bill_s3_key,
+            payment_mode=payload.payment_mode,
+            payment_reference=payload.payment_reference,
+            payment_proof_s3_key=payload.payment_proof_s3_key,
             update_qty_released_delta=(+qty if is_manufacturer_origin else 0),
             request=request,
         )
@@ -794,6 +799,9 @@ class InventoryService:
             original_txn_id=payload.original_txn_id,
             invoice_doc_s3_key=None,
             eway_bill_s3_key=None,
+            payment_mode=payload.payment_mode,
+            payment_reference=payload.payment_reference,
+            payment_proof_s3_key=payload.payment_proof_s3_key,
             update_qty_released_delta=0,  # finalised on CONFIRMED (see ack)
             request=request,
         )
@@ -1076,6 +1084,9 @@ class InventoryService:
         original_txn_id: Optional[str],
         invoice_doc_s3_key: Optional[str],
         eway_bill_s3_key: Optional[str],
+        payment_mode: str,
+        payment_reference: str,
+        payment_proof_s3_key: str,
         update_qty_released_delta: int,
         request: Request,
     ) -> TransactionResponse:
@@ -1127,6 +1138,9 @@ class InventoryService:
             logistics_phone=logistics_phone,
             invoice_doc_s3_key=invoice_doc_s3_key,
             eway_bill_s3_key=eway_bill_s3_key,
+            payment_mode=payment_mode,
+            payment_reference=payment_reference,
+            payment_proof_s3_key=payment_proof_s3_key,
             txn_type=txn_type,
             status=TxnStatusEnum.INITIATED,
             original_txn_id=original_txn_id,
@@ -1672,6 +1686,9 @@ class InventoryService:
             logistics_phone=txn.logistics_phone,
             invoice_doc_s3_key=txn.invoice_doc_s3_key,
             eway_bill_s3_key=txn.eway_bill_s3_key,
+            payment_mode=txn.payment_mode,
+            payment_reference=txn.payment_reference,
+            payment_proof_s3_key=txn.payment_proof_s3_key,
             original_txn_id=txn.original_txn_id,
             reason_note=txn.reason_note,
             logged_by=txn.logged_by,

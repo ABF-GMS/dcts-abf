@@ -119,6 +119,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       activeHrefs: [
         "/admin/molecule-approvals",
         "/admin/drug-authorizations",
+        "/admin/official-orders",
         "/admin/license-renewals",
         "/admin/destruction",
       ],
