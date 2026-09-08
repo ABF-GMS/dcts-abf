@@ -10,6 +10,7 @@ import type {
   EntityHolding,
   Formulation,
   FormulationListResponse,
+  NodeType,
   ScheduleClass,
 } from "@/types"
 
@@ -25,42 +26,40 @@ function fmt(n: number) {
   return n.toLocaleString("en-IN")
 }
 
-const MFR_COLOR = "bg-violet-500"
-const CFA_COLOR = "bg-teal-500"
+const TYPE_COLORS: Partial<Record<NodeType, string>> = {
+  MANUFACTURER: "bg-violet-500", CF_AGENT: "bg-teal-500", WHOLESALER: "bg-blue-500",
+  RETAILER: "bg-amber-500", HOSPITAL: "bg-rose-500", DE_ADDICTION_CENTER: "bg-emerald-500",
+}
 
 function EntityStackBar({ entities }: { entities: EntityHolding[] }) {
   const t = useTranslations("adminStocks")
+  const tRoles = useTranslations("roles")
   const total = entities.reduce((s, e) => s + e.qty, 0)
   if (!entities.length || total === 0) {
     return <p className="text-xs text-gray-400">{t("noFirmStock")}</p>
   }
-  const mfrTotal = entities.filter((e) => e.node_type === "MANUFACTURER").reduce((s, e) => s + e.qty, 0)
-  const cfaTotal = entities.filter((e) => e.node_type === "CF_AGENT").reduce((s, e) => s + e.qty, 0)
+  const types = [...new Set(entities.map((entity) => entity.node_type))]
   return (
     <div className="space-y-2">
       <div className="flex w-full h-6 rounded-md overflow-hidden border border-gray-200">
         {entities.map((e) => {
           const pct = (e.qty / total) * 100
-          const color = e.node_type === "MANUFACTURER" ? MFR_COLOR : CFA_COLOR
+          const color = TYPE_COLORS[e.node_type] ?? "bg-slate-500"
           return (
             <div
               key={e.node_id}
               className={`${color} h-full hover:brightness-110 transition`}
               style={{ width: `${pct}%` }}
-              title={`${e.trade_name} · ${e.node_type === "MANUFACTURER" ? "MFR" : "C&F"} · ${fmt(e.qty)} (${pct.toFixed(1)}%)`}
+              title={`${e.trade_name} · ${tRoles(e.node_type)} · ${fmt(e.qty)} (${pct.toFixed(1)}%)`}
             />
           )
         })}
       </div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-gray-600">
-        <span className="flex items-center gap-1.5">
-          <span className={`h-2.5 w-2.5 rounded-sm ${MFR_COLOR}`} />
-          {t("manufacturerShort")} - <span className="font-semibold tabular-nums text-gray-900">{fmt(mfrTotal)}</span>
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span className={`h-2.5 w-2.5 rounded-sm ${CFA_COLOR}`} />
-          {t("cfShort")} - <span className="font-semibold tabular-nums text-gray-900">{fmt(cfaTotal)}</span>
-        </span>
+        {types.map((type) => {
+          const qty = entities.filter((entity) => entity.node_type === type).reduce((sum, entity) => sum + entity.qty, 0)
+          return <span key={type} className="flex items-center gap-1.5"><span className={`h-2.5 w-2.5 rounded-sm ${TYPE_COLORS[type] ?? "bg-slate-500"}`} />{tRoles(type)} - <span className="font-semibold tabular-nums text-gray-900">{fmt(qty)}</span></span>
+        })}
         <span className="text-gray-400">·</span>
           <span className="text-gray-500">{t("firmCount", { count: entities.length })}</span>
       </div>
@@ -73,14 +72,16 @@ export default function AdminDistrictStocksPage() {
   const tCommon = useTranslations("common")
   const [drugCode, setDrugCode] = useState<string>("")
   const [sched, setSched] = useState<SchedFilter>("all")
+  const [dispenseRange, setDispenseRange] = useState<"all" | "30d">("all")
   const [expanded, setExpanded] = useState<string | null>(null)
 
   const params = new URLSearchParams()
   if (drugCode) params.set("drug_code", drugCode)
   if (sched !== "all") params.set("schedule_class", sched)
+  params.set("dispense_range", dispenseRange)
 
   const { data, isLoading } = useQuery<DistrictStockResponse>({
-    queryKey: ["admin", "stocks", "by-district", drugCode, sched],
+    queryKey: ["admin", "stocks", "by-district", drugCode, sched, dispenseRange],
     queryFn: () => apiGet(`/v1/admin/stock/by-district?${params.toString()}`),
     refetchInterval: 60_000,
   })
@@ -129,6 +130,13 @@ export default function AdminDistrictStocksPage() {
           </select>
         </div>
         <div className="space-y-1">
+          <label className="text-[11px] uppercase tracking-wide text-gray-500">{t("dispensingRange")}</label>
+          <select value={dispenseRange} onChange={(e) => setDispenseRange(e.target.value as "all" | "30d")} className="text-sm border border-gray-200 rounded-md px-2.5 py-1.5 bg-white">
+            <option value="all">{t("allTime")}</option>
+            <option value="30d">{t("last30Days")}</option>
+          </select>
+        </div>
+        <div className="space-y-1">
           <label className="text-[11px] uppercase tracking-wide text-gray-500">{t("schedule")}</label>
           <select
             value={sched}
@@ -166,6 +174,7 @@ export default function AdminDistrictStocksPage() {
                 <th className="w-8" />
                 <th className="px-3 py-2.5 text-left">{t("district")}</th>
                 <th className="px-3 py-2.5 text-right">{t("totalQuantity")}</th>
+                <th className="px-3 py-2.5 text-right">{t("patientDispensed")}</th>
                 <th className="px-3 py-2.5 text-right">{t("batches")}</th>
                 <th className="px-3 py-2.5 text-right">{t("firms")}</th>
                 <th className="px-3 py-2.5 text-left">{t("scheduleSplit")}</th>
@@ -195,6 +204,7 @@ export default function AdminDistrictStocksPage() {
                           <span className="font-semibold">{fmt(row.total_qty)}</span>
                         </div>
                       </td>
+                      <td className="px-3 py-3 text-right tabular-nums font-medium text-emerald-700">{row.qty_dispensed ? fmt(row.qty_dispensed) : "—"}</td>
                       <td className="px-3 py-3 text-right tabular-nums">{fmt(row.distinct_batches)}</td>
                       <td className="px-3 py-3 text-right tabular-nums">{fmt(row.firm_count)}</td>
                       <td className="px-3 py-3">
@@ -217,7 +227,7 @@ export default function AdminDistrictStocksPage() {
                     {open && (
                       <tr className="bg-slate-50/50">
                         <td />
-                        <td colSpan={5} className="px-3 py-3">
+                        <td colSpan={6} className="px-3 py-3">
                           <p className="text-[11px] uppercase tracking-wide text-gray-500 mb-2">
                             {t("stockHolders", { district: row.district })}
                           </p>

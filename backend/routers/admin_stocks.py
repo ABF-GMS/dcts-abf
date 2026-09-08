@@ -22,6 +22,7 @@ from sqlalchemy.orm import aliased
 from core.database import get_db
 from core.deps import require_roles
 from models.batch_registry import BatchRegistry
+from models.customer_sale import CustomerSale
 from models.excess_stock_cap import ExcessStockCap
 from models.enums import (
     DestructionStatusEnum,
@@ -79,6 +80,7 @@ class DistrictStockRow(BaseModel):
     total_qty: int
     distinct_batches: int
     firm_count: int
+    qty_dispensed: int
     schedule_split: dict[str, int]   # {"H": 12000, "H1": 4000, "X": 800}
     entities: list[EntityHolding]
 
@@ -218,10 +220,15 @@ def _interval_for(start: datetime, end: datetime, requested: str | None) -> str:
 async def stock_by_district(
     drug_code: str | None = Query(None),
     schedule_class: ScheduleClassEnum | None = Query(None),
+    dispense_range: Literal["all", "30d"] = Query("all"),
     admin: NodeRegistry = _admin_dep,
     db: AsyncSession = Depends(get_db),
 ):
-    stock_node_types = [NodeTypeEnum.MANUFACTURER, NodeTypeEnum.CF_AGENT]
+    stock_node_types = [
+        NodeTypeEnum.MANUFACTURER, NodeTypeEnum.CF_AGENT,
+        NodeTypeEnum.WHOLESALER, NodeTypeEnum.RETAILER,
+        NodeTypeEnum.HOSPITAL, NodeTypeEnum.DE_ADDICTION_CENTER,
+    ]
     base = (
         select(
             NodeRegistry.district.label("district"),
@@ -265,7 +272,7 @@ async def stock_by_district(
     for d, sc, qty in (await db.execute(split_q)).all():
         splits.setdefault(d, {})[sc.value] = int(qty or 0)
 
-    # Per-district entity breakdown: every MFR / C&F firm holding stock,
+    # Per-district entity breakdown: every approved firm holding stock,
     # ordered by qty desc within each district.
     ent_q = (
         select(
@@ -279,9 +286,7 @@ async def stock_by_district(
         .join(ProductMaster, StockLedger.drug_code == ProductMaster.drug_code)
         .where(NodeRegistry.state == "Punjab")
         .where(NodeRegistry.status == NodeStatusEnum.APPROVED)
-        .where(NodeRegistry.node_type.in_(
-            [NodeTypeEnum.MANUFACTURER, NodeTypeEnum.CF_AGENT]
-        ))
+        .where(NodeRegistry.node_type.in_(stock_node_types))
         .where(StockLedger.qty_in_hand > 0)
         .group_by(
             NodeRegistry.district, NodeRegistry.node_id,
@@ -300,12 +305,40 @@ async def stock_by_district(
             node_id=nid, trade_name=name, node_type=ntype, qty=int(qty or 0),
         ))
 
+    # Patient dispensing is terminal (it reduces the holder's ledger at time
+    # of sale), so report it separately and never add it to stock-in-hand.
+    dispensing_q = (
+        select(
+            NodeRegistry.district,
+            func.sum(CustomerSale.qty).label("qty"),
+        )
+        .join(NodeRegistry, NodeRegistry.node_id == CustomerSale.retailer_node_id)
+        .join(ProductMaster, ProductMaster.drug_code == CustomerSale.drug_code)
+        .where(NodeRegistry.state == "Punjab")
+        .where(NodeRegistry.status == NodeStatusEnum.APPROVED)
+        .where(NodeRegistry.node_type.in_([
+            NodeTypeEnum.RETAILER, NodeTypeEnum.HOSPITAL, NodeTypeEnum.DE_ADDICTION_CENTER,
+        ]))
+        .group_by(NodeRegistry.district)
+    )
+    if drug_code:
+        dispensing_q = dispensing_q.where(CustomerSale.drug_code == drug_code)
+    if schedule_class:
+        dispensing_q = dispensing_q.where(ProductMaster.schedule_class == schedule_class)
+    if dispense_range == "30d":
+        dispensing_q = dispensing_q.where(CustomerSale.sold_at >= datetime.now(UTC) - timedelta(days=30))
+    dispensed = {
+        district: int(qty or 0)
+        for district, qty in (await db.execute(dispensing_q)).all()
+    }
+
     items = [
         DistrictStockRow(
             district=r.district,
             total_qty=int(r.total_qty or 0),
             distinct_batches=int(r.distinct_batches or 0),
             firm_count=int(r.firm_count or 0),
+            qty_dispensed=dispensed.get(r.district, 0),
             schedule_split=splits.get(r.district, {}),
             entities=entities.get(r.district, []),
         )
@@ -317,6 +350,7 @@ async def stock_by_district(
         filters={
             "drug_code": drug_code,
             "schedule_class": schedule_class.value if schedule_class else None,
+            "dispense_range": dispense_range,
         },
     ))
 

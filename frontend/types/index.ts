@@ -931,13 +931,14 @@ export interface DistrictStockRow {
   total_qty: number
   distinct_batches: number
   firm_count: number
+  qty_dispensed: number
   schedule_split: Record<string, number>
   entities: EntityHolding[]
 }
 
 export interface DistrictStockResponse {
   items: DistrictStockRow[]
-  filters: { drug_code: string | null; schedule_class: string | null }
+  filters: { drug_code: string | null; schedule_class: string | null; dispense_range: "all" | "30d" }
 }
 
 export interface ManufacturerStockRow {
