@@ -326,6 +326,7 @@ export interface StockLedgerRow {
   qty_in_hand: number
   qty_in_transit_in: number
   qty_in_transit_out: number
+  qty_dispensed_out: number
   last_updated: string
   is_expired: boolean
 }
@@ -748,7 +749,7 @@ export interface AdminEnrolledStats {
 
 export interface AdminTransaction {
   txn_id: string
-  txn_type: TxnType
+  txn_type: TxnType | "DISPENSING"
   status: TxnStatus
   qty: number
   logged_at: string

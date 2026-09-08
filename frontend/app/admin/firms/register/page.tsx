@@ -37,7 +37,7 @@ import type { DistrictListResponse, GeographyDistrict } from "@/types";
 // ─── Schema ───────────────────────────────────────────────────────────────────
 
 const schema = z.object({
-  node_type: z.enum(["MANUFACTURER", "CF_AGENT", "WHOLESALER", "RETAILER"]),
+  node_type: z.enum(["MANUFACTURER", "CF_AGENT", "WHOLESALER", "RETAILER", "HOSPITAL", "DE_ADDICTION_CENTER"]),
   trade_name: z.string().min(2, "Required"),
   legal_name: z.string().min(2, "Required"),
   license_no: z.string().min(3, "Required"),
@@ -53,12 +53,10 @@ const schema = z.object({
         v === "" || /^[LU][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}$/.test(v),
       "Invalid CIN. Expected 21 chars, e.g. U17110MH2020PTC123456",
     ),
-  gstin: z
-    .string()
-    .regex(
-      /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/,
-      "Invalid GSTIN",
-    ),
+  gstin: z.string().refine(
+    (value) => value === "" || /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/.test(value),
+    "Invalid GSTIN",
+  ),
   address: z.string().min(5, "Required"),
   district_id: z.string().min(1, "Select a district"),
   pincode: z.string().regex(/^[1-9][0-9]{5}$/, "Invalid pincode"),
@@ -256,8 +254,14 @@ export default function InspectorRegisterPage() {
     resolver: zodResolver(schema),
     defaultValues: { node_type: "MANUFACTURER", additional_licenses: [] },
   });
-  // CIN only applies to company-type firms; retailers register without one.
-  const requiresCin = watch("node_type") !== "RETAILER";
+  const selectedNodeType = watch("node_type");
+  const requiresGst = !["HOSPITAL", "DE_ADDICTION_CENTER"].includes(selectedNodeType);
+  const requiresCin = ["MANUFACTURER", "CF_AGENT"].includes(selectedNodeType);
+  const minimumAdditionalLicenses = selectedNodeType === "HOSPITAL"
+    ? 1
+    : selectedNodeType === "DE_ADDICTION_CENTER"
+      ? 2
+      : 0;
   const {
     fields: licenseFields,
     append,
@@ -269,7 +273,7 @@ export default function InspectorRegisterPage() {
 
   const onSubmit = async (values: FormValues) => {
     const missingDrug = !drugFile;
-    const missingGst = !gstFile;
+    const missingGst = requiresGst && !gstFile;
     // CIN and its certificate are optional for every firm type. If a CIN is
     // typed it is still format-validated (schema); the document is never required.
     setDocErrors({ drug: missingDrug, gst: missingGst, cin: false });
@@ -278,6 +282,10 @@ export default function InspectorRegisterPage() {
     );
     setLicenseFileErrors(fileErrors);
     if (missingDrug || missingGst || fileErrors.some(Boolean)) return;
+    if (values.additional_licenses.length < minimumAdditionalLicenses) {
+      toast.error(t("additionalLicencesRequired", { count: minimumAdditionalLicenses }));
+      return;
+    }
 
     setLoading(true);
     try {
@@ -298,7 +306,7 @@ export default function InspectorRegisterPage() {
 
       const [drugKey, gstKey, cinKey, ...restKeys] = await Promise.all([
         upload(drugFile!, "drug_license"),
-        upload(gstFile!, "gst_cert"),
+        gstFile ? upload(gstFile, "gst_cert") : Promise.resolve(null),
         cinFile ? upload(cinFile, "cin_cert") : Promise.resolve(null),
         ...licenseFiles.map((file) =>
           upload(file as File, "additional_license"),
@@ -389,7 +397,7 @@ export default function InspectorRegisterPage() {
             </CardHeader>
             <CardContent className="flex gap-3">
               {(
-                ["MANUFACTURER", "CF_AGENT", "WHOLESALER", "RETAILER"] as const
+                ["MANUFACTURER", "CF_AGENT", "WHOLESALER", "RETAILER", "HOSPITAL", "DE_ADDICTION_CENTER"] as const
               ).map((t) => (
                 <label
                   key={t}
@@ -436,7 +444,7 @@ export default function InspectorRegisterPage() {
                 },
                 {
                   id: "gstin",
-                  label: "GSTIN *",
+                  label: requiresGst ? "GSTIN *" : "GSTIN",
                   placeholder: "03AABCU9603R1ZV",
                   maxLength: 15,
                 },
@@ -626,7 +634,7 @@ export default function InspectorRegisterPage() {
             <CardHeader>
               <CardTitle className="text-base">{tr("documents")}</CardTitle>
               <CardDescription>
-                {t("documentsDescription")}
+                {requiresGst ? t("documentsDescription") : t("healthcareDocumentsDescription")}
                 {requiresCin ? ` · ${t("documentsCinOptional")}` : ""}
               </CardDescription>
             </CardHeader>
@@ -649,7 +657,7 @@ export default function InspectorRegisterPage() {
               </div>
               <div className="space-y-1">
                 <FilePicker
-                  label={tr("gstCertificate")}
+                  label={requiresGst ? tr("gstCertificate") : t("gstCertificateOptional")}
                   file={gstFile}
                   hasError={docErrors.gst}
                   onChange={(f) => {
@@ -687,7 +695,9 @@ export default function InspectorRegisterPage() {
                     {tr("additionalLicences")}
                   </CardTitle>
                   <CardDescription>
-                    {t("additionalDescription")}
+                    {minimumAdditionalLicenses
+                      ? t("healthcareLicencesDescription", { count: minimumAdditionalLicenses })
+                      : t("additionalDescription")}
                   </CardDescription>
                 </div>
                 <Button

@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.batch_registry import BatchRegistry
 from models.enums import NodeTypeEnum
+from models.excess_stock_cap import ExcessStockCap
 from models.manufacturer_sku import ManufacturerSku
 from models.node_registry import NodeRegistry
 from models.product_master import ProductMaster
@@ -29,12 +30,33 @@ EXCESS_DRUG_CODES: set[str] = {"MOL-004", "MOL-014"}
 # Oral solid dosage forms the cap applies to.
 OSD_FORMS: set[str] = {"TABLET", "CAPSULE"}
 
-# Govt-fixed excess caps (units = tablets/capsules) by licensee category.
+# Initial excess caps (units = tablets/capsules) by licensee category. These
+# remain the fallback until the admin-managed settings have been migrated.
 EXCESS_LIMIT_BY_TYPE: dict[NodeTypeEnum, int] = {
     NodeTypeEnum.RETAILER: 500,
     NodeTypeEnum.WHOLESALER: 5_000,
     NodeTypeEnum.CF_AGENT: 50_000,
 }
+
+# Healthcare establishments may be configured from the same admin screen, but
+# intentionally have no pre-filled cap: the regulator must set it explicitly.
+CAPPED_NODE_TYPES: tuple[NodeTypeEnum, ...] = (
+    NodeTypeEnum.RETAILER,
+    NodeTypeEnum.WHOLESALER,
+    NodeTypeEnum.CF_AGENT,
+    NodeTypeEnum.HOSPITAL,
+    NodeTypeEnum.DE_ADDICTION_CENTER,
+)
+
+
+async def get_excess_limits(db: AsyncSession) -> dict[NodeTypeEnum, int]:
+    """Return configured caps, retaining statutory defaults until migrated data exists."""
+    rows = (await db.execute(select(ExcessStockCap.node_type, ExcessStockCap.cap))).all()
+    limits = EXCESS_LIMIT_BY_TYPE.copy()
+    for node_type, cap in rows:
+        if node_type in CAPPED_NODE_TYPES:
+            limits[node_type] = int(cap)
+    return limits
 
 
 async def compute_excess_stock(db: AsyncSession, node: NodeRegistry) -> list[dict]:
@@ -45,7 +67,7 @@ async def compute_excess_stock(db: AsyncSession, node: NodeRegistry) -> list[dic
     `high_stock_threshold` key carries the category limit (kept for the existing
     dashboard renderer, which shows "qty / threshold").
     """
-    limit = EXCESS_LIMIT_BY_TYPE.get(node.node_type)
+    limit = (await get_excess_limits(db)).get(node.node_type)
     if limit is None:
         return []
 

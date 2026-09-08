@@ -207,9 +207,9 @@ async def _excess_crossing_details(
 ) -> tuple[int, int, int] | None:
     """Return (cap, before, after) only when this receipt crosses its cap."""
     from models.manufacturer_sku import ManufacturerSku
-    from services.stock_alert_service import EXCESS_DRUG_CODES, EXCESS_LIMIT_BY_TYPE, OSD_FORMS
+    from services.stock_alert_service import EXCESS_DRUG_CODES, OSD_FORMS, get_excess_limits
 
-    cap = EXCESS_LIMIT_BY_TYPE.get(recipient.node_type)
+    cap = (await get_excess_limits(db)).get(recipient.node_type)
     if cap is None or batch.drug_code not in EXCESS_DRUG_CODES:
         return None
     sku = await db.get(ManufacturerSku, batch.mfr_sku_id)
@@ -920,6 +920,12 @@ class InventoryService:
         in_out = await self._initiated_qty_by_batch(
             node_id=view_node_id, side="from"
         )
+        dispensed_rows = await self._db.execute(
+            select(CustomerSale.batch_id, func.sum(CustomerSale.qty))
+            .where(CustomerSale.retailer_node_id == view_node_id)
+            .group_by(CustomerSale.batch_id)
+        )
+        dispensed = {batch_id: int(qty) for batch_id, qty in dispensed_rows.all()}
 
         today = date.today()
         return [
@@ -936,6 +942,7 @@ class InventoryService:
                 qty_in_hand=led.qty_in_hand,
                 qty_in_transit_in=in_in.get(led.batch_id, 0),
                 qty_in_transit_out=in_out.get(led.batch_id, 0),
+                qty_dispensed_out=dispensed.get(led.batch_id, 0),
                 last_updated=led.last_updated,
                 is_expired=batch.expiry_date < today,
             )

@@ -3,6 +3,7 @@
 import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { useSearchParams } from "next/navigation"
+import Link from "next/link"
 import { useLocale, useTranslations } from "next-intl"
 import {
   ChevronLeft, ChevronRight, Receipt, Search, X, MapPin, Pill, Building2, AlertOctagon, CheckCircle2, Clock, CalendarDays
@@ -80,8 +81,8 @@ export default function AdminTransactionsPage() {
   const items = data?.items ?? []
   const total = data?.total ?? 0
   const pages = Math.ceil(total / PAGE_SIZE)
-  const typeLabels: Record<TxnType, string> = {
-    SALE: t("sale"), TRANSFER: t("transfer"), RETURN: t("return"), ADJUSTMENT: t("adjustment"),
+  const typeLabels: Record<TxnType | "DISPENSING", string> = {
+    SALE: t("sale"), TRANSFER: t("transfer"), RETURN: t("return"), ADJUSTMENT: t("adjustment"), DISPENSING: t("dispensing"),
   }
   const statusLabels: Record<TxnStatus, string> = {
     CONFIRMED: t("confirmed"), INITIATED: t("initiated"), REJECTED: t("rejected"), CANCELLED: t("cancelled"),
@@ -136,6 +137,7 @@ export default function AdminTransactionsPage() {
               <option value="TRANSFER">{t("transfer")}</option>
               <option value="RETURN">{t("return")}</option>
               <option value="ADJUSTMENT">{t("adjustment")}</option>
+              <option value="DISPENSING">{t("dispensing")}</option>
             </select>
           </div>
           <div className="w-48 relative">
@@ -270,7 +272,11 @@ export default function AdminTransactionsPage() {
                 items.map((txn) => (
                   <tr key={txn.txn_id} className="hover:bg-gray-50 transition-colors">
                     <td className="px-4 py-3">
-                      <p className="font-mono text-xs text-gray-900 truncate max-w-[120px]" title={txn.txn_id}>{txn.txn_id.split("-")[0]}</p>
+                      {txn.txn_type === "DISPENSING" ? (
+                        <p className="font-mono text-xs text-gray-900 truncate max-w-[120px]" title={txn.txn_id}>{txn.txn_id.split("-")[0]}</p>
+                      ) : (
+                        <Link href={`/admin/transactions/${txn.txn_id}`} className="font-mono text-xs text-violet-700 hover:underline truncate max-w-[120px] block" title={txn.txn_id}>{txn.txn_id.split("-")[0]}</Link>
+                      )}
                       <p className="text-[11px] text-gray-500 mt-0.5">{new Date(txn.logged_at).toLocaleString(locale === "pa" ? "pa-IN" : "en-IN")}</p>
                     </td>
                     <td className="px-4 py-3">
@@ -279,6 +285,7 @@ export default function AdminTransactionsPage() {
                           txn.txn_type === "SALE" ? "bg-violet-100 text-violet-700" :
                           txn.txn_type === "TRANSFER" ? "bg-sky-100 text-sky-700" :
                           txn.txn_type === "RETURN" ? "bg-amber-100 text-amber-800" :
+                          txn.txn_type === "DISPENSING" ? "bg-emerald-100 text-emerald-800" :
                           "bg-slate-100 text-slate-700"
                         }`}>{typeLabels[txn.txn_type] ?? txn.txn_type}</span>
                         <StatusBadge status={txn.status} label={statusLabels[txn.status]} />

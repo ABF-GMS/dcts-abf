@@ -258,7 +258,7 @@ export default function InspectorTransactionsPage() {
                           txn.txn_type === "TRANSFER" ? "bg-sky-100 text-sky-700" :
                           txn.txn_type === "RETURN" ? "bg-amber-100 text-amber-800" :
                           "bg-slate-100 text-slate-700"
-                        }`}>{typeLabels[txn.txn_type] ?? txn.txn_type}</span>
+                        }`}>{typeLabels[txn.txn_type as TxnType] ?? txn.txn_type}</span>
                         <StatusBadge status={txn.status} label={statusLabels[txn.status]} />
                       </div>
                     </td>

@@ -23,6 +23,7 @@ from sqlalchemy.orm import aliased, selectinload
 from core.database import get_db
 from core.deps import require_roles
 from models.batch_registry import BatchRegistry
+from models.customer_sale import CustomerSale
 from models.enums import (
     DestructionStatusEnum,
     DocVerificationStatusEnum,
@@ -60,6 +61,7 @@ from schemas.license_renewal import (
 )
 from services.cognito_service import get_cognito_service
 from services.inspector_service import InspectorService
+from services.inventory_service import InventoryService
 from services.notification_service import notify
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
@@ -421,7 +423,7 @@ async def admin_transactions(
     batch_id: str | None = Query(default=None, description="Filter by batch_registry.batch_id."),
     district: str | None = Query(default=None, description="Match txns where sender OR receiver is in this district."),
     firm_node_id: str | None = Query(default=None, description="Match txns where this firm is sender OR receiver."),
-    txn_type: TxnTypeEnum | None = Query(default=None),
+    txn_type: str | None = Query(default=None, description="Movement type, or DISPENSING for patient dispensing."),
     status_filter: list[TxnStatusEnum] | None = Query(default=None, alias="status"),
     date_from: date | None = Query(default=None, alias="from"),
     date_to: date | None = Query(default=None, alias="to"),
@@ -455,8 +457,16 @@ async def admin_transactions(
             TransactionLog.from_node_id == firm_node_id,
             TransactionLog.to_node_id == firm_node_id,
         ))
-    if txn_type is not None:
-        filters.append(TransactionLog.txn_type == txn_type)
+    movement_type: TxnTypeEnum | None = None
+    include_movements = txn_type != "DISPENSING"
+    include_dispensing = txn_type in (None, "DISPENSING")
+    if txn_type and txn_type != "DISPENSING":
+        try:
+            movement_type = TxnTypeEnum(txn_type)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                                detail={"code": "INVALID_TRANSACTION_TYPE", "message": "Unknown transaction type"}) from exc
+        filters.append(TransactionLog.txn_type == movement_type)
     if status_filter:
         filters.append(TransactionLog.status.in_(status_filter))
     if date_from:
@@ -467,15 +477,7 @@ async def admin_transactions(
     if filters:
         base = base.where(*filters)
 
-    total = (await db.execute(
-        select(func.count()).select_from(base.subquery())
-    )).scalar_one()
-
-    rows = (await db.execute(
-        base.order_by(desc(TransactionLog.logged_at))
-        .limit(page_size)
-        .offset((page - 1) * page_size)
-    )).all()
+    rows = (await db.execute(base.order_by(desc(TransactionLog.logged_at)))).all() if include_movements else []
 
     items = [
         {
@@ -501,12 +503,84 @@ async def admin_transactions(
         }
         for (t, fn, tn, generic_name, batch_no) in rows
     ]
+    if include_dispensing and (not status_filter or TxnStatusEnum.CONFIRMED in status_filter):
+        dispensing = (
+            select(CustomerSale, NodeRegistry, ProductMaster.generic_name, BatchRegistry.batch_no)
+            .join(NodeRegistry, NodeRegistry.node_id == CustomerSale.retailer_node_id)
+            .join(ProductMaster, ProductMaster.drug_code == CustomerSale.drug_code)
+            .join(BatchRegistry, BatchRegistry.batch_id == CustomerSale.batch_id)
+        )
+        sale_filters = []
+        if drug_code:
+            sale_filters.append(CustomerSale.drug_code == drug_code)
+        if batch_no:
+            sale_filters.append(BatchRegistry.batch_no.ilike(f"%{batch_no}%"))
+        if batch_id:
+            sale_filters.append(CustomerSale.batch_id == batch_id)
+        if district:
+            sale_filters.append(NodeRegistry.district == district)
+        if firm_node_id:
+            sale_filters.append(CustomerSale.retailer_node_id == firm_node_id)
+        if date_from:
+            sale_filters.append(CustomerSale.sold_at >= datetime.combine(date_from, datetime.min.time(), tzinfo=UTC))
+        if date_to:
+            sale_filters.append(CustomerSale.sold_at <= datetime.combine(date_to, datetime.max.time(), tzinfo=UTC))
+        if sale_filters:
+            dispensing = dispensing.where(*sale_filters)
+        sale_rows = (await db.execute(dispensing.order_by(desc(CustomerSale.sold_at)))).all()
+        items.extend({
+            "txn_id": sale.sale_id,
+            "txn_type": "DISPENSING",
+            "status": "CONFIRMED",
+            "qty": int(sale.qty),
+            "logged_at": sale.sold_at.isoformat(),
+            "drug_code": sale.drug_code,
+            "drug_generic_name": generic_name,
+            "batch_no": sale_batch_no,
+            "vehicle_no": None,
+            "logistics_partner": None,
+            "logistics_phone": None,
+            "from_trade_name": seller.trade_name,
+            "from_ufid": seller.ufid,
+            "from_district": seller.district,
+            "from_node_type": seller.node_type.value,
+            "to_trade_name": "Patient",
+            "to_ufid": None,
+            "to_district": seller.district,
+            "to_node_type": "PATIENT",
+        } for sale, seller, generic_name, sale_batch_no in sale_rows)
+
+    items.sort(key=lambda item: item["logged_at"], reverse=True)
+    total = len(items)
+    items = items[(page - 1) * page_size: page * page_size]
     return ApiResponse.ok({
         "items": items,
         "total": total,
         "page": page,
         "page_size": page_size,
     })
+
+
+@router.get(
+    "/transactions/{txn_id}",
+    summary="Full movement and transport details for one transaction",
+)
+async def admin_transaction_detail(
+    txn_id: str,
+    admin: NodeRegistry = _admin_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        transaction = await InventoryService(db)._fetch_txn_response(txn_id)
+    except Exception as exc:
+        # The service query is a scalar-one lookup; expose a normal API 404
+        # instead of leaking its database exception.
+        from sqlalchemy.exc import NoResultFound
+        if isinstance(exc, NoResultFound):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                                detail={"code": "TRANSACTION_NOT_FOUND", "message": "Transaction not found"}) from exc
+        raise
+    return ApiResponse.ok(transaction)
 
 
 # ── Global search ─────────────────────────────────────────────────────────────

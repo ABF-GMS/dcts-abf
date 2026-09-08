@@ -213,7 +213,6 @@ export default function InventoryPage() {
             ? [
                 { key: "stock", label: t("stock"), icon: <Layers className="h-3.5 w-3.5" /> },
                 { key: "inbound", label: t("inbound"), icon: <Inbox className="h-3.5 w-3.5" /> },
-                { key: "outbound", label: t("dispatch"), icon: <Truck className="h-3.5 w-3.5" /> },
                 { key: "customer_sales", label: t("patientDispensing"), icon: <Store className="h-3.5 w-3.5" /> },
                 { key: "returns", label: t("returns"), icon: <Undo2 className="h-3.5 w-3.5" /> },
               ]
@@ -263,7 +262,7 @@ export default function InventoryPage() {
           ))}
         </div>
 
-        {tab === "stock" && <StockSection />}
+        {tab === "stock" && <StockSection isPatientDispenser={isPatientDispenser} />}
 
         {isManufacturer && tab === "batches" && <BatchesSection />}
         {isManufacturer && tab === "outward" && <OutwardSection />}
@@ -281,7 +280,6 @@ export default function InventoryPage() {
         {isWholesaler && tab === "returns" && <ReturnsSection />}
 
         {isPatientDispenser && tab === "inbound" && <InboundSection />}
-        {isRetailer && tab === "outbound" && <RetailerDispatchSection />}
         {isPatientDispenser && tab === "customer_sales" && <CustomerSalesSection />}
         {isPatientDispenser && tab === "returns" && <ReturnsSection />}
       </main>
@@ -291,7 +289,7 @@ export default function InventoryPage() {
 
 // ─── Stock section (both roles) ────────────────────────────────────────────
 
-function StockSection() {
+function StockSection({ isPatientDispenser }: { isPatientDispenser: boolean }) {
   const t = useTranslations("inventory")
   const { data, isLoading, refetch } = useQuery<StockLedgerRow[]>({
     queryKey: ["inventory", "stock"],
@@ -331,7 +329,7 @@ function StockSection() {
               <th className="text-right font-medium px-4 py-2">{t("packSizeShort")}</th>
               <th className="text-right font-medium px-4 py-2">{t("inHand")}</th>
               <th className="text-right font-medium px-4 py-2">{t("inTransitIn")}</th>
-              <th className="text-right font-medium px-4 py-2">{t("inTransitOut")}</th>
+              <th className="text-right font-medium px-4 py-2">{isPatientDispenser ? t("dispensedOut") : t("inTransitOut")}</th>
             </tr>
           </thead>
           <tbody>
@@ -365,8 +363,8 @@ function StockSection() {
                     : "—"}
                 </td>
                 <td className="px-4 py-2 text-right text-muted-foreground">
-                  {r.qty_in_transit_out
-                    ? `${packsOf(r.qty_in_transit_out, r.pack_size)} ${t("packs")}`
+                  {(isPatientDispenser ? r.qty_dispensed_out : r.qty_in_transit_out)
+                    ? `${packsOf(isPatientDispenser ? r.qty_dispensed_out : r.qty_in_transit_out, r.pack_size)} ${t("packs")}`
                     : "—"}
                 </td>
               </tr>

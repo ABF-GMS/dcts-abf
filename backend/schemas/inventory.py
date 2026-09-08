@@ -278,6 +278,10 @@ class StockLedgerEntry(BaseModel):
     qty_in_transit_out: int = Field(
         description="Units this node has dispatched but receiver has not acted (INITIATED outbound)",
     )
+    qty_dispensed_out: int = Field(
+        default=0,
+        description="Units dispensed to patients from this batch by the holding establishment",
+    )
     last_updated: datetime
     is_expired: bool
 

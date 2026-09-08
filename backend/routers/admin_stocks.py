@@ -14,7 +14,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import and_, case, func, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -22,6 +22,7 @@ from sqlalchemy.orm import aliased
 from core.database import get_db
 from core.deps import require_roles
 from models.batch_registry import BatchRegistry
+from models.excess_stock_cap import ExcessStockCap
 from models.enums import (
     DestructionStatusEnum,
     NodeStatusEnum,
@@ -41,7 +42,9 @@ from schemas.common import ApiResponse
 from services.stock_alert_service import (
     EXCESS_DRUG_CODES,
     EXCESS_LIMIT_BY_TYPE,
+    CAPPED_NODE_TYPES,
     OSD_FORMS,
+    get_excess_limits,
 )
 
 router = APIRouter(prefix="/admin", tags=["Admin · Stocks"])
@@ -56,6 +59,19 @@ class EntityHolding(BaseModel):
     trade_name: str
     node_type: NodeTypeEnum
     qty: int
+
+
+class ExcessStockCapItem(BaseModel):
+    node_type: NodeTypeEnum
+    cap: int | None
+
+
+class ExcessStockCapResponse(BaseModel):
+    items: list[ExcessStockCapItem]
+
+
+class ExcessStockCapUpdate(BaseModel):
+    cap: int = Field(gt=0, le=10_000_000)
 
 
 class DistrictStockRow(BaseModel):
@@ -389,6 +405,51 @@ async def stock_by_manufacturer(
 
 
 @router.get(
+    "/stock/excess-caps",
+    response_model=ApiResponse[ExcessStockCapResponse],
+    summary="Current excess-stock caps by licensee category",
+)
+async def list_excess_stock_caps(
+    admin: NodeRegistry = _admin_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    limits = await get_excess_limits(db)
+    return ApiResponse.ok(ExcessStockCapResponse(items=[
+        ExcessStockCapItem(node_type=node_type, cap=limits.get(node_type))
+        for node_type in CAPPED_NODE_TYPES
+    ]))
+
+
+@router.put(
+    "/stock/excess-caps/{node_type}",
+    response_model=ApiResponse[ExcessStockCapItem],
+    summary="Set an excess-stock cap for a licensee category",
+)
+async def update_excess_stock_cap(
+    node_type: NodeTypeEnum,
+    body: ExcessStockCapUpdate,
+    admin: NodeRegistry = _admin_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    if node_type not in CAPPED_NODE_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "code": "INVALID_LICENSEE_TYPE",
+                "message": "Excess-stock caps apply only to regulated dispensing and trade categories.",
+            },
+        )
+    row = await db.get(ExcessStockCap, node_type)
+    if row is None:
+        row = ExcessStockCap(node_type=node_type, cap=body.cap)
+        db.add(row)
+    else:
+        row.cap = body.cap
+    await db.commit()
+    return ApiResponse.ok(ExcessStockCapItem(node_type=node_type, cap=body.cap))
+
+
+@router.get(
     "/stock/alerts",
     response_model=ApiResponse[StockAlertsResponse],
     summary="Firm × drug rows exceeding the licensee-category excess cap",
@@ -401,11 +462,11 @@ async def stock_alerts(
 ):
     """Excess-stock alerts across all firms.
 
-    Per the Punjab regulator, the only stock alert is *excess* of the two
+    The only stock alert is *excess* of the two
     controlled molecules — Tramadol (MOL-014) and Tapentadol (MOL-004) — held
     in oral solid form (tablet/capsule) beyond the licensee-category cap:
-    Retailer 500, Wholesaler 5,000, C&F 50,000 units. Manufacturers and all
-    other drugs/dosage forms are not alerted on. (See stock_alert_service.)
+    Retailer, Wholesaler, and C&F Agent caps. Administrators can update those
+    caps; manufacturers and all other drugs/dosage forms are not alerted on.
     """
     # Aggregate on-hand OSD qty per (node, drug) for the capped molecules only.
     holdings_subq = (
@@ -425,11 +486,12 @@ async def stock_alerts(
         .subquery()
     )
 
-    # CASE mapping each licensee category to its govt-fixed cap.
+    limits = await get_excess_limits(db)
+    # CASE mapping each licensee category to its configured cap.
     limit_case = case(
         *[
-            (NodeRegistry.node_type == nt, literal(lim))
-            for nt, lim in EXCESS_LIMIT_BY_TYPE.items()
+            (NodeRegistry.node_type == nt, literal(limits[nt]))
+            for nt in limits
         ],
         else_=literal(None),
     )
@@ -452,7 +514,7 @@ async def stock_alerts(
         .join(ProductMaster, ProductMaster.drug_code == holdings_subq.c.drug_code)
         .where(NodeRegistry.state == "Punjab")
         .where(NodeRegistry.status == NodeStatusEnum.APPROVED)
-        .where(NodeRegistry.node_type.in_(list(EXCESS_LIMIT_BY_TYPE.keys())))
+        .where(NodeRegistry.node_type.in_(list(limits.keys())))
     )
     if district:
         q = q.where(NodeRegistry.district == district)
