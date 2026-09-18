@@ -31,4 +31,11 @@
 dump*.sql*
 
 .codex/
-Drugs of Concern Feedback.docx       
+
+# Test caches
+**/.pytest_cache/
+
+# Stakeholder / working documents (Word, Excel) and Office lock files
+*.docx
+*.xlsx
+~$*
