@@ -50,7 +50,7 @@ class BatchRegisterRequest(BaseModel):
     @model_validator(mode="after")
     def _expiry_after_mfg(self) -> "BatchRegisterRequest":
         if self.expiry_date <= self.mfg_date:
-            raise ValueError("expiry_date must be after mfg_date")
+            raise ValueError("The expiry date must be after the manufacture date.")
         return self
 
 
@@ -178,6 +178,108 @@ class ReturnInitiateRequest(BaseModel):
     payment_mode: str = Field(min_length=2, max_length=30)
     payment_reference: str = Field(min_length=2, max_length=150)
     payment_proof_s3_key: str = Field(description="S3 key of the uploaded payment proof")
+
+
+# ── Preflight (preview) ──────────────────────────────────────────────────────
+#
+# The validate endpoints accept the same bodies as the real save, except that
+# document S3 keys are optional: files are only uploaded once the user confirms.
+
+class OutwardDispatchPreviewRequest(OutwardDispatchRequest):
+    invoice_doc_s3_key: Optional[str] = None
+    payment_proof_s3_key: Optional[str] = None
+
+
+class ReturnPreviewRequest(ReturnInitiateRequest):
+    payment_proof_s3_key: Optional[str] = None
+
+
+class CustomerSalePreviewRequest(CustomerSaleRequest):
+    prescription_doc_s3_key: Optional[str] = None
+
+
+class PreflightIssue(BaseModel):
+    """One blocking error or non-blocking warning found by a preflight check."""
+    code: str
+    message: str
+    field: Optional[str] = None
+    params: dict[str, str | int | float] = Field(default_factory=dict)
+
+
+class PartySummary(BaseModel):
+    node_id: str
+    ufid: Optional[str] = None
+    trade_name: str
+    node_type: NodeTypeEnum
+    district: Optional[str] = None
+
+
+class BatchSnapshot(BaseModel):
+    batch_id: str
+    batch_no: str
+    drug_code: str
+    drug_generic_name: Optional[str] = None
+    drug_schedule: Optional[ScheduleClassEnum] = None
+    expiry_date: date
+    pack_size: int
+
+
+class BatchPreviewSummary(BaseModel):
+    drug_code: Optional[str] = None
+    drug_generic_name: Optional[str] = None
+    drug_schedule: Optional[ScheduleClassEnum] = None
+    dosage_form: Optional[str] = None
+    strength: Optional[str] = None
+    xln_id: Optional[str] = None
+    batch_no: str
+    brand_name: Optional[str] = None
+    mfg_date: date
+    expiry_date: date
+    pack_size: int
+    num_packs: int
+    qty_units: int
+    shelf_life_days: int
+
+
+class TransferPreviewSummary(BaseModel):
+    """Summary for a dispatch (SALE) or return — both are transit transactions."""
+    txn_type: TxnTypeEnum
+    sender: PartySummary
+    receiver: Optional[PartySummary] = None
+    batch: Optional[BatchSnapshot] = None
+    num_packs: int
+    qty_units: Optional[int] = None
+    qty_in_hand_before: Optional[int] = None
+    qty_in_hand_after: Optional[int] = None
+
+
+class DispensePreviewSummary(BaseModel):
+    dispenser: PartySummary
+    batch: Optional[BatchSnapshot] = None
+    units_dispensed: int
+    qty_in_hand_before: Optional[int] = None
+    qty_in_hand_after: Optional[int] = None
+
+
+class BatchPreflightResponse(BaseModel):
+    ok: bool
+    errors: list[PreflightIssue]
+    warnings: list[PreflightIssue]
+    summary: BatchPreviewSummary
+
+
+class TransferPreflightResponse(BaseModel):
+    ok: bool
+    errors: list[PreflightIssue]
+    warnings: list[PreflightIssue]
+    summary: TransferPreviewSummary
+
+
+class DispensePreflightResponse(BaseModel):
+    ok: bool
+    errors: list[PreflightIssue]
+    warnings: list[PreflightIssue]
+    summary: DispensePreviewSummary
 
 
 # ── Acknowledgement (receiver-side: accept / reject; sender-side: cancel) ────

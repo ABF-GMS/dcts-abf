@@ -5,6 +5,7 @@ FastAPI application entry point.
 import logging
 import uuid
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 
 from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
@@ -88,18 +89,50 @@ app.add_middleware(
 
 # ── Exception handlers ────────────────────────────────────────────────────────
 
+def _meta(request: Request) -> dict:
+    """Reuse the middleware's request id so a reference shown to the user
+    matches the audit trail and server logs."""
+    return {
+        "request_id": getattr(request.state, "request_id", None) or str(uuid.uuid4()),
+        "timestamp": datetime.now(UTC).isoformat(),
+    }
+
+
+def _validation_items(exc: RequestValidationError) -> list[dict]:
+    """One readable entry per failed field: {field, type, message, params}."""
+    items = []
+    for err in exc.errors():
+        loc = [str(part) for part in err.get("loc", ()) if part not in ("body", "query", "path")]
+        message = str(err.get("msg", "Invalid value"))
+        if message.startswith("Value error, "):
+            message = message[len("Value error, "):]
+        ctx = {
+            key: value for key, value in (err.get("ctx") or {}).items()
+            if isinstance(value, (int, float, str)) and not isinstance(value, bool)
+        }
+        items.append({
+            "field": ".".join(loc) or None,
+            "type": err.get("type"),
+            "message": message,
+            "params": ctx,
+        })
+    return items
+
+
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(
     request: Request, exc: RequestValidationError
 ):
     """
     Transform Pydantic validation errors into the standard error envelope.
-    Returns the first error field + message so the frontend can highlight it.
+    `message`/`field` describe the first problem (kept for older callers);
+    `errors` lists every failed field so forms can show them all.
     """
-    errors = exc.errors()
-    first = errors[0] if errors else {}
-    field = ".".join(str(loc) for loc in first.get("loc", [])[1:]) or None
-    message = first.get("msg", "Validation error")
+    items = _validation_items(exc)
+    first = items[0] if items else {"field": None, "message": "Check the entered information and try again."}
+    message = (
+        f"{first['field']}: {first['message']}" if first["field"] else first["message"]
+    )
 
     return JSONResponse(
         status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -108,12 +141,10 @@ async def validation_exception_handler(
             "error": {
                 "code": "VALIDATION_ERROR",
                 "message": message,
-                "field": field,
+                "field": first["field"],
+                "errors": items,
             },
-            "meta": {
-                "request_id": str(uuid.uuid4()),
-                "timestamp": __import__("datetime").datetime.utcnow().isoformat(),
-            },
+            "meta": _meta(request),
         },
     )
 
@@ -132,10 +163,7 @@ async def http_exception_handler(request: Request, exc: HTTPException):
         content={
             "success": False,
             "error": error,
-            "meta": {
-                "request_id": str(uuid.uuid4()),
-                "timestamp": __import__("datetime").datetime.utcnow().isoformat(),
-            },
+            "meta": _meta(request),
         },
     )
 
@@ -143,19 +171,24 @@ async def http_exception_handler(request: Request, exc: HTTPException):
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
     """Catch-all — never leak stack traces to the client."""
-    logger.exception("Unhandled exception on %s %s", request.method, request.url)
+    meta = _meta(request)
+    logger.exception(
+        "Unhandled exception on %s %s (request_id=%s)",
+        request.method, request.url, meta["request_id"],
+    )
     return JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         content={
             "success": False,
             "error": {
                 "code": "INTERNAL_ERROR",
-                "message": "An unexpected error occurred. Please try again.",
+                "message": (
+                    "The server couldn't complete this request, so nothing was saved. "
+                    f"Please try again. If it keeps happening, contact support with reference {meta['request_id']}."
+                ),
+                "params": {"reference": meta["request_id"]},
             },
-            "meta": {
-                "request_id": str(uuid.uuid4()),
-                "timestamp": __import__("datetime").datetime.utcnow().isoformat(),
-            },
+            "meta": meta,
         },
     )
 

@@ -2,12 +2,16 @@ import { apiGet, apiPost } from "@/lib/api"
 import type {
   AckReasonCode,
   ActiveSkusResponse,
+  BatchPreviewSummary,
   BatchSummary,
   CustomerSale,
+  DispensePreviewSummary,
   FirmLookupSummary,
   InventoryTransaction,
+  PreflightResult,
   ReturnReasonCode,
   StockLedgerRow,
+  TransferPreviewSummary,
   TxnStatus,
   TxnType,
 } from "@/types"
@@ -25,44 +29,78 @@ export interface BatchRegisterPayload {
   num_packs: number
 }
 
+export interface DispatchPayload {
+  to_ufid: string
+  batch_id: string
+  num_packs: number
+  invoice_no: string
+  invoice_date: string
+  challan_ref?: string | null
+  vehicle_no: string
+  logistics_partner: string
+  logistics_phone?: string | null
+  reason_note?: string | null
+  invoice_doc_s3_key: string
+  eway_bill_s3_key?: string | null
+  payment_mode: string
+  payment_reference: string
+  payment_proof_s3_key: string
+}
+
+export interface CustomerSalePayload {
+  batch_id: string
+  units_dispensed: number
+  customer_name: string
+  patient_mobile?: string | null
+  patient_aadhaar?: string | null
+  prescriber_name: string
+  prescriber_registration_no: string
+  prescription_doc_s3_key: string
+  invoice_no: string
+  invoice_date: string
+}
+
+export interface ReturnPayload {
+  to_ufid: string
+  batch_id: string
+  num_packs: number
+  invoice_no: string
+  invoice_date: string
+  vehicle_no: string
+  logistics_partner: string
+  logistics_phone?: string | null
+  return_reason_code: ReturnReasonCode
+  reason_note?: string | null
+  original_txn_id?: string | null
+  payment_mode: string
+  payment_reference: string
+  payment_proof_s3_key: string
+}
+
+// Preview bodies: documents are only uploaded once the user confirms.
+export type DispatchPreviewPayload = Omit<DispatchPayload, "invoice_doc_s3_key" | "payment_proof_s3_key" | "eway_bill_s3_key">
+export type CustomerSalePreviewPayload = Omit<CustomerSalePayload, "prescription_doc_s3_key">
+export type ReturnPreviewPayload = Omit<ReturnPayload, "payment_proof_s3_key">
+
 export const inventoryApi = {
   // batches
   listBatches: () => apiGet<BatchSummary[]>("/v1/inventory/batches"),
   registerBatch: (body: BatchRegisterPayload) =>
     apiPost<BatchSummary>("/v1/inventory/batches", body),
+  validateBatch: (body: BatchRegisterPayload) =>
+    apiPost<PreflightResult<BatchPreviewSummary>>("/v1/inventory/batches/validate", body),
 
   // outward dispatch
-  dispatchOutward: (body: {
-    to_ufid: string
-    batch_id: string
-    num_packs: number
-    invoice_no: string
-    invoice_date: string
-    challan_ref?: string | null
-    vehicle_no: string
-    logistics_partner: string
-    logistics_phone?: string | null
-    reason_note?: string | null
-    invoice_doc_s3_key: string
-    eway_bill_s3_key?: string | null
-    payment_mode: string
-    payment_reference: string
-    payment_proof_s3_key: string
-  }) => apiPost<InventoryTransaction>("/v1/inventory/transactions/outward", body),
+  dispatchOutward: (body: DispatchPayload) =>
+    apiPost<InventoryTransaction>("/v1/inventory/transactions/outward", body),
+  validateDispatch: (body: DispatchPreviewPayload) =>
+    apiPost<PreflightResult<TransferPreviewSummary>>("/v1/inventory/transactions/outward/validate", body),
 
   // customer sale (retailer → walk-in consumer, terminal)
-  sellToCustomer: (body: {
-    batch_id: string
-    units_dispensed: number
-    customer_name: string
-    patient_mobile?: string | null
-    patient_aadhaar?: string | null
-    prescriber_name: string
-    prescriber_registration_no: string
-    prescription_doc_s3_key: string
-    invoice_no: string
-    invoice_date: string
-  }) => apiPost<CustomerSale>("/v1/inventory/customer-sales", body),
+  sellToCustomer: (body: CustomerSalePayload) =>
+    apiPost<CustomerSale>("/v1/inventory/customer-sales", body),
+  validateCustomerSale: (body: CustomerSalePreviewPayload) =>
+    apiPost<PreflightResult<DispensePreviewSummary>>("/v1/inventory/customer-sales/validate", body),
   listCustomerSales: (params?: { limit?: number; offset?: number }) => {
     const qs = new URLSearchParams()
     if (params?.limit) qs.set("limit", String(params.limit))
@@ -72,22 +110,10 @@ export const inventoryApi = {
   },
 
   // returns
-  initiateReturn: (body: {
-    to_ufid: string
-    batch_id: string
-    num_packs: number
-    invoice_no: string
-    invoice_date: string
-    vehicle_no: string
-    logistics_partner: string
-    logistics_phone?: string | null
-    return_reason_code: ReturnReasonCode
-    reason_note?: string | null
-    original_txn_id?: string | null
-    payment_mode: string
-    payment_reference: string
-    payment_proof_s3_key: string
-  }) => apiPost<InventoryTransaction>("/v1/inventory/transactions/return", body),
+  initiateReturn: (body: ReturnPayload) =>
+    apiPost<InventoryTransaction>("/v1/inventory/transactions/return", body),
+  validateReturn: (body: ReturnPreviewPayload) =>
+    apiPost<PreflightResult<TransferPreviewSummary>>("/v1/inventory/transactions/return/validate", body),
 
   // acknowledgement
   accept: (txnId: string, body?: { note?: string | null }) =>

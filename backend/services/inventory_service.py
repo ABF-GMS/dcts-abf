@@ -19,8 +19,9 @@ Locking discipline (the single most important rule in this file):
 import logging
 import base64
 import hashlib
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from typing import Iterable, Optional
+from typing import Any, Iterable, Optional
 
 import ulid
 from fastapi import HTTPException, Request, status
@@ -44,6 +45,7 @@ from models.enums import (
     TxnTypeEnum,
 )
 from services.notification_service import notify
+from services.preflight import Preflight, api_error
 from models.cf_wholesaler_link import CfWholesalerLink
 from models.enums import CfWholesalerLinkStatusEnum
 from models.stock_destruction import StockDestruction
@@ -57,21 +59,29 @@ from models.customer_sale import CustomerSale
 from schemas.inventory import (
     AcceptRequest,
     AcknowledgementResponse,
+    BatchPreflightResponse,
+    BatchPreviewSummary,
     BatchRegisterRequest,
     BatchResponse,
+    BatchSnapshot,
     CancelRequest,
     CustomerSaleRequest,
     CustomerSaleResponse,
     DestructionRequestCreate,
     DestructionRequestResponse,
+    DispensePreflightResponse,
+    DispensePreviewSummary,
     ExpiryStockItem,
     ExpiryStockResponse,
     ExpiryStockTotals,
     OutwardDispatchRequest,
+    PartySummary,
     RejectRequest,
     ReturnInitiateRequest,
     StockLedgerEntry,
     TransactionResponse,
+    TransferPreflightResponse,
+    TransferPreviewSummary,
 )
 
 logger = logging.getLogger(__name__)
@@ -81,11 +91,57 @@ NEAR_EXPIRY_DAYS = 30
 # ── Errors ───────────────────────────────────────────────────────────────────
 
 def _bad(code: str, message: str, *, field: str | None = None,
+         params: dict[str, Any] | None = None,
          http: int = status.HTTP_400_BAD_REQUEST) -> HTTPException:
-    detail: dict = {"code": code, "message": message}
-    if field:
-        detail["field"] = field
-    return HTTPException(status_code=http, detail=detail)
+    return api_error(code, message, field=field, params=params, http=http)
+
+
+def _fmt_date(value: date) -> str:
+    return f"{value:%d %b %Y}"
+
+
+def _constraint_message(exc: IntegrityError) -> str:
+    return str(exc.orig) if exc.orig else str(exc)
+
+
+_SAVE_CONFLICT_MESSAGE = (
+    "This could not be saved because it conflicts with an existing record. "
+    "Nothing was saved — review the details and try again."
+)
+
+NODE_TYPE_LABELS: dict[NodeTypeEnum, str] = {
+    NodeTypeEnum.MANUFACTURER: "manufacturer",
+    NodeTypeEnum.CF_AGENT: "C&F agent",
+    NodeTypeEnum.SUPER_STOCKIST: "super stockist",
+    NodeTypeEnum.DISTRIBUTOR: "distributor",
+    NodeTypeEnum.WHOLESALER: "wholesaler",
+    NodeTypeEnum.RETAILER: "retailer",
+    NodeTypeEnum.HOSPITAL: "hospital",
+    NodeTypeEnum.DE_ADDICTION_CENTER: "de-addiction centre",
+    NodeTypeEnum.INSPECTOR: "inspector",
+    NodeTypeEnum.ADMIN: "admin",
+}
+
+
+@dataclass
+class _BatchCtx:
+    sku: Any = None
+    approval: Any = None
+    drug: Optional[ProductMaster] = None
+
+
+@dataclass
+class _TransferCtx:
+    receiver: Optional[NodeRegistry] = None
+    batch: Optional[BatchRegistry] = None
+    qty: Optional[int] = None
+    qty_in_hand: Optional[int] = None
+
+
+@dataclass
+class _DispenseCtx:
+    batch: Optional[BatchRegistry] = None
+    qty_in_hand: Optional[int] = None
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
@@ -176,8 +232,9 @@ async def _assert_party_can_trade_batch(
         if node.license_validity < date.today():
             raise _bad(
                 "DISTRIBUTION_LICENSE_EXPIRED",
-                f"Your distribution license expired on {node.license_validity:%d %b %Y}. "
-                f"Renew it before {action}.",
+                f"The distribution licence of {node.trade_name} expired on "
+                f"{_fmt_date(node.license_validity)}. It must be renewed before {action}.",
+                params={"firm": node.trade_name, "date": _fmt_date(node.license_validity)},
                 http=status.HTTP_403_FORBIDDEN,
             )
     if node.node_type == NodeTypeEnum.MANUFACTURER:
@@ -187,7 +244,8 @@ async def _assert_party_can_trade_batch(
         except LookupError as exc:
             raise _bad("UNKNOWN_SKU", str(exc), field="batch_id", http=status.HTTP_404_NOT_FOUND) from exc
         except ValueError as exc:
-            raise _bad("APPROVAL_NOT_ACTIVE", str(exc), field="batch_id", http=status.HTTP_409_CONFLICT) from exc
+            raise _bad("APPROVAL_NOT_ACTIVE", str(exc), field="batch_id",
+                       params={"firm": node.trade_name}, http=status.HTTP_409_CONFLICT) from exc
         return
 
     from services.firm_drug_authorization_service import assert_drug_authorized
@@ -196,7 +254,8 @@ async def _assert_party_can_trade_batch(
     except ValueError as exc:
         from services.official_order_service import has_active_order_for_drug
         if not await has_active_order_for_drug(db, node.node_id, batch.drug_code):
-            raise _bad("DRUG_NOT_AUTHORIZED", str(exc), field="batch_id", http=status.HTTP_409_CONFLICT) from exc
+            raise _bad("DRUG_NOT_AUTHORIZED", str(exc), field="batch_id",
+                       params={"firm": node.trade_name}, http=status.HTTP_409_CONFLICT) from exc
 
 
 async def _excess_crossing_details(
@@ -253,42 +312,8 @@ class InventoryService:
             qty_in_hand = qty_produced
           - INSERT audit_log entry
         """
-        if manufacturer.node_type != NodeTypeEnum.MANUFACTURER:
-            raise _bad("ROLE_FORBIDDEN", "Only manufacturers can register batches",
-                       http=status.HTTP_403_FORBIDDEN)
-        # Phase 3.1: the batch's SKU must exist, belong to this MFR, and its
-        # parent molecule approval must be ACTIVE. Same gate is reused on
-        # outward dispatch — see `_assert_sku_dispatchable`.
-        from models.manufacturer_sku import ManufacturerSku
-        from services.manufacturer_formulation_service import assert_sku_dispatchable
-
-        sku = await self._db.get(ManufacturerSku, payload.mfr_sku_id)
-        if sku is None:
-            raise _bad("UNKNOWN_SKU",
-                       f"sku_id {payload.mfr_sku_id} not found",
-                       field="mfr_sku_id", http=status.HTTP_404_NOT_FOUND)
-        try:
-            approval = await assert_sku_dispatchable(self._db, payload.mfr_sku_id)
-        except LookupError as exc:
-            raise _bad("UNKNOWN_SKU", str(exc),
-                       field="mfr_sku_id", http=status.HTTP_404_NOT_FOUND) from exc
-        except ValueError as exc:
-            raise _bad(
-                "APPROVAL_NOT_ACTIVE", str(exc),
-                field="mfr_sku_id", http=status.HTTP_409_CONFLICT,
-            ) from exc
-
-        if approval.mfr_node_id != manufacturer.node_id:
-            raise _bad("SKU_FORBIDDEN",
-                       "This SKU does not belong to your firm",
-                       field="mfr_sku_id", http=status.HTTP_403_FORBIDDEN)
-
-        # Drug is denormalised onto the batch from the approval.
-        drug = await self._db.get(ProductMaster, approval.drug_code)
-        if drug is None:
-            raise _bad("UNKNOWN_DRUG",
-                       f"drug_code {approval.drug_code} not in product master",
-                       http=status.HTTP_404_NOT_FOUND)
+        ctx = await self._check_batch(manufacturer, payload, Preflight(collect=False))
+        sku, approval, drug = ctx.sku, ctx.approval, ctx.drug
 
         batch_id = str(ulid.new())
         now = _now()
@@ -350,13 +375,139 @@ class InventoryService:
             await self._db.commit()
         except IntegrityError as exc:
             await self._db.rollback()
-            # Most likely the (manufacturer, batch_no) unique constraint.
-            raise _bad("DUPLICATE_BATCH",
-                       f"You have already registered a batch with batch_no '{payload.batch_no}'",
-                       field="batch_no", http=status.HTTP_409_CONFLICT) from exc
+            msg = _constraint_message(exc)
+            if "uq_batch_manufacturer_batchno" in msg:
+                raise _bad("DUPLICATE_BATCH",
+                           f"Batch number {payload.batch_no} is already registered by your firm.",
+                           field="batch_no", params={"batch_no": payload.batch_no},
+                           http=status.HTTP_409_CONFLICT) from exc
+            if "chk_batch_dates" in msg:
+                raise _bad("INVALID_BATCH_DATES",
+                           "The expiry date must be after the manufacture date.",
+                           field="expiry_date") from exc
+            if "chk_batch_pack_size" in msg:
+                raise _bad("INVALID_QTY", "Pack size must be greater than zero.",
+                           field="pack_size") from exc
+            logger.exception("Unmapped integrity error while registering a batch")
+            raise _bad("SAVE_CONFLICT", _SAVE_CONFLICT_MESSAGE,
+                       http=status.HTTP_409_CONFLICT) from exc
 
         await self._db.refresh(batch)
         return self._to_batch_response(batch, drug, qty_in_hand=qty_produced)
+
+    async def _check_batch(
+        self,
+        manufacturer: NodeRegistry,
+        payload: BatchRegisterRequest,
+        pf: Preflight,
+    ) -> _BatchCtx:
+        """Business rules for batch creation, shared by save and preview.
+
+        The batch's SKU must exist, belong to this MFR, and its parent
+        molecule approval must be ACTIVE (the same gate is reused on outward
+        dispatch). The batch number must be new for this manufacturer.
+        """
+        from models.manufacturer_sku import ManufacturerSku
+        from services.manufacturer_formulation_service import assert_sku_dispatchable
+
+        ctx = _BatchCtx()
+        if manufacturer.node_type != NodeTypeEnum.MANUFACTURER:
+            pf.block("ROLE_FORBIDDEN", "Only manufacturers can register batches.",
+                     http=status.HTTP_403_FORBIDDEN)
+            return ctx
+
+        ctx.sku = await self._db.get(ManufacturerSku, payload.mfr_sku_id)
+        if ctx.sku is None:
+            pf.block("UNKNOWN_SKU",
+                     "The selected product (SKU) no longer exists. Refresh the page and select it again.",
+                     field="mfr_sku_id", http=status.HTTP_404_NOT_FOUND)
+        else:
+            try:
+                ctx.approval = await assert_sku_dispatchable(self._db, payload.mfr_sku_id)
+            except LookupError as exc:
+                pf.block("UNKNOWN_SKU", str(exc), field="mfr_sku_id",
+                         http=status.HTTP_404_NOT_FOUND)
+            except ValueError as exc:
+                pf.block("APPROVAL_NOT_ACTIVE", str(exc), field="mfr_sku_id",
+                         params={"firm": manufacturer.trade_name},
+                         http=status.HTTP_409_CONFLICT)
+
+        if ctx.approval is not None and ctx.approval.mfr_node_id != manufacturer.node_id:
+            pf.block("SKU_FORBIDDEN", "This product (SKU) does not belong to your firm.",
+                     field="mfr_sku_id", http=status.HTTP_403_FORBIDDEN)
+            ctx.approval = None
+
+        if ctx.approval is not None:
+            # Drug is denormalised onto the batch from the approval.
+            ctx.drug = await self._db.get(ProductMaster, ctx.approval.drug_code)
+            if ctx.drug is None:
+                pf.block("UNKNOWN_DRUG",
+                         f"Drug {ctx.approval.drug_code} is not in the product master.",
+                         http=status.HTTP_404_NOT_FOUND)
+
+        duplicate = await self._db.scalar(
+            select(func.count(BatchRegistry.batch_id)).where(
+                BatchRegistry.manufacturer_id == manufacturer.node_id,
+                BatchRegistry.batch_no == payload.batch_no,
+            )
+        )
+        if duplicate:
+            pf.block("DUPLICATE_BATCH",
+                     f"Batch number {payload.batch_no} is already registered by your firm.",
+                     field="batch_no", params={"batch_no": payload.batch_no},
+                     http=status.HTTP_409_CONFLICT)
+
+        today = date.today()
+        if payload.expiry_date <= today:
+            pf.warn("BATCH_ALREADY_EXPIRED",
+                    f"The expiry date {_fmt_date(payload.expiry_date)} has already passed. "
+                    "Stock from an expired batch cannot be dispatched.",
+                    field="expiry_date", params={"date": _fmt_date(payload.expiry_date)})
+        elif payload.expiry_date <= today + timedelta(days=NEAR_EXPIRY_DAYS):
+            pf.warn("NEAR_EXPIRY",
+                    f"This batch expires on {_fmt_date(payload.expiry_date)}, within {NEAR_EXPIRY_DAYS} days.",
+                    field="expiry_date",
+                    params={"date": _fmt_date(payload.expiry_date), "days": NEAR_EXPIRY_DAYS})
+        if payload.mfg_date > today:
+            pf.warn("MFG_DATE_IN_FUTURE",
+                    f"The manufacture date {_fmt_date(payload.mfg_date)} is in the future.",
+                    field="mfg_date", params={"date": _fmt_date(payload.mfg_date)})
+        return ctx
+
+    async def validate_batch(
+        self, manufacturer: NodeRegistry, payload: BatchRegisterRequest,
+    ) -> BatchPreflightResponse:
+        """Preview a batch registration: run every rule, write nothing."""
+        pf = Preflight(collect=True)
+        ctx = await self._check_batch(manufacturer, payload, pf)
+        strength = dosage_form = None
+        if ctx.sku is not None:
+            # Columns are plain strings but may hold str-enum members; use the raw value.
+            value = f"{ctx.sku.strength_value:f}".rstrip("0").rstrip(".")
+            unit = getattr(ctx.sku.strength_unit, "value", ctx.sku.strength_unit)
+            strength = f"{value} {unit}"
+            dosage_form = getattr(ctx.sku.dosage_form, "value", ctx.sku.dosage_form)
+        summary = BatchPreviewSummary(
+            drug_code=ctx.drug.drug_code if ctx.drug else None,
+            drug_generic_name=ctx.drug.generic_name if ctx.drug else None,
+            drug_schedule=ctx.drug.schedule_class if ctx.drug else None,
+            dosage_form=dosage_form,
+            strength=strength,
+            xln_id=ctx.approval.xln_id if ctx.approval else None,
+            batch_no=payload.batch_no,
+            brand_name=payload.brand_name,
+            mfg_date=payload.mfg_date,
+            expiry_date=payload.expiry_date,
+            pack_size=payload.pack_size,
+            num_packs=payload.num_packs,
+            qty_units=payload.pack_size * payload.num_packs,
+            shelf_life_days=(payload.expiry_date - payload.mfg_date).days,
+        )
+        response = BatchPreflightResponse(
+            ok=pf.ok, errors=pf.errors, warnings=pf.warnings, summary=summary,
+        )
+        self._discard_pending_writes()
+        return response
 
     async def list_batches(self, manufacturer: NodeRegistry) -> list[BatchResponse]:
         result = await self._db.execute(
@@ -410,79 +561,9 @@ class InventoryService:
         goods onward leaves qty_released untouched — the units were already
         counted as released when they first left the manufacturer.
         """
-        receiver = await self._lookup_node_by_ufid(payload.to_ufid)
-        if not _can_dispatch(sender.node_type, receiver.node_type):
-            raise _bad(
-                "UNSUPPORTED_DESTINATION",
-                f"A {sender.node_type.value} cannot dispatch to a "
-                f"{receiver.node_type.value}",
-                field="to_ufid",
-            )
-        if receiver.status != NodeStatusEnum.APPROVED:
-            raise _bad("FIRM_NOT_APPROVED",
-                       "Destination firm is not approved", field="to_ufid",
-                       http=status.HTTP_403_FORBIDDEN)
-        if receiver.node_id == sender.node_id:
-            raise _bad("SAME_NODE", "Sender and receiver cannot be the same firm",
-                       field="to_ufid")
-
+        ctx = await self._check_dispatch(sender, payload, Preflight(collect=False))
+        receiver, batch, qty = ctx.receiver, ctx.batch, ctx.qty
         is_manufacturer_origin = sender.node_type == NodeTypeEnum.MANUFACTURER
-
-        # A C&F may only ship to a wholesaler it has an APPROVED partnership
-        # link with — that link subsystem is the gate for this trade edge.
-        if (sender.node_type == NodeTypeEnum.CF_AGENT
-                and receiver.node_type == NodeTypeEnum.WHOLESALER):
-            await self._assert_cf_wholesaler_link(sender.node_id, receiver.node_id)
-
-        if is_manufacturer_origin:
-            # Manufacturer can only dispatch a batch it produced.
-            batch = await self._load_owned_batch(sender.node_id, payload.batch_id)
-        else:
-            # A reseller dispatches stock it holds in its own ledger; the
-            # FOR UPDATE lock + qty check in _create_transit_txn enforces
-            # that it actually holds enough.
-            batch = await self._load_batch(payload.batch_id)
-
-        await _assert_party_can_trade_batch(self._db, sender, batch, action="dispatching stock")
-        await _assert_party_can_trade_batch(self._db, receiver, batch, action="receiving stock")
-
-        # ── Guard: expired batch must not be dispatched ───────────────────
-        if batch.expiry_date < date.today():
-            raise _bad(
-                "BATCH_EXPIRED",
-                "This batch has expired and cannot be dispatched. "
-                "Submit a destruction request instead.",
-                field="batch_id",
-            )
-
-        # ── Guard: molecule approval must be ACTIVE to dispatch stock ─────
-        # Only meaningful for the manufacturer dispatching its own production:
-        # if the MFR's approval has lapsed (EXPIRED/SUSPENDED/REJECTED), it
-        # cannot send out any stock under that molecule, even from batches
-        # produced when the approval was still valid. Resellers downstream are
-        # not gated on the manufacturer's approval state.
-        # ── Guard: active destruction request blocks dispatch ─────────────
-        active_dr_count_row = await self._db.execute(
-            select(func.count(StockDestruction.destruction_id)).where(
-                StockDestruction.batch_id == batch.batch_id,
-                StockDestruction.node_id == sender.node_id,
-                StockDestruction.status.in_(self._ACTIVE_DESTRUCTION_STATUSES),
-            )
-        )
-        if (active_dr_count_row.scalar() or 0) > 0:
-            raise _bad(
-                "ACTIVE_DESTRUCTION_REQUEST",
-                "This batch has an active destruction request. "
-                "Cancel or complete the destruction request before dispatching.",
-                field="batch_id",
-            )
-
-        # ── Guard: drug authorization (wholesalers/retailers) ─────────────
-        # A wholesaler/retailer may only trade drugs it is verified for. Both
-        # the sender and the receiver must be cleared for this drug (no-op for
-        # manufacturers and C&F agents, which carry no authorizations).
-        # Packs are the unit of trade — convert to atomic units for the ledger.
-        qty = payload.num_packs * batch.pack_size
 
         return await self._create_transit_txn(
             txn_type=TxnTypeEnum.SALE,
@@ -507,6 +588,123 @@ class InventoryService:
             request=request,
         )
 
+    async def _check_dispatch(
+        self,
+        sender: NodeRegistry,
+        payload: OutwardDispatchRequest,
+        pf: Preflight,
+    ) -> _TransferCtx:
+        """Business rules for an outward dispatch, shared by save and preview."""
+        ctx = _TransferCtx()
+        receiver = await pf.capture(self._lookup_node_by_ufid(payload.to_ufid))
+        ctx.receiver = receiver
+        if receiver is not None:
+            if not _can_dispatch(sender.node_type, receiver.node_type):
+                pf.block(
+                    "UNSUPPORTED_DESTINATION",
+                    f"A {NODE_TYPE_LABELS[sender.node_type]} cannot dispatch stock to a "
+                    f"{NODE_TYPE_LABELS[receiver.node_type]} ({receiver.trade_name}).",
+                    field="to_ufid",
+                    params={
+                        "from_type": sender.node_type.value,
+                        "to_type": receiver.node_type.value,
+                        "firm": receiver.trade_name,
+                    },
+                )
+            if receiver.status != NodeStatusEnum.APPROVED:
+                pf.block("FIRM_NOT_APPROVED",
+                         f"{receiver.trade_name} is not an approved firm and cannot receive stock.",
+                         field="to_ufid", params={"firm": receiver.trade_name},
+                         http=status.HTTP_403_FORBIDDEN)
+            if receiver.node_id == sender.node_id:
+                pf.block("SAME_NODE", "You cannot dispatch stock to your own firm.",
+                         field="to_ufid")
+            # A C&F may only ship to a wholesaler it has an APPROVED partnership
+            # link with — that link subsystem is the gate for this trade edge.
+            if (sender.node_type == NodeTypeEnum.CF_AGENT
+                    and receiver.node_type == NodeTypeEnum.WHOLESALER):
+                await pf.capture(self._assert_cf_wholesaler_link(sender, receiver))
+
+        if sender.node_type == NodeTypeEnum.MANUFACTURER:
+            # Manufacturer can only dispatch a batch it produced.
+            batch = await pf.capture(self._load_owned_batch(sender.node_id, payload.batch_id))
+        else:
+            # A reseller dispatches stock it holds in its own ledger.
+            batch = await pf.capture(self._load_batch(payload.batch_id))
+        ctx.batch = batch
+        if batch is None:
+            return ctx
+        # Packs are the unit of trade — convert to atomic units for the ledger.
+        ctx.qty = payload.num_packs * batch.pack_size
+
+        # Licence / molecule approval / drug authorization for both parties.
+        await pf.capture(_assert_party_can_trade_batch(
+            self._db, sender, batch, action="dispatching stock"))
+        if receiver is not None:
+            await pf.capture(_assert_party_can_trade_batch(
+                self._db, receiver, batch, action="receiving stock"))
+
+        if batch.expiry_date < date.today():
+            pf.block("BATCH_EXPIRED",
+                     f"Batch {batch.batch_no} expired on {_fmt_date(batch.expiry_date)} and cannot be "
+                     "dispatched. Submit a destruction request instead.",
+                     field="batch_id",
+                     params={"batch_no": batch.batch_no, "date": _fmt_date(batch.expiry_date)})
+        else:
+            self._warn_near_expiry(pf, batch)
+
+        await self._check_active_destruction(pf, sender.node_id, batch, action="dispatching")
+        ctx.qty_in_hand = await self._check_stock(pf, sender.node_id, batch, ctx.qty, field="num_packs")
+        await self._check_txn_invoice(pf, sender.node_id, payload.invoice_no, payload.invoice_date)
+
+        if pf.collect and receiver is not None:
+            crossing = await _excess_crossing_details(self._db, receiver, batch, ctx.qty)
+            if crossing is not None:
+                cap, before, after = crossing
+                pf.warn("RECEIVER_STOCK_CAP",
+                        f"When {receiver.trade_name} accepts this shipment its stock of this drug "
+                        f"will be {after} units, above the {cap}-unit limit. A suspicious-movement "
+                        "alert will be raised for the regulator.",
+                        field="num_packs",
+                        params={"firm": receiver.trade_name, "cap": cap, "before": before, "after": after})
+        return ctx
+
+    async def validate_dispatch(
+        self, sender: NodeRegistry, payload: OutwardDispatchRequest,
+    ) -> TransferPreflightResponse:
+        """Preview an outward dispatch: run every rule, write nothing."""
+        pf = Preflight(collect=True)
+        ctx = await self._check_dispatch(sender, payload, pf)
+        return await self._transfer_preflight_response(
+            pf, TxnTypeEnum.SALE, sender, payload.num_packs, ctx)
+
+    async def _transfer_preflight_response(
+        self,
+        pf: Preflight,
+        txn_type: TxnTypeEnum,
+        sender: NodeRegistry,
+        num_packs: int,
+        ctx: _TransferCtx,
+    ) -> TransferPreflightResponse:
+        summary = TransferPreviewSummary(
+            txn_type=txn_type,
+            sender=self._party(sender),
+            receiver=self._party(ctx.receiver) if ctx.receiver else None,
+            batch=await self._batch_snapshot(ctx.batch) if ctx.batch else None,
+            num_packs=num_packs,
+            qty_units=ctx.qty,
+            qty_in_hand_before=ctx.qty_in_hand,
+            qty_in_hand_after=(
+                ctx.qty_in_hand - ctx.qty
+                if ctx.qty_in_hand is not None and ctx.qty is not None else None
+            ),
+        )
+        response = TransferPreflightResponse(
+            ok=pf.ok, errors=pf.errors, warnings=pf.warnings, summary=summary,
+        )
+        self._discard_pending_writes()
+        return response
+
     # ── Customer sale (retailer → walk-in consumer, terminal) ───────────
 
     async def sell_to_customer(
@@ -530,62 +728,20 @@ class InventoryService:
         batch_registry.qty_released is untouched — the units were counted as
         released when they first left the manufacturer.
         """
-        dispensing_types = {
-            NodeTypeEnum.RETAILER,
-            NodeTypeEnum.HOSPITAL,
-            NodeTypeEnum.DE_ADDICTION_CENTER,
-        }
-        if seller.node_type not in dispensing_types:
-            raise _bad("ROLE_FORBIDDEN",
-                       "Only retailers, hospitals, and de-addiction centres can dispense to patients",
-                       http=status.HTTP_403_FORBIDDEN)
-        if seller.status != NodeStatusEnum.APPROVED:
-            raise _bad("FIRM_NOT_APPROVED",
-                       "Your firm is not approved to trade",
-                       http=status.HTTP_403_FORBIDDEN)
-
-        batch = await self._load_batch(payload.batch_id)
-        await _assert_party_can_trade_batch(self._db, seller, batch, action="selling stock")
-
-        if batch.expiry_date < date.today():
-            raise _bad(
-                "BATCH_EXPIRED",
-                "This batch has expired and cannot be sold. "
-                "Return it to your supplier or request destruction instead.",
-                field="batch_id",
-            )
-
-        # An active destruction request locks the batch from any movement.
-        active_dr_count_row = await self._db.execute(
-            select(func.count(StockDestruction.destruction_id)).where(
-                StockDestruction.batch_id == batch.batch_id,
-                StockDestruction.node_id == seller.node_id,
-                StockDestruction.status.in_(self._ACTIVE_DESTRUCTION_STATUSES),
-            )
-        )
-        if (active_dr_count_row.scalar() or 0) > 0:
-            raise _bad(
-                "ACTIVE_DESTRUCTION_REQUEST",
-                "This batch has an active destruction request. "
-                "Cancel or complete it before selling.",
-                field="batch_id",
-            )
-
+        ctx = await self._check_dispense(seller, payload, Preflight(collect=False))
+        batch = ctx.batch
         qty = payload.units_dispensed
-        if qty <= 0:
-            raise _bad("INVALID_QTY", "units dispensed must be positive", field="units_dispensed")
 
-        # Lock + validate the retailer's stock on hand.
+        # Lock + re-validate the stock on hand; it may have changed since the check.
         ledger_row = await self._lock_ledger_row(seller.node_id, batch.batch_id)
-        if ledger_row is None:
-            raise _bad("STOCK_INSUFFICIENT",
-                       "You hold no stock of this batch", field="batch_id")
-        if ledger_row.qty_in_hand < qty:
+        if ledger_row is None or ledger_row.qty_in_hand < qty:
+            available = ledger_row.qty_in_hand if ledger_row else 0
             raise _bad(
                 "STOCK_INSUFFICIENT",
-                f"Stock on hand ({ledger_row.qty_in_hand}) is less than "
-                f"requested qty ({qty})",
+                f"Only {available} units of batch {batch.batch_no} are in hand, "
+                f"but {qty} were requested.",
                 field="units_dispensed",
+                params={"batch_no": batch.batch_no, "available_units": available, "requested_units": qty},
             )
 
         now = _now()
@@ -640,18 +796,24 @@ class InventoryService:
             await self._db.commit()
         except IntegrityError as exc:
             await self._db.rollback()
-            msg = str(exc.orig) if exc.orig else str(exc)
+            msg = _constraint_message(exc)
             if "uq_customer_sale_invoice" in msg:
                 raise _bad(
                     "DUPLICATE_INVOICE",
-                    "A sale with this invoice number and date already exists",
-                    field="invoice_no", http=status.HTTP_409_CONFLICT,
+                    f"Bill number {payload.invoice_no} dated {_fmt_date(payload.invoice_date)} "
+                    "has already been used for another dispensing record.",
+                    field="invoice_no",
+                    params={"invoice_no": payload.invoice_no, "date": _fmt_date(payload.invoice_date)},
+                    http=status.HTTP_409_CONFLICT,
                 ) from exc
             if "chk_stock_non_negative" in msg:
-                raise _bad("STOCK_INSUFFICIENT",
-                           "Stock would go negative — concurrent sale detected",
-                           field="num_packs") from exc
-            raise
+                raise _bad("STOCK_CHANGED",
+                           "Stock of this batch changed while saving (another transaction used it). "
+                           "Nothing was saved — check the available stock and try again.",
+                           field="units_dispensed", http=status.HTTP_409_CONFLICT) from exc
+            logger.exception("Unmapped integrity error while recording a dispense")
+            raise _bad("SAVE_CONFLICT", _SAVE_CONFLICT_MESSAGE,
+                       http=status.HTTP_409_CONFLICT) from exc
 
         drug_map = await self._drug_name_map({batch.drug_code})
         drug = drug_map.get(batch.drug_code)
@@ -715,6 +877,88 @@ class InventoryService:
             for sale, batch, drug in rows
         ]
 
+    _DISPENSING_TYPES = (
+        NodeTypeEnum.RETAILER,
+        NodeTypeEnum.HOSPITAL,
+        NodeTypeEnum.DE_ADDICTION_CENTER,
+    )
+
+    async def _check_dispense(
+        self,
+        seller: NodeRegistry,
+        payload: CustomerSaleRequest,
+        pf: Preflight,
+    ) -> _DispenseCtx:
+        """Business rules for patient dispensing, shared by save and preview."""
+        ctx = _DispenseCtx()
+        if seller.node_type not in self._DISPENSING_TYPES:
+            pf.block("ROLE_FORBIDDEN",
+                     "Only retailers, hospitals and de-addiction centres can dispense to patients.",
+                     http=status.HTTP_403_FORBIDDEN)
+            return ctx
+        if seller.status != NodeStatusEnum.APPROVED:
+            pf.block("FIRM_NOT_APPROVED", "Your firm is not approved to dispense stock.",
+                     params={"firm": seller.trade_name}, http=status.HTTP_403_FORBIDDEN)
+
+        batch = await pf.capture(self._load_batch(payload.batch_id))
+        ctx.batch = batch
+        if batch is None:
+            return ctx
+        await pf.capture(_assert_party_can_trade_batch(
+            self._db, seller, batch, action="dispensing stock"))
+
+        if batch.expiry_date < date.today():
+            pf.block("BATCH_EXPIRED",
+                     f"Batch {batch.batch_no} expired on {_fmt_date(batch.expiry_date)} and cannot be "
+                     "dispensed. Return it to your supplier or request destruction instead.",
+                     field="batch_id",
+                     params={"batch_no": batch.batch_no, "date": _fmt_date(batch.expiry_date)})
+        else:
+            self._warn_near_expiry(pf, batch)
+
+        # An active destruction request locks the batch from any movement.
+        await self._check_active_destruction(pf, seller.node_id, batch, action="dispensing")
+        ctx.qty_in_hand = await self._check_stock(
+            pf, seller.node_id, batch, payload.units_dispensed, field="units_dispensed")
+
+        duplicate = await self._db.scalar(
+            select(func.count(CustomerSale.sale_id)).where(
+                CustomerSale.retailer_node_id == seller.node_id,
+                CustomerSale.invoice_no == payload.invoice_no,
+                CustomerSale.invoice_date == payload.invoice_date,
+            )
+        )
+        if duplicate:
+            pf.block("DUPLICATE_INVOICE",
+                     f"Bill number {payload.invoice_no} dated {_fmt_date(payload.invoice_date)} "
+                     "has already been used for another dispensing record.",
+                     field="invoice_no",
+                     params={"invoice_no": payload.invoice_no, "date": _fmt_date(payload.invoice_date)},
+                     http=status.HTTP_409_CONFLICT)
+        return ctx
+
+    async def validate_dispense(
+        self, seller: NodeRegistry, payload: CustomerSaleRequest,
+    ) -> DispensePreflightResponse:
+        """Preview a patient dispense: run every rule, write nothing."""
+        pf = Preflight(collect=True)
+        ctx = await self._check_dispense(seller, payload, pf)
+        summary = DispensePreviewSummary(
+            dispenser=self._party(seller),
+            batch=await self._batch_snapshot(ctx.batch) if ctx.batch else None,
+            units_dispensed=payload.units_dispensed,
+            qty_in_hand_before=ctx.qty_in_hand,
+            qty_in_hand_after=(
+                ctx.qty_in_hand - payload.units_dispensed
+                if ctx.qty_in_hand is not None else None
+            ),
+        )
+        response = DispensePreflightResponse(
+            ok=pf.ok, errors=pf.errors, warnings=pf.warnings, summary=summary,
+        )
+        self._discard_pending_writes()
+        return response
+
     # ── Return (downstream → its supplier) ──────────────────────────────
 
     async def initiate_return(
@@ -738,40 +982,8 @@ class InventoryService:
         A return that lands at a reseller (e.g. Wholesaler → C&F) leaves
         qty_released untouched — the goods are still in the market.
         """
-        receiver = await self._lookup_node_by_ufid(payload.to_ufid)
-        if not _can_return(sender.node_type, receiver.node_type):
-            raise _bad(
-                "UNSUPPORTED_DESTINATION",
-                f"A {sender.node_type.value} cannot return stock to a "
-                f"{receiver.node_type.value}",
-                field="to_ufid",
-            )
-        if receiver.status != NodeStatusEnum.APPROVED:
-            raise _bad("FIRM_NOT_APPROVED",
-                       "Destination firm is not approved",
-                       field="to_ufid", http=status.HTTP_403_FORBIDDEN)
-        if receiver.node_id == sender.node_id:
-            raise _bad("SAME_NODE", "Sender and receiver cannot be the same firm",
-                       field="to_ufid")
-
-        batch = await self._load_batch(payload.batch_id)
-        await _assert_party_can_trade_batch(self._db, sender, batch, action="returning stock")
-        await _assert_party_can_trade_batch(self._db, receiver, batch, action="receiving returned stock")
-        # When returning to a manufacturer, it must be the batch's own
-        # manufacturer. Returns to a reseller carry no such constraint.
-        if (receiver.node_type == NodeTypeEnum.MANUFACTURER
-                and batch.manufacturer_id != receiver.node_id):
-            raise _bad("WRONG_MANUFACTURER",
-                       "Batch is not owned by the destination manufacturer",
-                       field="to_ufid")
-
-        if payload.original_txn_id is not None:
-            await self._validate_return_reference(
-                original_txn_id=payload.original_txn_id,
-                from_node_id=receiver.node_id,
-                to_node_id=sender.node_id,
-                batch_id=batch.batch_id,
-            )
+        ctx = await self._check_return(sender, payload, Preflight(collect=False))
+        receiver, batch, qty = ctx.receiver, ctx.batch, ctx.qty
 
         # Compose a reason note that captures the structured return-reason code
         # alongside any free-text the C&F provided. The structured ack
@@ -779,9 +991,6 @@ class InventoryService:
         composed_note = self._compose_return_note(
             payload.return_reason_code, payload.reason_note
         )
-
-        # Packs are the unit of trade — convert to atomic units for the ledger.
-        qty = payload.num_packs * batch.pack_size
 
         return await self._create_transit_txn(
             txn_type=TxnTypeEnum.RETURN,
@@ -805,6 +1014,80 @@ class InventoryService:
             update_qty_released_delta=0,  # finalised on CONFIRMED (see ack)
             request=request,
         )
+
+    async def _check_return(
+        self,
+        sender: NodeRegistry,
+        payload: ReturnInitiateRequest,
+        pf: Preflight,
+    ) -> _TransferCtx:
+        """Business rules for a return to a supplier, shared by save and preview."""
+        ctx = _TransferCtx()
+        receiver = await pf.capture(self._lookup_node_by_ufid(payload.to_ufid))
+        ctx.receiver = receiver
+        if receiver is not None:
+            if not _can_return(sender.node_type, receiver.node_type):
+                pf.block(
+                    "UNSUPPORTED_DESTINATION",
+                    f"A {NODE_TYPE_LABELS[sender.node_type]} cannot return stock to a "
+                    f"{NODE_TYPE_LABELS[receiver.node_type]} ({receiver.trade_name}).",
+                    field="to_ufid",
+                    params={
+                        "from_type": sender.node_type.value,
+                        "to_type": receiver.node_type.value,
+                        "firm": receiver.trade_name,
+                    },
+                )
+            if receiver.status != NodeStatusEnum.APPROVED:
+                pf.block("FIRM_NOT_APPROVED",
+                         f"{receiver.trade_name} is not an approved firm and cannot receive stock.",
+                         field="to_ufid", params={"firm": receiver.trade_name},
+                         http=status.HTTP_403_FORBIDDEN)
+            if receiver.node_id == sender.node_id:
+                pf.block("SAME_NODE", "You cannot return stock to your own firm.",
+                         field="to_ufid")
+
+        batch = await pf.capture(self._load_batch(payload.batch_id))
+        ctx.batch = batch
+        if batch is None:
+            return ctx
+        # Packs are the unit of trade — convert to atomic units for the ledger.
+        ctx.qty = payload.num_packs * batch.pack_size
+
+        await pf.capture(_assert_party_can_trade_batch(
+            self._db, sender, batch, action="returning stock"))
+        if receiver is not None:
+            await pf.capture(_assert_party_can_trade_batch(
+                self._db, receiver, batch, action="receiving returned stock"))
+            # When returning to a manufacturer, it must be the batch's own
+            # manufacturer. Returns to a reseller carry no such constraint.
+            if (receiver.node_type == NodeTypeEnum.MANUFACTURER
+                    and batch.manufacturer_id != receiver.node_id):
+                pf.block("WRONG_MANUFACTURER",
+                         f"Batch {batch.batch_no} was not made by {receiver.trade_name}. "
+                         "Return it to the manufacturer that produced it.",
+                         field="to_ufid",
+                         params={"batch_no": batch.batch_no, "firm": receiver.trade_name})
+            if payload.original_txn_id is not None:
+                await pf.capture(self._validate_return_reference(
+                    original_txn_id=payload.original_txn_id,
+                    from_node_id=receiver.node_id,
+                    to_node_id=sender.node_id,
+                    batch_id=batch.batch_id,
+                ))
+
+        ctx.qty_in_hand = await self._check_stock(pf, sender.node_id, batch, ctx.qty, field="num_packs")
+        await self._check_txn_invoice(pf, sender.node_id, payload.invoice_no, payload.invoice_date)
+        return ctx
+
+    async def validate_return(
+        self, sender: NodeRegistry, payload: ReturnInitiateRequest,
+    ) -> TransferPreflightResponse:
+        """Preview a return: run every rule, write nothing."""
+        pf = Preflight(collect=True)
+        ctx = await self._check_return(sender, payload, pf)
+        return await self._transfer_preflight_response(
+            pf, TxnTypeEnum.RETURN, sender, payload.num_packs, ctx)
 
     # ── Acknowledgement entry points ────────────────────────────────────
 
@@ -1109,19 +1392,25 @@ class InventoryService:
           7. Commit.
         """
         if qty <= 0:
-            raise _bad("INVALID_QTY", "qty must be positive", field="qty")
+            raise _bad("INVALID_QTY", "The number of packs must be greater than zero.",
+                       field="num_packs")
 
         # ── Step 1: lock the sender's ledger row ────────────────────────
+        # Re-checked under the lock: stock may have changed since preflight.
         ledger_row = await self._lock_ledger_row(sender.node_id, batch.batch_id)
-        if ledger_row is None:
-            raise _bad("STOCK_INSUFFICIENT",
-                       "You hold no stock of this batch", field="batch_id")
-
-        if ledger_row.qty_in_hand < qty:
+        if ledger_row is None or ledger_row.qty_in_hand < qty:
+            available = ledger_row.qty_in_hand if ledger_row else 0
             raise _bad(
                 "STOCK_INSUFFICIENT",
-                f"Stock on hand ({ledger_row.qty_in_hand}) is less than requested qty ({qty})",
-                field="qty",
+                f"Only {available // batch.pack_size} packs ({available} units) of batch "
+                f"{batch.batch_no} are in hand, but {qty // batch.pack_size} packs were requested.",
+                field="num_packs",
+                params={
+                    "batch_no": batch.batch_no,
+                    "available_packs": available // batch.pack_size,
+                    "available_units": available,
+                    "requested_packs": qty // batch.pack_size,
+                },
             )
 
         now = _now()
@@ -1195,21 +1484,33 @@ class InventoryService:
                 await coro
             except IntegrityError as exc:
                 await self._db.rollback()
-                msg = str(exc.orig) if exc.orig else str(exc)
+                msg = _constraint_message(exc)
                 if "uq_txn_sender_invoice" in msg:
                     raise _bad(
                         "DUPLICATE_INVOICE",
-                        "An invoice with this number and date already exists for your firm",
-                        field="invoice_no", http=status.HTTP_409_CONFLICT,
+                        f"Invoice {invoice_no} dated {_fmt_date(invoice_date)} has already been "
+                        "used by your firm for another transaction.",
+                        field="invoice_no",
+                        params={"invoice_no": invoice_no, "date": _fmt_date(invoice_date)},
+                        http=status.HTTP_409_CONFLICT,
                     ) from exc
                 if "chk_stock_non_negative" in msg:
-                    raise _bad("STOCK_INSUFFICIENT",
-                               "Stock would go negative — concurrent dispatch detected",
-                               field="qty") from exc
+                    raise _bad("STOCK_CHANGED",
+                               "Stock of this batch changed while saving (another transaction used it). "
+                               "Nothing was saved — check the available stock and try again.",
+                               field="num_packs", http=status.HTTP_409_CONFLICT) from exc
                 if "chk_batch_qty" in msg:
                     raise _bad("RELEASED_EXCEEDS_PRODUCED",
-                               "Released quantity would exceed produced quantity") from exc
-                raise
+                               f"This would release more of batch {batch.batch_no} than was produced. "
+                               "Nothing was saved.",
+                               field="num_packs", params={"batch_no": batch.batch_no},
+                               http=status.HTTP_409_CONFLICT) from exc
+                if "chk_txn_different_nodes" in msg:
+                    raise _bad("SAME_NODE", "You cannot send stock to your own firm.",
+                               field="to_ufid") from exc
+                logger.exception("Unmapped integrity error while creating a transaction")
+                raise _bad("SAVE_CONFLICT", _SAVE_CONFLICT_MESSAGE,
+                           http=status.HTTP_409_CONFLICT) from exc
 
         # Flush the txn/ledger/batch writes now so a duplicate-invoice (or
         # stock) constraint violation is surfaced here and translated — before
@@ -1473,20 +1774,19 @@ class InventoryService:
     async def _load_owned_batch(
         self, manufacturer_id: str, batch_id: str
     ) -> BatchRegistry:
-        batch = await self._db.get(BatchRegistry, batch_id)
-        if batch is None:
-            raise _bad("BATCH_NOT_FOUND", f"No batch with id {batch_id}",
-                       field="batch_id", http=status.HTTP_404_NOT_FOUND)
+        batch = await self._load_batch(batch_id)
         if batch.manufacturer_id != manufacturer_id:
             raise _bad("BATCH_NOT_OWNED",
-                       "This batch was not created by your firm",
-                       field="batch_id", http=status.HTTP_403_FORBIDDEN)
+                       f"Batch {batch.batch_no} was not produced by your firm.",
+                       field="batch_id", params={"batch_no": batch.batch_no},
+                       http=status.HTTP_403_FORBIDDEN)
         return batch
 
     async def _load_batch(self, batch_id: str) -> BatchRegistry:
         batch = await self._db.get(BatchRegistry, batch_id)
         if batch is None:
-            raise _bad("BATCH_NOT_FOUND", f"No batch with id {batch_id}",
+            raise _bad("BATCH_NOT_FOUND",
+                       "The selected batch no longer exists. Refresh the page and select it again.",
                        field="batch_id", http=status.HTTP_404_NOT_FOUND)
         return batch
 
@@ -1510,14 +1810,14 @@ class InventoryService:
         return result.scalar_one_or_none()
 
     async def _assert_cf_wholesaler_link(
-        self, cf_node_id: str, wholesaler_node_id: str
+        self, cf: NodeRegistry, wholesaler: NodeRegistry
     ) -> None:
         """Require an APPROVED C&F ↔ Wholesaler partnership before trade."""
         link = (
             await self._db.execute(
                 select(CfWholesalerLink).where(
-                    CfWholesalerLink.cf_node_id == cf_node_id,
-                    CfWholesalerLink.wholesaler_node_id == wholesaler_node_id,
+                    CfWholesalerLink.cf_node_id == cf.node_id,
+                    CfWholesalerLink.wholesaler_node_id == wholesaler.node_id,
                     CfWholesalerLink.status == CfWholesalerLinkStatusEnum.APPROVED,
                 )
             )
@@ -1525,9 +1825,10 @@ class InventoryService:
         if link is None:
             raise _bad(
                 "NO_PARTNERSHIP_LINK",
-                "You must have an approved partnership link with this "
-                "wholesaler before dispatching stock to them.",
+                f"You don't have an approved partnership with {wholesaler.trade_name}. "
+                "Request a partnership from the Partners page before dispatching to them.",
                 field="to_ufid",
+                params={"firm": wholesaler.trade_name},
                 http=status.HTTP_403_FORBIDDEN,
             )
 
@@ -1538,9 +1839,131 @@ class InventoryService:
         node = result.scalar_one_or_none()
         if node is None:
             raise _bad("UNREGISTERED_FIRM",
-                       f"No firm with UFID {ufid}", field="to_ufid",
+                       f"No registered firm has the UFID {ufid}. Check the UFID and try again.",
+                       field="to_ufid", params={"ufid": ufid},
                        http=status.HTTP_404_NOT_FOUND)
         return node
+
+    # ── Preflight helpers ───────────────────────────────────────────────
+
+    def _discard_pending_writes(self) -> None:
+        """Validate paths only read. Guard that invariant without rolling back
+        (a rollback would expire the caller's loaded objects, e.g. the node)."""
+        if self._db.new or self._db.dirty or self._db.deleted:
+            logger.error("Preflight check left pending ORM changes; discarding them")
+            self._db.expunge_all()
+
+    @staticmethod
+    def _party(node: NodeRegistry) -> PartySummary:
+        return PartySummary(
+            node_id=node.node_id,
+            ufid=node.ufid,
+            trade_name=node.trade_name,
+            node_type=node.node_type,
+            district=node.district,
+        )
+
+    async def _batch_snapshot(self, batch: BatchRegistry) -> BatchSnapshot:
+        drug = await self._db.get(ProductMaster, batch.drug_code)
+        return BatchSnapshot(
+            batch_id=batch.batch_id,
+            batch_no=batch.batch_no,
+            drug_code=batch.drug_code,
+            drug_generic_name=drug.generic_name if drug else None,
+            drug_schedule=drug.schedule_class if drug else None,
+            expiry_date=batch.expiry_date,
+            pack_size=batch.pack_size,
+        )
+
+    @staticmethod
+    def _warn_near_expiry(pf: Preflight, batch: BatchRegistry) -> None:
+        days_left = (batch.expiry_date - date.today()).days
+        if 0 <= days_left <= NEAR_EXPIRY_DAYS:
+            pf.warn("NEAR_EXPIRY",
+                    f"Batch {batch.batch_no} expires on {_fmt_date(batch.expiry_date)} "
+                    f"({days_left} days left).",
+                    field="batch_id",
+                    params={"batch_no": batch.batch_no, "date": _fmt_date(batch.expiry_date),
+                            "days": days_left})
+
+    async def _check_active_destruction(
+        self, pf: Preflight, node_id: str, batch: BatchRegistry, *, action: str,
+    ) -> None:
+        """An active destruction request locks the batch from any movement."""
+        active = await self._db.scalar(
+            select(func.count(StockDestruction.destruction_id)).where(
+                StockDestruction.batch_id == batch.batch_id,
+                StockDestruction.node_id == node_id,
+                StockDestruction.status.in_(self._ACTIVE_DESTRUCTION_STATUSES),
+            )
+        )
+        if active:
+            pf.block("ACTIVE_DESTRUCTION_REQUEST",
+                     f"Batch {batch.batch_no} has an open destruction request. Cancel or complete "
+                     f"it before {action} this batch.",
+                     field="batch_id", params={"batch_no": batch.batch_no})
+
+    async def _check_stock(
+        self,
+        pf: Preflight,
+        node_id: str,
+        batch: BatchRegistry,
+        qty: int,
+        *,
+        field: str,
+    ) -> Optional[int]:
+        """Stock on hand vs requested units, without taking a lock.
+
+        Selects the column rather than the ORM row so the identity map is not
+        populated — the save path's later SELECT ... FOR UPDATE must load a
+        fresh row, not a cached one. Returns qty_in_hand (None if no row).
+        """
+        qty_in_hand = await self._db.scalar(
+            select(StockLedger.qty_in_hand).where(
+                StockLedger.node_id == node_id,
+                StockLedger.batch_id == batch.batch_id,
+            )
+        )
+        available = qty_in_hand or 0
+        if available < qty:
+            per_pack = field == "num_packs"
+            if per_pack:
+                message = (
+                    f"Only {available // batch.pack_size} packs ({available} units) of batch "
+                    f"{batch.batch_no} are in hand, but {qty // batch.pack_size} packs were requested."
+                )
+            else:
+                message = (
+                    f"Only {available} units of batch {batch.batch_no} are in hand, "
+                    f"but {qty} were requested."
+                )
+            pf.block("STOCK_INSUFFICIENT", message, field=field, params={
+                "batch_no": batch.batch_no,
+                "available_packs": available // batch.pack_size,
+                "available_units": available,
+                "requested_packs": qty // batch.pack_size,
+                "requested_units": qty,
+            })
+        return qty_in_hand
+
+    async def _check_txn_invoice(
+        self, pf: Preflight, sender_node_id: str, invoice_no: str, invoice_date: date,
+    ) -> None:
+        """Mirror of uq_txn_sender_invoice, so the preview can flag it up front."""
+        duplicate = await self._db.scalar(
+            select(func.count(TransactionLog.txn_id)).where(
+                TransactionLog.from_node_id == sender_node_id,
+                TransactionLog.invoice_no == invoice_no,
+                TransactionLog.invoice_date == invoice_date,
+            )
+        )
+        if duplicate:
+            pf.block("DUPLICATE_INVOICE",
+                     f"Invoice {invoice_no} dated {_fmt_date(invoice_date)} has already been used "
+                     "by your firm for another transaction.",
+                     field="invoice_no",
+                     params={"invoice_no": invoice_no, "date": _fmt_date(invoice_date)},
+                     http=status.HTTP_409_CONFLICT)
 
     async def _validate_return_reference(
         self,
@@ -1554,13 +1977,13 @@ class InventoryService:
         ref = await self._db.get(TransactionLog, original_txn_id)
         if ref is None or ref.txn_type != TxnTypeEnum.SALE:
             raise _bad("INVALID_REFERENCE",
-                       "original_txn_id does not point to a SALE",
+                       "The referenced transaction is not a dispatch you received.",
                        field="original_txn_id")
         if (ref.from_node_id != from_node_id
                 or ref.to_node_id != to_node_id
                 or ref.batch_id != batch_id):
             raise _bad("REFERENCE_MISMATCH",
-                       "Reference txn nodes/batch do not match this return",
+                       "The referenced dispatch does not match this return's supplier or batch.",
                        field="original_txn_id")
 
     async def _fetch_txn_response(self, txn_id: str) -> TransactionResponse:

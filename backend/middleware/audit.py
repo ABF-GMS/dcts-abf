@@ -14,6 +14,9 @@ async def audit_trail_middleware(request: Request, call_next):
     response = await call_next(request)
     response.headers["X-Request-ID"] = request.state.request_id
 
-    if request.method in MUTATING_METHODS and request.url.path.startswith("/v1/"):
+    # Preview checks (…/validate) never change state, so they are not audited.
+    if (request.method in MUTATING_METHODS
+            and request.url.path.startswith("/v1/")
+            and not request.url.path.endswith("/validate")):
         await audit_request(request, response.status_code)
     return response

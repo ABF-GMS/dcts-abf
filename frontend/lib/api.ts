@@ -1,5 +1,17 @@
 import axios, { AxiosError, type InternalAxiosRequestConfig } from "axios"
-import { localizeApiError } from "@/i18n/client"
+import { localizeApiError, translateMessage, type MessageParams } from "@/i18n/client"
+import { describeFieldIssue, type ApiError, type ApiFieldIssue } from "@/lib/errors"
+
+interface BackendErrorBody {
+  error?: {
+    code: string
+    message: string
+    field?: string
+    params?: MessageParams
+    errors?: ApiFieldIssue[]
+  }
+  meta?: { request_id?: string }
+}
 
 export const api = axios.create({
   baseURL: process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8101",
@@ -25,7 +37,7 @@ api.interceptors.response.use(
     // Pass raw response through — callers destructure .data themselves
     return response
   },
-  async (error: AxiosError<{ error?: { code: string; message: string; field?: string } }>) => {
+  async (error: AxiosError<BackendErrorBody>) => {
     const originalRequest = error.config as
       | (InternalAxiosRequestConfig & { _retry?: boolean })
       | undefined
@@ -81,17 +93,31 @@ api.interceptors.response.use(
     // can do catch(e) and read e.message without digging into AxiosError
     const backendError = error.response?.data?.error
     if (backendError) {
-      const enriched = new Error(
-        localizeApiError(backendError.code, backendError.message)
-      ) as Error & {
-        code: string
-        field?: string
-        status: number
-      }
+      const fieldIssues = backendError.errors ?? []
+      // A validation error's own message names the raw field; phrase the
+      // first failed field for people instead.
+      const message =
+        backendError.code === "VALIDATION_ERROR" && fieldIssues.length
+          ? describeFieldIssue(fieldIssues[0])
+          : localizeApiError(backendError.code, backendError.message, backendError.params)
+      const enriched = new Error(message) as ApiError
       enriched.code = backendError.code
       enriched.field = backendError.field
       enriched.status = error.response!.status
+      enriched.params = backendError.params
+      enriched.errors = fieldIssues
+      enriched.reference = error.response?.data?.meta?.request_id
       return Promise.reject(enriched)
+    }
+    if (!error.response && error.config) {
+      // Request never reached the server (offline, DNS, server down, CORS).
+      const offline = new Error(
+        translateMessage("apiErrors.NETWORK_ERROR") ??
+          "Couldn't reach the server. Check your internet connection and try again.",
+      ) as ApiError
+      offline.code = "NETWORK_ERROR"
+      offline.status = 0
+      return Promise.reject(offline)
     }
     return Promise.reject(error)
   }

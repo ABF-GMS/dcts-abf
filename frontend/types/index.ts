@@ -386,6 +386,76 @@ export interface CustomerSale {
   sold_at: string
 }
 
+// ─── Transaction preview (server-side preflight checks) ───────────────────
+
+export interface PreflightIssue {
+  code: string
+  message: string
+  field: string | null
+  params: Record<string, string | number>
+}
+
+export interface PreflightResult<TSummary> {
+  ok: boolean
+  errors: PreflightIssue[]
+  warnings: PreflightIssue[]
+  summary: TSummary
+}
+
+export interface PartySummary {
+  node_id: string
+  ufid: string | null
+  trade_name: string
+  node_type: NodeType
+  district: string | null
+}
+
+export interface BatchSnapshot {
+  batch_id: string
+  batch_no: string
+  drug_code: string
+  drug_generic_name: string | null
+  drug_schedule: ScheduleClass | null
+  expiry_date: string
+  pack_size: number
+}
+
+export interface BatchPreviewSummary {
+  drug_code: string | null
+  drug_generic_name: string | null
+  drug_schedule: ScheduleClass | null
+  dosage_form: string | null
+  strength: string | null
+  xln_id: string | null
+  batch_no: string
+  brand_name: string | null
+  mfg_date: string
+  expiry_date: string
+  pack_size: number
+  num_packs: number
+  qty_units: number
+  shelf_life_days: number
+}
+
+export interface TransferPreviewSummary {
+  txn_type: TxnType
+  sender: PartySummary
+  receiver: PartySummary | null
+  batch: BatchSnapshot | null
+  num_packs: number
+  qty_units: number | null
+  qty_in_hand_before: number | null
+  qty_in_hand_after: number | null
+}
+
+export interface DispensePreviewSummary {
+  dispenser: PartySummary
+  batch: BatchSnapshot | null
+  units_dispensed: number
+  qty_in_hand_before: number | null
+  qty_in_hand_after: number | null
+}
+
 export interface FirmLookupSummary {
   node_id: string
   ufid: string | null

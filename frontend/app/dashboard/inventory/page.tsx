@@ -51,7 +51,11 @@ import {
   RETURN_REASON_LABELS,
   packsOf,
 } from "@/lib/inventory"
+import type { BatchRegisterPayload } from "@/lib/inventory"
 import { uploadDestructionCert, uploadPrescription, uploadTxnDoc } from "@/lib/manufacturer"
+import { userErrorText } from "@/lib/errors"
+import { useTransactionPreview } from "@/components/TransactionPreviewDialog"
+import { BatchPreview, DispensePreview, PAYMENT_MODE_LABELS, TransferPreview } from "./_previews"
 import type {
   AckReasonCode,
   BatchSummary,
@@ -125,8 +129,14 @@ function StatusPill({ status }: { status: TxnStatus }) {
 }
 
 function getApiErrorMessage(err: unknown): string {
-  const e = err as { message?: string; field?: string }
-  return e?.message ?? "Something went wrong"
+  return userErrorText(err)
+}
+
+function returnReasonLabel(t: ReturnType<typeof useTranslations>, code: ReturnReasonCode): string {
+  return {
+    EXPIRED: t("returnExpired"), DAMAGED: t("returnDamaged"), WRONG_SHIPMENT: t("returnWrongShipment"),
+    OVERSTOCK: t("returnOverstock"), QUALITY_ISSUE: t("returnQuality"), OTHER: t("other"),
+  }[code]
 }
 
 // ─── Page ──────────────────────────────────────────────────────────────────
@@ -213,6 +223,7 @@ export default function InventoryPage() {
             ? [
                 { key: "stock", label: t("stock"), icon: <Layers className="h-3.5 w-3.5" /> },
                 { key: "inbound", label: t("inbound"), icon: <Inbox className="h-3.5 w-3.5" /> },
+                { key: "outbound", label: t("dispatch"), icon: <Truck className="h-3.5 w-3.5" /> },
                 { key: "customer_sales", label: t("patientDispensing"), icon: <Store className="h-3.5 w-3.5" /> },
                 { key: "returns", label: t("returns"), icon: <Undo2 className="h-3.5 w-3.5" /> },
               ]
@@ -280,6 +291,7 @@ export default function InventoryPage() {
         {isWholesaler && tab === "returns" && <ReturnsSection />}
 
         {isPatientDispenser && tab === "inbound" && <InboundSection />}
+        {isRetailer && tab === "outbound" && <RetailerDispatchSection />}
         {isPatientDispenser && tab === "customer_sales" && <CustomerSalesSection />}
         {isPatientDispenser && tab === "returns" && <ReturnsSection />}
       </main>
@@ -404,18 +416,23 @@ function BatchesSection() {
     enabled: showForm,
   })
 
-  const create = useMutation({
-    mutationFn: () =>
-      inventoryApi.registerBatch({
-        mfr_sku_id: form.mfr_sku_id,
-        batch_no: form.batch_no.trim(),
-        brand_name: form.brand_name.trim() || null,
-        mfg_date: form.mfg_date,
-        expiry_date: form.expiry_date,
-        pack_size: Number(form.pack_size),
-        num_packs: Number(form.num_packs),
-      }),
-    onSuccess: () => {
+  const tPreview = useTranslations("inventory.preview")
+  const batchPayload = (): BatchRegisterPayload => ({
+    mfr_sku_id: form.mfr_sku_id,
+    batch_no: form.batch_no.trim(),
+    brand_name: form.brand_name.trim() || null,
+    mfg_date: form.mfg_date,
+    expiry_date: form.expiry_date,
+    pack_size: Number(form.pack_size),
+    num_packs: Number(form.num_packs),
+  })
+  const preview = useTransactionPreview({
+    validate: () => inventoryApi.validateBatch(batchPayload()),
+    submit: (step) => {
+      step("saving")
+      return inventoryApi.registerBatch(batchPayload())
+    },
+    onSaved: () => {
       toast.success(t("batchRegistered"))
       setShowForm(false)
       setForm({
@@ -430,7 +447,6 @@ function BatchesSection() {
       qc.invalidateQueries({ queryKey: ["inventory", "batches"] })
       qc.invalidateQueries({ queryKey: ["inventory", "stock"] })
     },
-    onError: (err) => toast.error(getApiErrorMessage(err)),
   })
 
   const totalUnits = Number(form.pack_size) * Number(form.num_packs)
@@ -473,7 +489,7 @@ function BatchesSection() {
                 value={form.mfr_sku_id}
                 onValueChange={(v) => setForm({ ...form, mfr_sku_id: v })}
               >
-                <SelectTrigger>
+                <SelectTrigger data-field="mfr_sku_id">
                   <SelectValue placeholder={t("selectSku")} />
                 </SelectTrigger>
                 <SelectContent>
@@ -494,6 +510,7 @@ function BatchesSection() {
             <div>
               <Label>{t("batchNumber")}</Label>
               <Input
+                data-field="batch_no"
                 value={form.batch_no}
                 onChange={(e) => setForm({ ...form, batch_no: e.target.value })}
                 placeholder={t("batchPlaceholder")}
@@ -502,6 +519,7 @@ function BatchesSection() {
             <div>
               <Label>{t("brandOptional")}</Label>
               <Input
+                data-field="brand_name"
                 value={form.brand_name}
                 onChange={(e) => setForm({ ...form, brand_name: e.target.value })}
               />
@@ -509,6 +527,7 @@ function BatchesSection() {
             <div>
               <Label>{t("manufactureDate")}</Label>
               <Input
+                data-field="mfg_date"
                 type="date"
                 value={form.mfg_date}
                 onChange={(e) => setForm({ ...form, mfg_date: e.target.value })}
@@ -517,6 +536,7 @@ function BatchesSection() {
             <div>
               <Label>{t("expiryDate")}</Label>
               <Input
+                data-field="expiry_date"
                 type="date"
                 value={form.expiry_date}
                 onChange={(e) => setForm({ ...form, expiry_date: e.target.value })}
@@ -525,6 +545,7 @@ function BatchesSection() {
             <div>
               <Label>{t("packSize")}</Label>
               <Input
+                data-field="pack_size"
                 type="number"
                 min={1}
                 value={form.pack_size}
@@ -537,6 +558,7 @@ function BatchesSection() {
             <div>
               <Label>{t("packsProduced")}</Label>
               <Input
+                data-field="num_packs"
                 type="number"
                 min={1}
                 value={form.num_packs}
@@ -556,12 +578,26 @@ function BatchesSection() {
             )}
             <div className="md:col-span-2 flex justify-end">
               <Button
-                onClick={() => create.mutate()}
-                disabled={!formValid || create.isPending}
+                onClick={preview.openPreview}
+                disabled={!formValid || preview.open}
               >
-                {create.isPending ? tCommon("registering") : t("registerBatch")}
+                {tPreview("preview")}
               </Button>
             </div>
+            {preview.open && (
+              <BatchPreview
+                preview={preview}
+                form={{
+                  batch_no: form.batch_no.trim(),
+                  brand_name: form.brand_name,
+                  mfg_date: form.mfg_date,
+                  expiry_date: form.expiry_date,
+                  pack_size: Number(form.pack_size),
+                  num_packs: Number(form.num_packs),
+                }}
+                skuLabel={activeSkus.data?.items.find((opt) => opt.sku_id === form.mfr_sku_id)?.label}
+              />
+            )}
           </CardContent>
         </Card>
       )}
@@ -827,31 +863,34 @@ function NewCustomerSaleForm({ refetch }: { refetch: () => void }) {
     setPrescriptionFile(null)
   }
 
-  const submit = useMutation({
-    mutationFn: async () => {
+  const tPreview = useTranslations("inventory.preview")
+  const saleBody = () => ({
+    batch_id: form.batch_id,
+    units_dispensed: Number(form.units_dispensed),
+    customer_name: form.customer_name.trim(),
+    patient_mobile: form.patient_mobile.trim() || null,
+    patient_aadhaar: form.patient_aadhaar.trim() || null,
+    prescriber_name: form.prescriber_name.trim(),
+    prescriber_registration_no: form.prescriber_registration_no.trim(),
+    invoice_no: form.invoice_no.trim(),
+    invoice_date: form.invoice_date,
+  })
+  const preview = useTransactionPreview({
+    validate: () => inventoryApi.validateCustomerSale(saleBody()),
+    submit: async (step) => {
       if (!prescriptionFile) throw new Error(t("prescriptionRequired"))
+      step("uploading")
       const prescription_doc_s3_key = await uploadPrescription(prescriptionFile)
-      return inventoryApi.sellToCustomer({
-        batch_id: form.batch_id,
-        units_dispensed: Number(form.units_dispensed),
-        customer_name: form.customer_name.trim(),
-        patient_mobile: form.patient_mobile.trim() || null,
-        patient_aadhaar: form.patient_aadhaar.trim() || null,
-        prescriber_name: form.prescriber_name.trim(),
-        prescriber_registration_no: form.prescriber_registration_no.trim(),
-        prescription_doc_s3_key,
-        invoice_no: form.invoice_no.trim(),
-        invoice_date: form.invoice_date,
-      })
+      step("saving")
+      return inventoryApi.sellToCustomer({ ...saleBody(), prescription_doc_s3_key })
     },
-    onSuccess: () => {
+    onSaved: () => {
       toast.success(t("saleRecorded"))
       setOpen(false)
       resetForm()
       qc.invalidateQueries({ queryKey: ["inventory"] })
       refetch()
     },
-    onError: (e: Error) => toast.error(e.message),
   })
 
   const selectedBatch = (stock.data ?? []).find((b) => b.batch_id === form.batch_id)
@@ -891,7 +930,7 @@ function NewCustomerSaleForm({ refetch }: { refetch: () => void }) {
             value={form.batch_id}
             onValueChange={(v) => setForm({ ...form, batch_id: v })}
           >
-            <SelectTrigger>
+            <SelectTrigger data-field="batch_id">
               <SelectValue placeholder={t("pickHeldBatch")} />
             </SelectTrigger>
             <SelectContent>
@@ -909,6 +948,7 @@ function NewCustomerSaleForm({ refetch }: { refetch: () => void }) {
         <div>
           <Label>{t("unitsDispensed")}</Label>
           <Input
+            data-field="units_dispensed"
             type="number"
             min={1}
             value={form.units_dispensed}
@@ -924,6 +964,7 @@ function NewCustomerSaleForm({ refetch }: { refetch: () => void }) {
         <div>
           <Label>{t("patientName")}</Label>
           <Input
+            data-field="customer_name"
             value={form.customer_name}
             onChange={(e) => setForm({ ...form, customer_name: e.target.value })}
             placeholder={t("patientName")}
@@ -931,23 +972,24 @@ function NewCustomerSaleForm({ refetch }: { refetch: () => void }) {
         </div>
         <div>
           <Label>{t("patientMobileOptional")}</Label>
-          <Input value={form.patient_mobile} onChange={(e) => setForm({ ...form, patient_mobile: e.target.value })} />
+          <Input data-field="patient_mobile" value={form.patient_mobile} onChange={(e) => setForm({ ...form, patient_mobile: e.target.value })} />
         </div>
         <div>
           <Label>{t("patientAadhaarOptional")}</Label>
-          <Input value={form.patient_aadhaar} onChange={(e) => setForm({ ...form, patient_aadhaar: e.target.value })} />
+          <Input data-field="patient_aadhaar" value={form.patient_aadhaar} onChange={(e) => setForm({ ...form, patient_aadhaar: e.target.value })} />
         </div>
         <div>
           <Label>{t("prescriberName")}</Label>
-          <Input value={form.prescriber_name} onChange={(e) => setForm({ ...form, prescriber_name: e.target.value })} />
+          <Input data-field="prescriber_name" value={form.prescriber_name} onChange={(e) => setForm({ ...form, prescriber_name: e.target.value })} />
         </div>
         <div>
           <Label>{t("doctorRegistrationNumber")}</Label>
-          <Input value={form.prescriber_registration_no} onChange={(e) => setForm({ ...form, prescriber_registration_no: e.target.value })} />
+          <Input data-field="prescriber_registration_no" value={form.prescriber_registration_no} onChange={(e) => setForm({ ...form, prescriber_registration_no: e.target.value })} />
         </div>
         <div>
           <Label>{t("invoiceBillNumber")}</Label>
           <Input
+            data-field="invoice_no"
             value={form.invoice_no}
             onChange={(e) => setForm({ ...form, invoice_no: e.target.value })}
             placeholder={t("saleInvoiceExample")}
@@ -956,6 +998,7 @@ function NewCustomerSaleForm({ refetch }: { refetch: () => void }) {
         <div>
           <Label>{t("invoiceDate")}</Label>
           <Input
+            data-field="invoice_date"
             type="date"
             value={form.invoice_date}
             onChange={(e) => setForm({ ...form, invoice_date: e.target.value })}
@@ -963,25 +1006,42 @@ function NewCustomerSaleForm({ refetch }: { refetch: () => void }) {
         </div>
         <div className="md:col-span-2">
           <Label>{t("prescriptionDocument")}</Label>
-          <Input type="file" accept="application/pdf,image/jpeg,image/jpg,image/png" onChange={(e) => setPrescriptionFile(e.target.files?.[0] ?? null)} />
+          <Input data-field="prescription_doc_s3_key" type="file" accept="application/pdf,image/jpeg,image/jpg,image/png" onChange={(e) => setPrescriptionFile(e.target.files?.[0] ?? null)} />
         </div>
         <div className="md:col-span-2 flex justify-end gap-2">
           <Button
             variant="outline"
             size="sm"
             onClick={() => { setOpen(false); resetForm() }}
-            disabled={submit.isPending}
+            disabled={preview.saving}
           >
             {tCommon("cancel")}
           </Button>
           <Button
             size="sm"
-            onClick={() => submit.mutate()}
-            disabled={!formValid || submit.isPending}
+            onClick={preview.openPreview}
+            disabled={!formValid || preview.open}
           >
-            {submit.isPending ? t("recording") : t("recordDispense")}
+            {tPreview("preview")}
           </Button>
         </div>
+        {preview.open && (
+          <DispensePreview
+            preview={preview}
+            batchFallback={selectedBatch}
+            form={{
+              units_dispensed: Number(form.units_dispensed),
+              customer_name: form.customer_name.trim(),
+              patient_mobile: form.patient_mobile,
+              patient_aadhaar: form.patient_aadhaar,
+              prescriber_name: form.prescriber_name.trim(),
+              prescriber_registration_no: form.prescriber_registration_no.trim(),
+              invoice_no: form.invoice_no.trim(),
+              invoice_date: form.invoice_date,
+            }}
+            prescriptionFile={prescriptionFile}
+          />
+        )}
       </CardContent>
     </Card>
   )
@@ -1740,7 +1800,6 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
   const [invoiceFile, setInvoiceFile] = useState<File | null>(null)
   const [ewayFile, setEwayFile] = useState<File | null>(null)
   const [paymentProofFile, setPaymentProofFile] = useState<File | null>(null)
-  const [uploading, setUploading] = useState(false)
 
   const { data: profile } = useQuery<FirmProfile>({
     queryKey: ["firm-profile"],
@@ -1825,44 +1884,45 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
     setPaymentProofFile(null)
   }
 
-  const submit = useMutation({
-    mutationFn: async () => {
+  const tPreview = useTranslations("inventory.preview")
+  const dispatchBody = () => ({
+    to_ufid: form.to_ufid.trim(),
+    batch_id: form.batch_id,
+    num_packs: Number(form.num_packs),
+    invoice_no: form.invoice_no.trim(),
+    invoice_date: form.invoice_date,
+    challan_ref: form.challan_ref.trim() || null,
+    vehicle_no: form.vehicle_no.trim(),
+    logistics_partner: form.logistics_partner.trim(),
+    logistics_phone: form.logistics_phone.trim() || null,
+    reason_note: form.reason_note.trim() || null,
+    payment_mode: form.payment_mode,
+    payment_reference: form.payment_reference.trim(),
+  })
+  const preview = useTransactionPreview({
+    validate: () => inventoryApi.validateDispatch(dispatchBody()),
+    submit: async (step) => {
       if (!invoiceFile || !paymentProofFile) throw new Error(t("paymentProofRequired"))
-      setUploading(true)
+      step("uploading")
       const [invoiceKey, ewayKey, paymentProofKey] = await Promise.all([
         uploadTxnDoc(invoiceFile, "invoice"),
         ewayFile ? uploadTxnDoc(ewayFile, "eway_bill") : Promise.resolve(null),
         uploadTxnDoc(paymentProofFile, "payment_proof"),
       ])
-      setUploading(false)
+      step("saving")
       return inventoryApi.dispatchOutward({
-        to_ufid: form.to_ufid.trim(),
-        batch_id: form.batch_id,
-        num_packs: Number(form.num_packs),
-        invoice_no: form.invoice_no.trim(),
-        invoice_date: form.invoice_date,
-        challan_ref: form.challan_ref.trim() || null,
-        vehicle_no: form.vehicle_no.trim(),
-        logistics_partner: form.logistics_partner.trim(),
-        logistics_phone: form.logistics_phone.trim() || null,
-        reason_note: form.reason_note.trim() || null,
+        ...dispatchBody(),
         invoice_doc_s3_key: invoiceKey,
         eway_bill_s3_key: ewayKey,
-        payment_mode: form.payment_mode,
-        payment_reference: form.payment_reference.trim(),
         payment_proof_s3_key: paymentProofKey,
       })
     },
-    onSuccess: () => {
+    onSaved: () => {
       toast.success(t("dispatchLogged"))
       setOpen(false)
       resetForm()
       qc.invalidateQueries({ queryKey: ["inventory"] })
       refetch()
-    },
-    onError: (e: Error) => {
-      setUploading(false)
-      toast.error(e.message)
     },
   })
 
@@ -1941,6 +2001,7 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
             </div>
           )}
           <Input
+            data-field="to_ufid"
             value={form.to_ufid}
             onChange={(e) => setForm({ ...form, to_ufid: e.target.value })}
             placeholder="UFID"
@@ -1960,7 +2021,7 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
             value={form.batch_id}
             onValueChange={(v) => setForm({ ...form, batch_id: v })}
           >
-            <SelectTrigger>
+            <SelectTrigger data-field="batch_id">
               <SelectValue placeholder={t("selectBatch")} />
             </SelectTrigger>
             <SelectContent>
@@ -1978,6 +2039,7 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
         <div>
           <Label>{t("numberOfPacks")}</Label>
           <Input
+            data-field="num_packs"
             type="number"
             min={1}
             value={form.num_packs}
@@ -1999,6 +2061,7 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
         <div>
           <Label>{t("invoiceNumber")}</Label>
           <Input
+            data-field="invoice_no"
             value={form.invoice_no}
             onChange={(e) => setForm({ ...form, invoice_no: e.target.value })}
           />
@@ -2006,6 +2069,7 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
         <div>
           <Label>{t("invoiceDate")}</Label>
           <Input
+            data-field="invoice_date"
             type="date"
             value={form.invoice_date}
             onChange={(e) => setForm({ ...form, invoice_date: e.target.value })}
@@ -2014,6 +2078,7 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
         <div>
           <Label>{t("challanOptional")}</Label>
           <Input
+            data-field="challan_ref"
             value={form.challan_ref}
             onChange={(e) => setForm({ ...form, challan_ref: e.target.value })}
           />
@@ -2021,6 +2086,7 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
         <div>
           <Label>{t("vehicleNumber")}</Label>
           <Input
+            data-field="vehicle_no"
             value={form.vehicle_no}
             onChange={(e) => setForm({ ...form, vehicle_no: e.target.value })}
             placeholder={t("vehiclePlaceholder")}
@@ -2029,6 +2095,7 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
         <div>
           <Label>{t("logisticsPartner")}</Label>
           <Input
+            data-field="logistics_partner"
             value={form.logistics_partner}
             onChange={(e) => setForm({ ...form, logistics_partner: e.target.value })}
             placeholder={t("logisticsPlaceholder")}
@@ -2037,6 +2104,7 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
         <div>
           <Label>{t("logisticsPhone")}</Label>
           <Input
+            data-field="logistics_phone"
             value={form.logistics_phone}
             onChange={(e) => setForm({ ...form, logistics_phone: e.target.value })}
             placeholder={t("phonePlaceholder")}
@@ -2044,19 +2112,20 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
         </div>
         <div>
           <Label>{t("paymentMode")}</Label>
-          <select className="w-full h-10 px-3 border border-input rounded-md text-sm bg-background" value={form.payment_mode} onChange={(e) => setForm({ ...form, payment_mode: e.target.value })}>
-            <option value="UPI">UPI</option><option value="BANK_TRANSFER">Bank transfer</option><option value="CHEQUE">Cheque</option><option value="CARD">Card</option><option value="CASH">Cash</option><option value="OTHER">Other</option>
+          <select data-field="payment_mode" className="w-full h-10 px-3 border border-input rounded-md text-sm bg-background" value={form.payment_mode} onChange={(e) => setForm({ ...form, payment_mode: e.target.value })}>
+            {Object.entries(PAYMENT_MODE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         </div>
         <div>
           <Label>{t("paymentReference")}</Label>
-          <Input value={form.payment_reference} onChange={(e) => setForm({ ...form, payment_reference: e.target.value })} placeholder={t("paymentReferencePlaceholder")} />
+          <Input data-field="payment_reference" value={form.payment_reference} onChange={(e) => setForm({ ...form, payment_reference: e.target.value })} placeholder={t("paymentReferencePlaceholder")} />
         </div>
         <div>
           <Label>
             {t("invoiceDocument")} <span className="text-red-500">*</span>
           </Label>
           <input
+            data-field="invoice_doc_s3_key"
             type="file"
             accept="application/pdf,image/jpeg,image/jpg,image/png"
             className="mt-1 block w-full text-sm text-muted-foreground file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border file:border-input file:text-sm file:cursor-pointer"
@@ -2069,6 +2138,7 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
         <div>
           <Label>{t("ewayOptional")}</Label>
           <input
+            data-field="eway_bill_s3_key"
             type="file"
             accept="application/pdf,image/jpeg,image/jpg,image/png"
             className="mt-1 block w-full text-sm text-muted-foreground file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border file:border-input file:text-sm file:cursor-pointer"
@@ -2083,27 +2153,44 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
         </div>
         <div>
           <Label>{t("paymentProof")} <span className="text-red-500">*</span></Label>
-          <input type="file" accept="application/pdf,image/jpeg,image/jpg,image/png" className="mt-1 block w-full text-sm text-muted-foreground file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border file:border-input file:text-sm file:cursor-pointer" onChange={(e) => setPaymentProofFile(e.target.files?.[0] ?? null)} />
+          <input data-field="payment_proof_s3_key" type="file" accept="application/pdf,image/jpeg,image/jpg,image/png" className="mt-1 block w-full text-sm text-muted-foreground file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border file:border-input file:text-sm file:cursor-pointer" onChange={(e) => setPaymentProofFile(e.target.files?.[0] ?? null)} />
           {paymentProofFile && <p className="text-xs text-green-700 mt-1">✓ {paymentProofFile.name}</p>}
         </div>
         <div className="md:col-span-2">
           <Label>{t("noteOptional")}</Label>
           <Textarea
+            data-field="reason_note"
             value={form.reason_note}
             onChange={(e) => setForm({ ...form, reason_note: e.target.value })}
           />
         </div>
         <div className="md:col-span-2 flex justify-end gap-2">
-          <Button variant="ghost" onClick={() => { setOpen(false); resetForm() }} disabled={submit.isPending || uploading}>
+          <Button variant="ghost" onClick={() => { setOpen(false); resetForm() }} disabled={preview.saving}>
             {tCommon("cancel")}
           </Button>
           <Button
-            onClick={() => submit.mutate()}
-            disabled={!formValid || submit.isPending || uploading}
+            onClick={preview.openPreview}
+            disabled={!formValid || preview.open}
           >
-            {uploading ? tCommon("uploading") : submit.isPending ? tCommon("processing") : t("submitDispatch")}
+            {tPreview("preview")}
           </Button>
         </div>
+        {preview.open && (
+          <TransferPreview
+            preview={preview}
+            kind="dispatch"
+            sender={profile}
+            receiverFallback={lookup.data}
+            batchFallback={selectedBatch}
+            form={{ ...form, num_packs: Number(form.num_packs) }}
+            files={[
+              { label: tPreview("invoiceDoc"), file: invoiceFile },
+              { label: tPreview("ewayDoc"), file: ewayFile },
+              { label: tPreview("paymentProof"), file: paymentProofFile },
+            ]}
+            localWarnings={ewayFile ? [] : [{ code: "NO_EWAY_BILL", message: tPreview("noEwayBill") }]}
+          />
+        )}
       </CardContent>
     </Card>
   )
@@ -2165,49 +2252,55 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
     staleTime: 30_000,
   })
 
-  const submit = useMutation({
-    mutationFn: async () => {
+  const tPreview = useTranslations("inventory.preview")
+  const resetForm = () => {
+    setForm({
+      to_ufid: "",
+      batch_id: "",
+      num_packs: "",
+      invoice_no: "",
+      invoice_date: new Date().toISOString().slice(0, 10),
+      vehicle_no: "",
+      logistics_partner: "",
+      logistics_phone: "",
+      return_reason_code: "OTHER",
+      reason_note: "",
+      payment_mode: "UPI",
+      payment_reference: "",
+    })
+    setPaymentProofFile(null)
+    setNameQuery("")
+  }
+  const returnBody = () => ({
+    to_ufid: form.to_ufid.trim(),
+    batch_id: form.batch_id,
+    num_packs: Number(form.num_packs),
+    invoice_no: form.invoice_no.trim(),
+    invoice_date: form.invoice_date,
+    vehicle_no: form.vehicle_no.trim(),
+    logistics_partner: form.logistics_partner.trim(),
+    logistics_phone: form.logistics_phone.trim() || null,
+    return_reason_code: form.return_reason_code,
+    reason_note: form.reason_note.trim() || null,
+    payment_mode: form.payment_mode,
+    payment_reference: form.payment_reference.trim(),
+  })
+  const preview = useTransactionPreview({
+    validate: () => inventoryApi.validateReturn(returnBody()),
+    submit: async (step) => {
       if (!paymentProofFile) throw new Error(t("paymentProofRequired"))
+      step("uploading")
       const paymentProofKey = await uploadTxnDoc(paymentProofFile, "payment_proof")
-      return inventoryApi.initiateReturn({
-        to_ufid: form.to_ufid.trim(),
-        batch_id: form.batch_id,
-        num_packs: Number(form.num_packs),
-        invoice_no: form.invoice_no.trim(),
-        invoice_date: form.invoice_date,
-        vehicle_no: form.vehicle_no.trim(),
-        logistics_partner: form.logistics_partner.trim(),
-        logistics_phone: form.logistics_phone.trim() || null,
-        return_reason_code: form.return_reason_code,
-        reason_note: form.reason_note.trim() || null,
-        payment_mode: form.payment_mode,
-        payment_reference: form.payment_reference.trim(),
-        payment_proof_s3_key: paymentProofKey,
-      })
+      step("saving")
+      return inventoryApi.initiateReturn({ ...returnBody(), payment_proof_s3_key: paymentProofKey })
     },
-    onSuccess: () => {
+    onSaved: () => {
       toast.success(t("returnLogged"))
       setOpen(false)
-      setForm({
-        to_ufid: "",
-        batch_id: "",
-        num_packs: "",
-        invoice_no: "",
-        invoice_date: new Date().toISOString().slice(0, 10),
-        vehicle_no: "",
-        logistics_partner: "",
-        logistics_phone: "",
-        return_reason_code: "OTHER",
-        reason_note: "",
-        payment_mode: "UPI",
-        payment_reference: "",
-      })
-      setPaymentProofFile(null)
-      setNameQuery("")
+      resetForm()
       qc.invalidateQueries({ queryKey: ["inventory"] })
       refetch()
     },
-    onError: (e) => toast.error(getApiErrorMessage(e)),
   })
 
   const selectedRow = stock.data?.find((r) => r.batch_id === form.batch_id)
@@ -2245,6 +2338,7 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
         <div>
           <Label>{t("destinationUfid", { destination: destinationLabel })}</Label>
           <Input
+            data-field="to_ufid"
             value={form.to_ufid}
             onChange={(e) => setForm({ ...form, to_ufid: e.target.value })}
             placeholder="UFID"
@@ -2302,7 +2396,7 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
             value={form.batch_id}
             onValueChange={(v) => setForm({ ...form, batch_id: v })}
           >
-            <SelectTrigger>
+            <SelectTrigger data-field="batch_id">
               <SelectValue placeholder={t("selectBatch")} />
             </SelectTrigger>
             <SelectContent>
@@ -2320,6 +2414,7 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
         <div>
           <Label>{t("numberOfPacks")}</Label>
           <Input
+            data-field="num_packs"
             type="number"
             min={1}
             value={form.num_packs}
@@ -2346,17 +2441,14 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
               setForm({ ...form, return_reason_code: v as ReturnReasonCode })
             }
           >
-            <SelectTrigger>
+            <SelectTrigger data-field="return_reason_code">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
               {(Object.keys(RETURN_REASON_LABELS) as ReturnReasonCode[]).map(
                 (c) => (
                   <SelectItem key={c} value={c}>
-                    {{
-                      EXPIRED: t("returnExpired"), DAMAGED: t("returnDamaged"), WRONG_SHIPMENT: t("returnWrongShipment"),
-                      OVERSTOCK: t("returnOverstock"), QUALITY_ISSUE: t("returnQuality"), OTHER: t("other"),
-                    }[c]}
+                    {returnReasonLabel(t, c)}
                   </SelectItem>
                 ),
               )}
@@ -2366,6 +2458,7 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
         <div>
           <Label>{t("returnReference")}</Label>
           <Input
+            data-field="invoice_no"
             value={form.invoice_no}
             onChange={(e) => setForm({ ...form, invoice_no: e.target.value })}
           />
@@ -2373,6 +2466,7 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
         <div>
           <Label>{t("date")}</Label>
           <Input
+            data-field="invoice_date"
             type="date"
             value={form.invoice_date}
             onChange={(e) =>
@@ -2383,6 +2477,7 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
         <div>
           <Label>{t("vehicleNumber")}</Label>
           <Input
+            data-field="vehicle_no"
             value={form.vehicle_no}
             onChange={(e) => setForm({ ...form, vehicle_no: e.target.value })}
             placeholder={t("vehiclePlaceholder")}
@@ -2391,6 +2486,7 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
         <div>
           <Label>{t("logisticsPartner")}</Label>
           <Input
+            data-field="logistics_partner"
             value={form.logistics_partner}
             onChange={(e) => setForm({ ...form, logistics_partner: e.target.value })}
             placeholder={t("logisticsPlaceholder")}
@@ -2399,6 +2495,7 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
         <div>
           <Label>{t("logisticsPhone")}</Label>
           <Input
+            data-field="logistics_phone"
             value={form.logistics_phone}
             onChange={(e) => setForm({ ...form, logistics_phone: e.target.value })}
             placeholder={t("phonePlaceholder")}
@@ -2406,37 +2503,50 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
         </div>
         <div>
           <Label>{t("paymentMode")}</Label>
-          <select className="w-full h-10 px-3 border border-input rounded-md text-sm bg-background" value={form.payment_mode} onChange={(e) => setForm({ ...form, payment_mode: e.target.value })}>
-            <option value="UPI">UPI</option><option value="BANK_TRANSFER">Bank transfer</option><option value="CHEQUE">Cheque</option><option value="CARD">Card</option><option value="CASH">Cash</option><option value="OTHER">Other</option>
+          <select data-field="payment_mode" className="w-full h-10 px-3 border border-input rounded-md text-sm bg-background" value={form.payment_mode} onChange={(e) => setForm({ ...form, payment_mode: e.target.value })}>
+            {Object.entries(PAYMENT_MODE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         </div>
         <div>
           <Label>{t("paymentReference")}</Label>
-          <Input value={form.payment_reference} onChange={(e) => setForm({ ...form, payment_reference: e.target.value })} placeholder={t("paymentReferencePlaceholder")} />
+          <Input data-field="payment_reference" value={form.payment_reference} onChange={(e) => setForm({ ...form, payment_reference: e.target.value })} placeholder={t("paymentReferencePlaceholder")} />
         </div>
         <div>
           <Label>{t("paymentProof")} <span className="text-red-500">*</span></Label>
-          <input type="file" accept="application/pdf,image/jpeg,image/jpg,image/png" className="mt-1 block w-full text-sm text-muted-foreground file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border file:border-input file:text-sm file:cursor-pointer" onChange={(e) => setPaymentProofFile(e.target.files?.[0] ?? null)} />
+          <input data-field="payment_proof_s3_key" type="file" accept="application/pdf,image/jpeg,image/jpg,image/png" className="mt-1 block w-full text-sm text-muted-foreground file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border file:border-input file:text-sm file:cursor-pointer" onChange={(e) => setPaymentProofFile(e.target.files?.[0] ?? null)} />
           {paymentProofFile && <p className="text-xs text-green-700 mt-1">✓ {paymentProofFile.name}</p>}
         </div>
         <div className="md:col-span-2">
           <Label>{t("noteOptional")}</Label>
           <Textarea
+            data-field="reason_note"
             value={form.reason_note}
             onChange={(e) => setForm({ ...form, reason_note: e.target.value })}
           />
         </div>
         <div className="md:col-span-2 flex justify-end gap-2">
-          <Button variant="ghost" onClick={() => setOpen(false)}>
+          <Button variant="ghost" onClick={() => { setOpen(false); resetForm() }} disabled={preview.saving}>
             {tCommon("cancel")}
           </Button>
           <Button
-            onClick={() => submit.mutate()}
-            disabled={!formValid || submit.isPending}
+            onClick={preview.openPreview}
+            disabled={!formValid || preview.open}
           >
-            {submit.isPending ? tCommon("submitting") : t("submitReturn")}
+            {tPreview("preview")}
           </Button>
         </div>
+        {preview.open && (
+          <TransferPreview
+            preview={preview}
+            kind="return"
+            sender={profile}
+            receiverFallback={lookup.data}
+            batchFallback={selectedRow}
+            form={{ ...form, num_packs: Number(form.num_packs) }}
+            reasonLabel={returnReasonLabel(t, form.return_reason_code)}
+            files={[{ label: tPreview("paymentProof"), file: paymentProofFile }]}
+          />
+        )}
       </CardContent>
     </Card>
   )

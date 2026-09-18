@@ -38,11 +38,17 @@ from schemas.common import ApiResponse
 from schemas.firms import PresignedUrlResponse
 from schemas.inventory import (
     AcceptRequest,
+    BatchPreflightResponse,
     BatchRegisterRequest,
     BatchResponse,
     CancelRequest,
+    CustomerSalePreviewRequest,
     CustomerSaleRequest,
     CustomerSaleResponse,
+    DispensePreflightResponse,
+    OutwardDispatchPreviewRequest,
+    ReturnPreviewRequest,
+    TransferPreflightResponse,
     DestructionDocSubmitRequest,
     DestructionRequestCreate,
     DestructionRequestResponse,
@@ -82,6 +88,20 @@ async def register_batch(
     return ApiResponse.ok(result)
 
 
+@router.post(
+    "/batches/validate",
+    response_model=ApiResponse[BatchPreflightResponse],
+    summary="Preview a batch registration — runs every check, writes nothing",
+)
+async def validate_batch(
+    body: BatchRegisterRequest,
+    db: AsyncSession = Depends(get_db),
+    node: NodeRegistry = Depends(require_approved),
+):
+    result = await InventoryService(db).validate_batch(node, body)
+    return ApiResponse.ok(result)
+
+
 @router.get(
     "/batches",
     response_model=ApiResponse[list[BatchResponse]],
@@ -115,6 +135,20 @@ async def create_outward(
     return ApiResponse.ok(result)
 
 
+@router.post(
+    "/transactions/outward/validate",
+    response_model=ApiResponse[TransferPreflightResponse],
+    summary="Preview an outward dispatch — runs every check, writes nothing",
+)
+async def validate_outward(
+    body: OutwardDispatchPreviewRequest,
+    db: AsyncSession = Depends(get_db),
+    node: NodeRegistry = Depends(require_approved),
+):
+    result = await InventoryService(db).validate_dispatch(node, body)
+    return ApiResponse.ok(result)
+
+
 # ── Customer sale (retailer → walk-in consumer, terminal) ────────────────────
 
 @router.post(
@@ -131,6 +165,20 @@ async def create_customer_sale(
 ):
     svc = InventoryService(db)
     result = await svc.sell_to_customer(node, body, request)
+    return ApiResponse.ok(result)
+
+
+@router.post(
+    "/customer-sales/validate",
+    response_model=ApiResponse[DispensePreflightResponse],
+    summary="Preview a patient dispense — runs every check, writes nothing",
+)
+async def validate_customer_sale(
+    body: CustomerSalePreviewRequest,
+    db: AsyncSession = Depends(get_db),
+    node: NodeRegistry = Depends(require_approved),
+):
+    result = await InventoryService(db).validate_dispense(node, body)
     return ApiResponse.ok(result)
 
 
@@ -215,6 +263,20 @@ async def create_return(
 ):
     svc = InventoryService(db)
     result = await svc.initiate_return(node, body, request)
+    return ApiResponse.ok(result)
+
+
+@router.post(
+    "/transactions/return/validate",
+    response_model=ApiResponse[TransferPreflightResponse],
+    summary="Preview a return to a supplier — runs every check, writes nothing",
+)
+async def validate_return(
+    body: ReturnPreviewRequest,
+    db: AsyncSession = Depends(get_db),
+    node: NodeRegistry = Depends(require_approved),
+):
+    result = await InventoryService(db).validate_return(node, body)
     return ApiResponse.ok(result)
 
 
