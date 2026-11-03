@@ -175,3 +175,51 @@ async def test_cf_drug_licence_covers_multiple_drugs_and_is_required(
         await firm_drug_authorization_service.assert_drug_authorized(
             db, cf_agent, "NOT-LICENSED",
         )
+
+
+# ── HTTP layer: the alerts endpoint with no filters ─────────────────────────
+
+async def test_stock_alerts_endpoint_works_without_filters(db, admin, manufacturer, retailer):
+    """`GET /admin/stock/alerts` must answer when neither filter is supplied.
+
+    The admin screen opens with its licensee-type filter on "all", which sends
+    no `node_type` at all, so the unfiltered call is the one every page load
+    makes. A stray `else:` branch once attached itself to the `node_type`
+    filter here and raised NameError on exactly that path, leaving the screen
+    broken until a type was picked — hence this test drives the endpoint, not
+    `compute_excess_stock`, which never saw the fault.
+    """
+    import httpx
+    import main
+    from core.database import get_db
+    from routers import admin_stocks
+
+    await _hold(db, manufacturer, retailer, drug_code="MOL-014",
+                dosage=DosageFormEnum.TABLET, units=900)
+
+    async def _db():
+        yield db
+
+    main.app.dependency_overrides[get_db] = _db
+    main.app.dependency_overrides[admin_stocks._admin_dep.dependency] = lambda: admin
+    try:
+        transport = httpx.ASGITransport(app=main.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            unfiltered = await client.get("/v1/admin/stock/alerts")
+            by_type = await client.get("/v1/admin/stock/alerts?node_type=RETAILER")
+            by_district = await client.get("/v1/admin/stock/alerts?district=Ludhiana")
+    finally:
+        main.app.dependency_overrides.clear()
+
+    assert unfiltered.status_code == 200, unfiltered.text
+    assert by_type.status_code == 200, by_type.text
+    assert by_district.status_code == 200, by_district.text
+
+    # 900 tablets of Tramadol is over the 500-unit retailer cap, so the
+    # unfiltered call must surface it rather than merely not crashing.
+    rows = unfiltered.json()["data"]["items"]
+    assert any(
+        row["node_id"] == retailer.node_id and row["drug_code"] == "MOL-014"
+        for row in rows
+    ), rows
+    assert unfiltered.json()["data"]["counts"]["HIGH"] == len(rows)

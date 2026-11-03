@@ -555,26 +555,6 @@ async def stock_alerts(
     if node_type:
         q = q.where(NodeRegistry.node_type == node_type)
 
-    else:  # expired_stock: current holdings grouped by the date they expired
-        bucket_expr = func.date_trunc(trunc_fn, BatchRegistry.expiry_date).label("bucket")
-        q = (
-            select(bucket_expr, func.sum(StockLedger.qty_in_hand).label("value"))
-            .select_from(StockLedger)
-            .join(BatchRegistry, BatchRegistry.batch_id == StockLedger.batch_id)
-            .join(NodeRegistry, NodeRegistry.node_id == StockLedger.node_id)
-            .join(ProductMaster, ProductMaster.drug_code == BatchRegistry.drug_code)
-            .where(BatchRegistry.expiry_date < date.today())
-            .where(BatchRegistry.expiry_date >= start.date())
-            .where(BatchRegistry.expiry_date < end.date())
-            .where(StockLedger.qty_in_hand > 0)
-        )
-        if drug_code:
-            q = q.where(BatchRegistry.drug_code == drug_code)
-        if district:
-            q = q.where(NodeRegistry.district == district)
-        if schedule_class:
-            q = q.where(ProductMaster.schedule_class == schedule_class)
-        q = q.group_by(bucket_expr).order_by(bucket_expr)
     rows = (await db.execute(q)).all()
 
     items: list[StockAlertRow] = []
