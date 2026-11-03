@@ -13,6 +13,7 @@ import {
   FileBadge,
   Building2,
   AlertCircle,
+  Layers,
 } from "lucide-react"
 
 import { apiGet, apiPatch } from "@/lib/api"
@@ -35,6 +36,7 @@ const KIND_META: Record<NotificationKind, { Icon: typeof Bell; tint: string }> =
   FIRM_APPROVED:             { Icon: Building2,     tint: "text-green-600 bg-green-50" },
   FIRM_REJECTED:             { Icon: Building2,     tint: "text-red-600 bg-red-50" },
   FIRM_REGISTERED:           { Icon: Building2,     tint: "text-violet-600 bg-violet-50" },
+  EXCESS_STOCK:              { Icon: Layers,        tint: "text-amber-600 bg-amber-50" },
 }
 
 function timeAgo(iso: string, t: ReturnType<typeof useTranslations<"notifications">>): string {

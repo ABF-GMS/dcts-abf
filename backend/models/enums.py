@@ -230,3 +230,5 @@ class NotificationKindEnum(str, enum.Enum):
     FIRM_APPROVED           = "FIRM_APPROVED"
     FIRM_REJECTED           = "FIRM_REJECTED"
     FIRM_REGISTERED         = "FIRM_REGISTERED"   # Self-registration → fans out to admins
+    # Stock
+    EXCESS_STOCK            = "EXCESS_STOCK"      # Firm is over its licensee-category cap

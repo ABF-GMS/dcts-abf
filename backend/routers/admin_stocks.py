@@ -852,3 +852,22 @@ async def district_flow(
             "to": end.date().isoformat(),
         },
     ))
+
+
+@router.post(
+    "/stock/alerts/sweep",
+    summary="Raise dashboard notifications for every firm over its excess cap",
+)
+async def sweep_stock_alerts(
+    admin: NodeRegistry = _admin_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    """Push the excess-stock alerts above into the notification bell.
+
+    Admins get one per offending (firm, drug) and the firm gets its own copy.
+    Re-running inside the cooldown window is a no-op, so this is safe to call
+    from a nightly job and safe to click twice.
+    """
+    from services.stock_alert_service import sweep_excess_stock_alerts
+    raised = await sweep_excess_stock_alerts(db)
+    return ApiResponse.ok({"notifications_raised": raised})

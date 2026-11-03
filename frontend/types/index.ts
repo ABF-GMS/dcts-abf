@@ -746,6 +746,7 @@ export type NotificationKind =
   | "FIRM_APPROVED"
   | "FIRM_REJECTED"
   | "FIRM_REGISTERED"
+  | "EXCESS_STOCK"
 
 export interface NotificationItem {
   notification_id: string
@@ -1182,4 +1183,133 @@ export interface AuditLogListResponse {
   total: number
   page: number
   page_size: number
+}
+
+// ─── Admin monitoring: batch-tracking flowchart ─────────────────────────────
+
+export interface FlowchartNode {
+  node_id: string
+  ufid: string | null
+  trade_name: string
+  node_type: NodeType
+  district: string
+  state: string
+  dispatched_qty: number
+  in_transit_qty: number
+  children: FlowchartNode[]
+}
+
+export interface FlowchartResponse {
+  roots: FlowchartNode[]
+  filters: Record<string, string | null>
+  total_dispatched_qty: number
+  entity_count: number
+}
+
+// ─── Admin monitoring: district heat map ────────────────────────────────────
+
+export type HeatMetric = "sale" | "stock"
+export type HeatPeriod = "week" | "month" | "quarter" | "semi_annual" | "annual"
+
+export interface HeatRetailerStock {
+  node_id: string
+  ufid: string | null
+  trade_name: string
+  node_type: NodeType
+  qty: number
+}
+
+export interface HeatDistrict {
+  district: string
+  current_value: number
+  previous_value: number
+  change_pct: number | null
+  stock_in_hand: number
+  retailers: HeatRetailerStock[]
+}
+
+export interface HeatLegendBucket {
+  label: string
+  min_value: number
+  max_value: number
+}
+
+export interface HeatmapResponse {
+  metric: HeatMetric
+  period: HeatPeriod
+  metric_label: string
+  current_window: { from: string; to: string }
+  previous_window: { from: string; to: string }
+  districts: HeatDistrict[]
+  legend: HeatLegendBucket[]
+  filters: Record<string, string | null>
+}
+
+// ─── Admin monitoring: stakeholder single page ──────────────────────────────
+
+export interface StakeholderListItem {
+  node_id: string
+  ufid: string | null
+  trade_name: string
+  node_type: NodeType
+  district: string
+  state: string
+  is_external_manufacturer: boolean
+}
+
+export interface StakeholderListResponse {
+  items: StakeholderListItem[]
+  total: number
+}
+
+export interface StakeholderPartner {
+  node_id: string
+  ufid: string | null
+  trade_name: string
+  node_type: NodeType
+  district: string
+  direction: "upstream" | "downstream"
+  txn_count: number
+  qty: number
+}
+
+export interface StakeholderMonth {
+  month: string
+  inbound_qty: number
+  outbound_qty: number
+  sold_qty: number
+}
+
+export interface StakeholderStockRow {
+  drug_code: string
+  generic_name: string
+  schedule_class: ScheduleClass
+  qty: number
+}
+
+export interface StakeholderDistrictRow {
+  district: string
+  qty: number
+}
+
+export interface StakeholderResponse {
+  node_id: string
+  ufid: string | null
+  trade_name: string
+  legal_name: string
+  node_type: NodeType
+  district: string
+  state: string
+  contact_name: string
+  contact_phone: string
+  contact_email: string
+  license_no: string
+  license_validity: string
+  is_external_manufacturer: boolean
+  partners: StakeholderPartner[]
+  history: StakeholderMonth[]
+  stock: StakeholderStockRow[]
+  total_stock_qty: number
+  district_footprint: StakeholderDistrictRow[]
+  filters: Record<string, string | null>
 }

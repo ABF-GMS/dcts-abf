@@ -103,7 +103,13 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       href: "/admin/insights",
       label: tNav("monitoring"),
       icon: LineChart,
-      activeHrefs: ["/admin/insights", "/admin/transactions"],
+      activeHrefs: [
+        "/admin/insights",
+        "/admin/flowchart",
+        "/admin/heatmap",
+        "/admin/stakeholders",
+        "/admin/transactions",
+      ],
     },
     { href: "/admin/stocks/districts", label: tNav("stocks"), icon: Boxes, activeHrefs: ["/admin/stocks"] },
     {

@@ -10,6 +10,9 @@ function usePortalTabs() {
   return {
     monitoring: [
       { href: "/admin/insights", label: t("insights") },
+      { href: "/admin/flowchart", label: t("flowchart") },
+      { href: "/admin/heatmap", label: t("heatMap") },
+      { href: "/admin/stakeholders", label: t("stakeholders") },
       { href: "/admin/transactions", label: t("transactions") },
       { href: "/admin/audit-trail", label: t("auditTrail") },
     ] satisfies SectionTab[],

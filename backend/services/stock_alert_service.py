@@ -13,16 +13,22 @@ dosage** form (tablets / capsules). The cap varies by licensee category:
 No other drug and no other dosage form is alerted on. Low-stock alerting is
 intentionally not implemented.
 """
+import logging
+from datetime import UTC, datetime, timedelta
+
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.batch_registry import BatchRegistry
-from models.enums import NodeTypeEnum
+from models.enums import NodeStatusEnum, NodeTypeEnum, NotificationKindEnum
 from models.excess_stock_cap import ExcessStockCap
 from models.manufacturer_sku import ManufacturerSku
 from models.node_registry import NodeRegistry
+from models.notification import Notification
 from models.product_master import ProductMaster
 from models.stock_ledger import StockLedger
+
+logger = logging.getLogger(__name__)
 
 # Tapentadol (MOL-004) and Tramadol (MOL-014) — both Schedule H1.
 EXCESS_DRUG_CODES: set[str] = {"MOL-004", "MOL-014"}
@@ -101,3 +107,87 @@ async def compute_excess_stock(db: AsyncSession, node: NodeRegistry) -> list[dic
             })
     out.sort(key=lambda d: -d["qty"])
     return out
+
+
+# ── Dashboard alerts ─────────────────────────────────────────────
+
+# A firm sitting over its cap stays over it for days. Re-notifying every sweep
+# would bury the bell, so the same (firm, drug) alert is raised at most once
+# within this window.
+_ALERT_COOLDOWN = timedelta(days=1)
+
+
+async def sweep_excess_stock_alerts(db: AsyncSession) -> int:
+    """Raise a notification for every firm currently over its excess cap.
+
+    Admins get one notification per offending (firm, drug), and the firm
+    itself gets one so it can act. Returns the number raised.
+
+    Thresholds are never read here: `compute_excess_stock` resolves them
+    through `get_excess_limits`, so a cap the regulator edits on the admin
+    screen takes effect in the bell on the next sweep, and the Excess Stock
+    tab and the notification can never disagree. A type in
+    `CAPPED_NODE_TYPES` with no configured cap yields nothing.
+    """
+    now = datetime.now(UTC)
+    since = now - _ALERT_COOLDOWN
+
+    firms = (await db.execute(
+        select(NodeRegistry).where(
+            NodeRegistry.node_type.in_(list(CAPPED_NODE_TYPES)),
+            NodeRegistry.status == NodeStatusEnum.APPROVED,
+        )
+    )).scalars().all()
+    if not firms:
+        return 0
+
+    admin_ids = list((await db.execute(
+        select(NodeRegistry.node_id).where(
+            NodeRegistry.node_type == NodeTypeEnum.ADMIN
+        )
+    )).scalars().all())
+
+    # One query for everything raised recently, so the cooldown check does not
+    # go back to the database once per firm.
+    recent = {
+        (node_id, title)
+        for node_id, title in (await db.execute(
+            select(Notification.node_id, Notification.title).where(
+                Notification.kind == NotificationKindEnum.EXCESS_STOCK,
+                Notification.created_at >= since,
+            )
+        )).all()
+    }
+
+    from services.notification_service import notify
+
+    raised = 0
+    for firm in firms:
+        for alert in await compute_excess_stock(db, firm):
+            # notification.title is String(200); two names can exceed it.
+            title = (
+                f"Excess stock · {firm.trade_name} · {alert['generic_name']}"
+            )[:200]
+            body = (
+                f"{alert['qty']:,} units on hand against a "
+                f"{alert['high_stock_threshold']:,}-unit cap for a "
+                f"{firm.node_type.value.replace('_', ' ').lower()}."
+            )
+            for recipient in [*admin_ids, firm.node_id]:
+                if (recipient, title) in recent:
+                    continue
+                await notify(
+                    db, node_id=recipient,
+                    kind=NotificationKindEnum.EXCESS_STOCK,
+                    title=title,
+                    body=body,
+                    link="/admin/stocks/alerts" if recipient in admin_ids
+                         else "/dashboard/inventory",
+                )
+                recent.add((recipient, title))
+                raised += 1
+
+    if raised:
+        await db.commit()
+    logger.info("excess-stock sweep raised %d notification(s)", raised)
+    return raised

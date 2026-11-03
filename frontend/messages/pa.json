@@ -187,7 +187,10 @@
     "destruction": "ਨਸ਼ਟ ਕਰਨਾ",
     "formulationMaster": "ਫਾਰਮੂਲੇਸ਼ਨ ਮਾਸਟਰ",
     "geographyMaster": "ਭੂਗੋਲਿਕ ਮਾਸਟਰ",
-    "firmsInDistrict": "ਜ਼ਿਲ੍ਹੇ ਦੀਆਂ ਫਰਮਾਂ"
+    "firmsInDistrict": "ਜ਼ਿਲ੍ਹੇ ਦੀਆਂ ਫਰਮਾਂ",
+    "flowchart": "ਫਲੋਚਾਰਟ",
+    "heatMap": "ਹੀਟ ਮੈਪ",
+    "stakeholders": "ਹਿੱਸੇਦਾਰ"
   },
   "notifications": {
     "title": "ਸੂਚਨਾਵਾਂ",

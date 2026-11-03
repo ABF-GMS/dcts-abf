@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse
 from core.cognito import get_verifier
 from core.config import get_settings
 from middleware.audit import audit_trail_middleware
-from routers import admin, admin_stocks, audit, auth, cf_wholesaler_links, firms, geography, inspector, inventory, notifications, products, reports
+from routers import admin, admin_analysis, admin_stakeholder, admin_stocks, audit, auth, cf_wholesaler_links, firms, geography, inspector, inventory, notifications, products, reports
 
 settings = get_settings()
 
@@ -206,6 +206,8 @@ app.include_router(geography.admin_router,  prefix=PREFIX)
 app.include_router(admin.router,        prefix=PREFIX)
 app.include_router(audit.router,        prefix=PREFIX)
 app.include_router(admin_stocks.router, prefix=PREFIX)
+app.include_router(admin_analysis.router, prefix=PREFIX)
+app.include_router(admin_stakeholder.router, prefix=PREFIX)
 app.include_router(notifications.router, prefix=PREFIX)
 app.include_router(cf_wholesaler_links.router, prefix=PREFIX)
 app.include_router(products.router, prefix=PREFIX)

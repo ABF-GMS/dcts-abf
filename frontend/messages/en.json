@@ -187,7 +187,10 @@
     "destruction": "Destruction",
     "formulationMaster": "Formulation master",
     "geographyMaster": "Geography master",
-    "firmsInDistrict": "Firms in district"
+    "firmsInDistrict": "Firms in district",
+    "flowchart": "Flowchart",
+    "heatMap": "Heat map",
+    "stakeholders": "Stakeholders"
   },
   "notifications": {
     "title": "Notifications",
