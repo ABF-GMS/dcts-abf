@@ -1,5 +1,7 @@
 from .base import Base, TimestampMixin
 from .enums import (
+    PrescriptionAnalysisStatusEnum,
+    PrescriptionDateSourceEnum,
     NodeTypeEnum,
     NodeStatusEnum,
     ScheduleClassEnum,
@@ -28,6 +30,12 @@ from .transaction_acknowledgement import TransactionAcknowledgement
 from .stock_ledger import StockLedger
 from .stock_destruction import StockDestruction
 from .customer_sale import CustomerSale
+from .prescription import (
+    Prescription,
+    PrescriptionMatchKey,
+    PrescriptionUse,
+    PrescriptionValidityRule,
+)
 from .license_renewal import LicenseRenewalRequest
 from .geography_district import GeographyDistrict
 from .inspector_district import InspectorDistrict
@@ -82,4 +90,10 @@ __all__ = [
     "NotificationKindEnum",
     "AuditLog",
     "SuspiciousMovementAlert",
+    "Prescription",
+    "PrescriptionMatchKey",
+    "PrescriptionUse",
+    "PrescriptionValidityRule",
+    "PrescriptionDateSourceEnum",
+    "PrescriptionAnalysisStatusEnum",
 ]

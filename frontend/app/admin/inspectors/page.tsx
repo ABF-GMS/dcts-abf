@@ -8,6 +8,7 @@ import {
   Plus,
   Trash2,
   Pencil,
+  UserCog,
   Copy,
   X,
   MapPin,
@@ -49,6 +50,7 @@ export default function AdminInspectorsPage() {
     null,
   );
   const [managing, setManaging] = useState<AdminInspectorItem | null>(null);
+  const [editing, setEditing] = useState<AdminInspectorItem | null>(null);
 
   const districtsQ = useQuery({
     queryKey: ["geo", "districts", "Punjab"],
@@ -197,6 +199,14 @@ export default function AdminInspectorsPage() {
                     <Button
                       size="sm"
                       variant="ghost"
+                      onClick={() => setEditing(i)}
+                      title={t("editProfile")}
+                    >
+                      <UserCog className="h-3.5 w-3.5" />
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
                       onClick={() => setManaging(i)}
                       title={t("manageDistricts")}
                     >
@@ -263,6 +273,17 @@ export default function AdminInspectorsPage() {
         />
       )}
 
+      {editing && (
+        <EditInspectorModal
+          inspector={editing}
+          onClose={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null);
+            refresh();
+          }}
+        />
+      )}
+
       {managing && (
         <ManageDistrictsModal
           inspector={managing}
@@ -275,6 +296,109 @@ export default function AdminInspectorsPage() {
           }}
         />
       )}
+    </div>
+  );
+}
+
+// ── Edit inspector details modal ───────────────────────────────────────────
+
+function EditInspectorModal({
+  inspector,
+  onClose,
+  onSaved,
+}: {
+  inspector: AdminInspectorItem;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const t = useTranslations("inspectorsPage");
+  const tCommon = useTranslations("common");
+  const [form, setForm] = useState({
+    trade_name: inspector.trade_name,
+    legal_name: inspector.legal_name,
+    contact_name: inspector.contact_name,
+    contact_phone: inspector.contact_phone,
+  });
+  const [saving, setSaving] = useState(false);
+
+  const valid =
+    form.trade_name.trim().length >= 2 &&
+    form.legal_name.trim().length >= 2 &&
+    form.contact_name.trim().length >= 2 &&
+    /^[6-9][0-9]{9}$/.test(form.contact_phone.trim());
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      await apiPatch(`/v1/admin/inspectors/${inspector.node_id}`, {
+        trade_name: form.trade_name.trim(),
+        legal_name: form.legal_name.trim(),
+        contact_name: form.contact_name.trim(),
+        contact_phone: form.contact_phone.trim(),
+      });
+      toast.success(t("savedMessage"));
+      onSaved();
+    } catch (err) {
+      toast.error(extractError(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4">
+      <div className="w-full max-w-md space-y-4 rounded-xl bg-white p-6 shadow-xl">
+        <div className="flex items-start justify-between">
+          <div>
+            <p className="font-semibold">{t("editProfileTitle")}</p>
+            {/* The login email is held in Cognito and is not editable here. */}
+            <p className="mt-0.5 text-xs text-muted-foreground">{inspector.contact_email}</p>
+          </div>
+          <Button variant="ghost" size="icon" onClick={onClose} aria-label={tCommon("close")}>
+            <X className="h-4 w-4" />
+          </Button>
+        </div>
+
+        <div className="space-y-3">
+          <div>
+            <Label>{t("displayName")}</Label>
+            <Input
+              value={form.trade_name}
+              onChange={(e) => setForm({ ...form, trade_name: e.target.value })}
+            />
+          </div>
+          <div>
+            <Label>{t("officerName")}</Label>
+            <Input
+              value={form.legal_name}
+              onChange={(e) => setForm({ ...form, legal_name: e.target.value })}
+            />
+          </div>
+          <div>
+            <Label>{t("contactName")}</Label>
+            <Input
+              value={form.contact_name}
+              onChange={(e) => setForm({ ...form, contact_name: e.target.value })}
+            />
+          </div>
+          <div>
+            <Label>{t("contactPhone")}</Label>
+            <Input
+              value={form.contact_phone}
+              onChange={(e) => setForm({ ...form, contact_phone: e.target.value })}
+            />
+          </div>
+        </div>
+
+        <div className="flex justify-end gap-2">
+          <Button variant="outline" onClick={onClose} disabled={saving}>
+            {tCommon("cancel")}
+          </Button>
+          <Button onClick={save} disabled={!valid || saving}>
+            {saving ? tCommon("saving") : tCommon("save")}
+          </Button>
+        </div>
+      </div>
     </div>
   );
 }

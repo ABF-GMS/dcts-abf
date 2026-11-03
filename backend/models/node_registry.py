@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from typing import Optional
 
-from sqlalchemy import Date, DateTime, Enum as SAEnum, ForeignKey, String, Text
+from sqlalchemy import Boolean, Date, DateTime, Enum as SAEnum, ForeignKey, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .base import Base, TimestampMixin
@@ -115,6 +115,16 @@ class NodeRegistry(Base, TimestampMixin):
         String(50),
         ForeignKey("node_registry.node_id", ondelete="SET NULL"),
         nullable=True,
+    )
+
+    # ── Out-of-state manufacturer entered by a C&F agent ──────
+    # Punjab's stock starts at its C&F agents, so a C&F may record the
+    # out-of-state manufacturer it receives from. Such a row has no Cognito
+    # account (it cannot sign in), always sits outside Punjab, and carries
+    # created_by_node_id = the C&F that entered it. It exists so batches,
+    # molecule approvals and reports can hang off a real manufacturer node.
+    is_external_manufacturer: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false",
     )
 
     # ── Approval trail ────────────────────────────────────────

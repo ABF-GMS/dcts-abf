@@ -38,15 +38,33 @@ services:
       DATABASE_URL: postgresql+asyncpg://dcts:dcts@postgres:5432/dcts
       DEBUG: "true"
       APP_ENV: dev
+      # /app is a bind mount, so uv cannot hardlink from its cache into
+      # .venv and falls back to a full copy with a warning. Saying so up
+      # front silences the warning and avoids the probe on every start —
+      # the first boot on a Windows host is slow either way.
+      UV_LINK_MODE: copy
+      # Show uvicorn's output as it happens instead of when the pipe flushes.
+      PYTHONUNBUFFERED: "1"
       # AWS credentials come from backend/.env (AWS_PROFILE for laptop dev,
       # or AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY on a VPS). See .env.example.
     volumes:
       # Hot-reload: mount source so changes reflect without rebuilding
       - ./backend:/app
+      # Keep the virtualenv on Docker's own filesystem. Inside the bind mount
+      # above, `uv` has to copy every package onto the host filesystem, which
+      # on Windows takes many minutes before uvicorn even starts. Same trick
+      # the frontend service uses for node_modules.
+      - /app/.venv
       # Mount host AWS credentials so boto3 can resolve AWS_PROFILE in laptop dev.
       # Harmless on a VPS that doesn't have ~/.aws — boto3 silently falls back
       # to AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY from the env_file above.
       - ~/.aws:/root/.aws:ro
+      # Same idea for the Vertex AI service-account key used to read
+      # prescriptions. Keep the key outside the repository and point
+      # GOOGLE_APPLICATION_CREDENTIALS at its path inside the container
+      # (see backend/.env.example). Harmless when the folder does not exist:
+      # with no project id configured, prescriptions are simply recorded unread.
+      - ~/.gcp:/root/.gcp:ro
     command: uv run uvicorn main:app --host 0.0.0.0 --port 8000 --reload
 
   # ── Next.js frontend ────────────────────────────────────────────────────────
@@ -64,6 +82,10 @@ services:
     environment:
       # API URL used by the browser — must be reachable from the host machine
       NEXT_PUBLIC_API_URL: http://localhost:8101
+      # Windows bind mounts don't deliver file-change events into the
+      # container, so Fast Refresh never fires and edits need a restart.
+      # Polling costs a little CPU and makes hot-reload work again.
+      WATCHPACK_POLLING: "true"
     volumes:
       # Mount source for hot-reload; node_modules stays inside the container
       - ./frontend:/app

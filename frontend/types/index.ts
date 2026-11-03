@@ -305,6 +305,8 @@ export interface InventoryTransaction {
   eway_bill_s3_key: string | null
   payment_mode: string | null
   payment_reference: string | null
+  cheque_no: string | null
+  cheque_image_s3_key: string | null
   payment_proof_s3_key: string | null
   original_txn_id: string | null
   reason_note: string | null
@@ -386,6 +388,46 @@ export interface CustomerSale {
   sold_at: string
 }
 
+// ─── Out-of-state manufacturers recorded by a C&F agent ───────────────────
+
+export interface ExternalManufacturer {
+  node_id: string
+  ufid: string | null
+  trade_name: string
+  legal_name: string
+  license_no: string
+  license_authority: string
+  license_validity: string
+  address: string
+  district: string
+  district_id: string
+  state: string
+  pincode: string
+  contact_name: string
+  contact_phone: string
+  contact_email: string
+  gstin: string | null
+  created_at: string
+}
+
+export interface ExternalManufacturerListResponse {
+  items: ExternalManufacturer[]
+  total: number
+}
+
+// ─── Inspector geography ──────────────────────────────────────────────────
+
+export interface InspectorDistrict {
+  district_id: string
+  name: string
+  is_primary: boolean
+}
+
+export interface InspectorDistrictsResponse {
+  districts: InspectorDistrict[]
+  primary_district_id: string | null
+}
+
 // ─── Transaction preview (server-side preflight checks) ───────────────────
 
 export interface PreflightIssue {
@@ -421,6 +463,9 @@ export interface BatchSnapshot {
 }
 
 export interface BatchPreviewSummary {
+  /** Set when a C&F agent registers for an out-of-state manufacturer. */
+  manufacturer_name: string | null
+  manufacturer_state: string | null
   drug_code: string | null
   drug_generic_name: string | null
   drug_schedule: ScheduleClass | null
@@ -448,12 +493,36 @@ export interface TransferPreviewSummary {
   qty_in_hand_after: number | null
 }
 
+/** What was read off the attached prescription, shown in the dispense preview. */
+export interface PrescriptionSnapshot {
+  prescription_id: string
+  analysis_status: "OK" | "FAILED" | "TIMED_OUT" | "SKIPPED"
+  is_prescription: boolean | null
+  /** False when the prescription was already on record and so was not read again. */
+  reading_available: boolean
+  patient_name: string | null
+  prescriber_name: string | null
+  clinic: string | null
+  prescription_date: string | null
+  date_source: "OCR" | "OCR_OVERRIDDEN" | "MANUAL" | null
+  drugs: string[]
+  legibility: string | null
+  confidence: number | null
+  dispensed_stamp_detected: boolean
+  valid_days: number
+  valid_until: string | null
+  use_count: number
+  last_used_at: string | null
+  matching_prescriptions: number
+}
+
 export interface DispensePreviewSummary {
   dispenser: PartySummary
   batch: BatchSnapshot | null
   units_dispensed: number
   qty_in_hand_before: number | null
   qty_in_hand_after: number | null
+  prescription: PrescriptionSnapshot | null
 }
 
 export interface FirmLookupSummary {
@@ -627,11 +696,15 @@ export interface MoleculeApprovalCreateRequest {
   drug_code: string
   doc_s3_key: string
   doc_expires_at: string
+  /** Set only when a C&F agent acts for an out-of-state manufacturer. */
+  mfr_node_id?: string | null
 }
 
 export interface MoleculeApprovalReuploadRequest {
   doc_s3_key: string
   doc_expires_at: string
+  /** Set only when a C&F agent acts for an out-of-state manufacturer. */
+  mfr_node_id?: string | null
 }
 
 export interface SkuCreateRequest {
@@ -829,6 +902,9 @@ export interface AdminTransaction {
   vehicle_no: string | null
   logistics_partner: string | null
   logistics_phone: string | null
+  payment_mode: string | null
+  payment_reference: string | null
+  cheque_no: string | null
   from_trade_name: string
   from_ufid: string | null
   from_district: string

@@ -8,7 +8,13 @@ interface PresignedUrlData {
   expires_in: number
 }
 
-type TxnDocType = "invoice" | "eway_bill" | "payment_proof" | "destruction_cert" | "prescription"
+type TxnDocType =
+  | "invoice"
+  | "eway_bill"
+  | "payment_proof"
+  | "cheque_image"
+  | "destruction_cert"
+  | "prescription"
 
 /**
  * Presign on our API, then PUT the file straight to S3. API errors (e.g. an
@@ -32,7 +38,7 @@ async function uploadDocument(file: File, docType: TxnDocType): Promise<string> 
 
 export function uploadTxnDoc(
   file: File,
-  docType: "invoice" | "eway_bill" | "payment_proof",
+  docType: "invoice" | "eway_bill" | "payment_proof" | "cheque_image",
 ): Promise<string> {
   return uploadDocument(file, docType)
 }

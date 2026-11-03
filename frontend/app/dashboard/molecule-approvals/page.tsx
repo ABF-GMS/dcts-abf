@@ -34,6 +34,10 @@ import type {
 } from "@/types"
 import { DOSAGE_FORMS, STRENGTH_UNITS } from "@/types"
 import { useTranslations } from "next-intl"
+import { useSearchParams } from "next/navigation"
+
+import { useAuthStore } from "@/store/auth"
+import { inventoryApi } from "@/lib/inventory"
 
 type ApiError = { response?: { data?: { detail?: { message?: string } } }; message?: string }
 function extractError(e: unknown): string {
@@ -64,15 +68,34 @@ export default function MoleculeApprovalsPage() {
   const t = useTranslations("molecules")
   const tCommon = useTranslations("common")
   const tStatus = useTranslations("status")
+  const tInv = useTranslations("inventory")
   const qc = useQueryClient()
   const [showCreate, setShowCreate] = useState(false)
   const [reuploading, setReuploading] = useState<MoleculeApproval | null>(null)
   const [skuOpen, setSkuOpen] = useState<Record<string, boolean>>({})
   const [addingSku, setAddingSku] = useState<MoleculeApproval | null>(null)
 
+  const { profile } = useAuthStore()
+  const isCfAgent = profile?.node_type === "CF_AGENT"
+  const searchParams = useSearchParams()
+  const [mfrNodeId, setMfrNodeId] = useState(searchParams.get("mfr_node_id") ?? "")
+  // `?mfr_node_id=` is appended by the C&F batch form's empty-SKU hint.
+  const acting = isCfAgent ? mfrNodeId : ""
+  const actingQuery = acting ? `?mfr_node_id=${encodeURIComponent(acting)}` : ""
+
+  const externalMfrs = useQuery({
+    queryKey: ["inventory", "external-manufacturers"],
+    queryFn: () => inventoryApi.listExternalManufacturers(),
+    enabled: isCfAgent,
+  })
+
   const { data, isLoading } = useQuery({
-    queryKey: ["mol-approvals", "mine"],
-    queryFn: () => apiGet<MoleculeApprovalListResponse>("/v1/firms/me/molecule-approvals"),
+    queryKey: ["mol-approvals", "mine", acting || "self"],
+    queryFn: () =>
+      apiGet<MoleculeApprovalListResponse>(
+        `/v1/firms/me/molecule-approvals${actingQuery}`,
+      ),
+    enabled: !isCfAgent || !!acting,
   })
 
   const moleculesQ = useQuery({
@@ -82,21 +105,48 @@ export default function MoleculeApprovalsPage() {
 
   const refresh = () => qc.invalidateQueries({ queryKey: ["mol-approvals", "mine"] })
 
+  const manufacturerPicker = isCfAgent ? (
+    <div className="mb-5 rounded-lg border bg-white p-4">
+      <Label>{tInv("manufacturer")}</Label>
+      <select
+        className="mt-1 w-full h-10 px-3 border border-input rounded-md text-sm bg-background"
+        value={mfrNodeId}
+        onChange={(e) => setMfrNodeId(e.target.value)}
+      >
+        <option value="">{tInv("selectManufacturer")}</option>
+        {(externalMfrs.data?.items ?? []).map((m) => (
+          <option key={m.node_id} value={m.node_id}>
+            {m.trade_name} · {m.state}
+          </option>
+        ))}
+      </select>
+      <p className="mt-1 text-xs text-muted-foreground">
+        {externalMfrs.data && externalMfrs.data.total === 0
+          ? tInv("noExternalManufacturers")
+          : tInv("externalManufacturersDescription")}
+      </p>
+    </div>
+  ) : null
+
   const withdraw = useMutation({
-    mutationFn: (id: string) => apiDelete(`/v1/firms/me/molecule-approvals/${id}`),
+    mutationFn: (id: string) =>
+      apiDelete(`/v1/firms/me/molecule-approvals/${id}${actingQuery}`),
     onSuccess: () => { toast.success(t("withdrawn")); refresh() },
     onError: (e) => toast.error(extractError(e)),
   })
 
   const removeSku = useMutation({
     mutationFn: ({ approval_id, sku_id }: { approval_id: string; sku_id: string }) =>
-      apiDelete(`/v1/firms/me/molecule-approvals/${approval_id}/skus/${sku_id}`),
+      apiDelete(
+        `/v1/firms/me/molecule-approvals/${approval_id}/skus/${sku_id}${actingQuery}`,
+      ),
     onSuccess: () => { toast.success(t("skuRemoved")); refresh() },
     onError: (e) => toast.error(extractError(e)),
   })
 
   return (
     <div className="px-4 sm:px-6 py-6 max-w-6xl mx-auto">
+      {manufacturerPicker}
       <div className="flex items-start justify-between mb-6">
         <div className="flex items-center gap-3">
           <div className="h-10 w-10 rounded-lg bg-violet-600 flex items-center justify-center">
@@ -227,6 +277,7 @@ export default function MoleculeApprovalsPage() {
       {showCreate && (
         <CreateModal
           molecules={moleculesQ.data?.items ?? []}
+          mfrNodeId={acting || null}
           onClose={() => setShowCreate(false)}
           onCreated={() => { setShowCreate(false); refresh() }}
         />
@@ -235,6 +286,7 @@ export default function MoleculeApprovalsPage() {
       {reuploading && (
         <ReuploadModal
           row={reuploading}
+          mfrNodeId={acting || null}
           onClose={() => setReuploading(null)}
           onDone={() => { setReuploading(null); refresh() }}
         />
@@ -243,6 +295,7 @@ export default function MoleculeApprovalsPage() {
       {addingSku && (
         <AddSkuModal
           approval={addingSku}
+          mfrNodeId={acting || null}
           onClose={() => setAddingSku(null)}
           onAdded={() => { setAddingSku(null); refresh() }}
         />
@@ -290,8 +343,14 @@ function SkuList({
 }
 
 function CreateModal({
-  molecules, onClose, onCreated,
-}: { molecules: Molecule[]; onClose: () => void; onCreated: () => void }) {
+  molecules, mfrNodeId, onClose, onCreated,
+}: {
+  molecules: Molecule[]
+  /** Set when a C&F agent submits for an out-of-state manufacturer. */
+  mfrNodeId: string | null
+  onClose: () => void
+  onCreated: () => void
+}) {
   const t = useTranslations("molecules")
   const tCommon = useTranslations("common")
   const [drugCode, setDrugCode] = useState(molecules[0]?.drug_code ?? "")
@@ -312,6 +371,7 @@ function CreateModal({
         drug_code: drugCode,
         doc_s3_key: s3Key,
         doc_expires_at: docExpires,
+        mfr_node_id: mfrNodeId,
       }
       await apiPost("/v1/firms/me/molecule-approvals", body)
       toast.success(t("submittedForReview"))
@@ -389,8 +449,14 @@ function CreateModal({
 }
 
 function ReuploadModal({
-  row, onClose, onDone,
-}: { row: MoleculeApproval; onClose: () => void; onDone: () => void }) {
+  row, mfrNodeId, onClose, onDone,
+}: {
+  row: MoleculeApproval
+  /** Set when a C&F agent acts for an out-of-state manufacturer. */
+  mfrNodeId: string | null
+  onClose: () => void
+  onDone: () => void
+}) {
   const t = useTranslations("molecules")
   const tCommon = useTranslations("common")
   const [docExpires, setDocExpires] = useState("")
@@ -409,6 +475,7 @@ function ReuploadModal({
       const body: MoleculeApprovalReuploadRequest = {
         doc_s3_key: s3Key,
         doc_expires_at: docExpires,
+        mfr_node_id: mfrNodeId,
       }
       await apiPatch(`/v1/firms/me/molecule-approvals/${row.approval_id}/reupload`, body)
       toast.success(t("resubmitted"))
@@ -462,8 +529,14 @@ function ReuploadModal({
 }
 
 function AddSkuModal({
-  approval, onClose, onAdded,
-}: { approval: MoleculeApproval; onClose: () => void; onAdded: () => void }) {
+  approval, mfrNodeId, onClose, onAdded,
+}: {
+  approval: MoleculeApproval
+  /** Set when a C&F agent acts for an out-of-state manufacturer. */
+  mfrNodeId: string | null
+  onClose: () => void
+  onAdded: () => void
+}) {
   const t = useTranslations("molecules")
   const tCommon = useTranslations("common")
   const [dosage, setDosage] = useState<DosageForm>("TABLET")
@@ -490,7 +563,11 @@ function AddSkuModal({
         strength_value: strengthValue,
         strength_unit: resolvedStrengthUnit,
       }
-      await apiPost(`/v1/firms/me/molecule-approvals/${approval.approval_id}/skus`, body)
+      await apiPost(
+        `/v1/firms/me/molecule-approvals/${approval.approval_id}/skus`
+        + (mfrNodeId ? `?mfr_node_id=${encodeURIComponent(mfrNodeId)}` : ""),
+        body,
+      )
       toast.success(t("skuAdded"))
       onAdded()
     } catch (err) {

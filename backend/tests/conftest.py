@@ -48,6 +48,28 @@ TEST_DB_URL = os.environ.get(
 pytest_plugins = ("pytest_asyncio",)
 
 
+@pytest_asyncio.fixture(autouse=True)
+async def _bind_app_sessions(engine):
+    """Point the application's own sessionmaker at the test database.
+
+    Prescription reading is committed on a session of its own, so that a
+    transaction preview can cache it without writing to the transaction being
+    previewed. Without this, those commits would land in the development
+    database instead of the test one.
+    """
+    from core import database
+
+    original = database.AsyncSessionLocal
+    database.AsyncSessionLocal = async_sessionmaker(
+        bind=engine, class_=AsyncSession, expire_on_commit=False,
+        autocommit=False, autoflush=False,
+    )
+    try:
+        yield
+    finally:
+        database.AsyncSessionLocal = original
+
+
 @pytest_asyncio.fixture
 async def engine():
     """
@@ -91,9 +113,20 @@ async def db(engine) -> AsyncIterator[AsyncSession]:
             await conn.execute(text("DELETE FROM official_order"))
             await conn.execute(text("DELETE FROM firm_drug_authorization"))
             await conn.execute(text("DELETE FROM customer_sale"))
+            # customer_sale and the prescription's own children reference it,
+            # so they go first.
+            await conn.execute(text("DELETE FROM prescription_use"))
+            await conn.execute(text("DELETE FROM prescription_match_key"))
+            await conn.execute(text("DELETE FROM prescription"))
             await conn.execute(text("DELETE FROM stock_ledger"))
             await conn.execute(text("DELETE FROM transaction_log"))
             await conn.execute(text("DELETE FROM batch_registry"))
+            # session_replication_role='replica' also disables FK cascades, so
+            # a test inspector's district assignments have to go explicitly —
+            # otherwise the one-inspector-per-district PK blocks the next test.
+            await conn.execute(
+                text("DELETE FROM inspector_district WHERE inspector_node_id LIKE 'test-%'")
+            )
             await conn.execute(
                 text("DELETE FROM node_registry WHERE node_id LIKE 'test-%'")
             )

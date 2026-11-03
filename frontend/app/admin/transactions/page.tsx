@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
 import { AdminMonitoringTabs } from "@/components/PortalSectionTabs"
 import { apiGet } from "@/lib/api"
+import { PAYMENT_MODES, paymentModeLabel } from "@/lib/payments"
 import type { AdminTransactionsResponse, TxnStatus, TxnType } from "@/types"
 
 function StatusBadge({ status, label }: { status: TxnStatus; label: string }) {
@@ -251,6 +252,7 @@ export default function AdminTransactionsPage() {
                 <th className="px-4 py-3">{t("batch")}</th>
                 <th className="px-4 py-3">{t("quantity")}</th>
                 <th className="px-4 py-3">{t("transport")}</th>
+                <th className="px-4 py-3">{t("payment")}</th>
                 <th className="px-4 py-3">{t("sender")}</th>
                 <th className="px-4 py-3">{t("receiver")}</th>
               </tr>
@@ -258,11 +260,11 @@ export default function AdminTransactionsPage() {
             <tbody className="divide-y divide-gray-100">
               {isLoading ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-8 text-center text-gray-400">{t("loading")}</td>
+                  <td colSpan={9} className="px-4 py-8 text-center text-gray-400">{t("loading")}</td>
                 </tr>
               ) : items.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-12 text-center text-gray-500 bg-gray-50/50">
+                  <td colSpan={9} className="px-4 py-12 text-center text-gray-500 bg-gray-50/50">
                     <Search className="h-8 w-8 mx-auto text-gray-300 mb-2" />
                     <p className="font-medium">{t("empty")}</p>
                     <p className="text-xs mt-1">{t("adjustFilters")}</p>
@@ -319,6 +321,17 @@ export default function AdminTransactionsPage() {
                       )}
                     </td>
                     <td className="px-4 py-3">
+                      <p className="text-gray-900 text-xs">{paymentModeLabel(txn.payment_mode)}</p>
+                      {txn.payment_reference && (
+                        <p className="text-[11px] text-gray-500 font-mono mt-0.5 truncate max-w-[140px]" title={txn.payment_reference}>
+                          {txn.payment_reference}
+                        </p>
+                      )}
+                      {txn.cheque_no && (
+                        <p className="text-[11px] text-gray-500 mt-0.5 truncate max-w-[140px]">#{txn.cheque_no}</p>
+                      )}
+                    </td>
+                    <td className="px-4 py-3">
                       <p className="text-gray-900 font-medium truncate max-w-[180px]" title={txn.from_trade_name}>{txn.from_trade_name}</p>
                       <p className="text-[11px] text-gray-500 mt-0.5 truncate max-w-[180px]">
                         {txn.from_district} · {txn.from_node_type === "MANUFACTURER" ? "MFR" : "C&F"}
@@ -335,6 +348,16 @@ export default function AdminTransactionsPage() {
               )}
             </tbody>
           </table>
+        </div>
+
+        {/* Payment-mode legend for the Payment column */}
+        <div className="border-t border-gray-200 px-4 py-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-gray-500">
+          <span className="font-semibold uppercase tracking-wide">{t("paymentLegend")}</span>
+          {PAYMENT_MODES.map((mode) => (
+            <span key={mode} className="rounded bg-gray-100 px-1.5 py-0.5 text-gray-700">
+              {paymentModeLabel(mode)}
+            </span>
+          ))}
         </div>
 
         {/* Pagination */}

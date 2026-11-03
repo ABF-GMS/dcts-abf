@@ -42,6 +42,7 @@ from schemas.inspector import (
     RejectRequest,
 )
 from services.cognito_service import CognitoService
+from services.inspector_districts import get_inspector_district_ids
 from services.firm_service import (
     _new_license_rows,
     _validate_and_build_formulation_rows,
@@ -114,7 +115,9 @@ class InspectorService:
             NodeRegistry.node_type.in_(INSPECTOR_MANAGED_TYPES)
         )
         if actor and not _is_admin(actor):
-            q = q.where(NodeRegistry.district_id == actor.district_id)
+            covered = await get_inspector_district_ids(self._db, actor.node_id)
+            # Empty set ⇒ an inspector with no assignment sees nothing.
+            q = q.where(NodeRegistry.district_id.in_(covered or {""}))
         if status:
             q = q.where(NodeRegistry.status == status)
 
@@ -151,7 +154,7 @@ class InspectorService:
         ip_address: str,
     ) -> InspectorApproveResponse:
         node = await self._get_firm(node_id)
-        self._assert_in_scope(inspector, node)
+        await self._assert_in_scope(inspector, node)
 
         if node.status == NodeStatusEnum.APPROVED:
             raise ValueError("Firm is already approved")
@@ -195,7 +198,7 @@ class InspectorService:
         ip_address: str,
     ) -> InspectorRejectResponse:
         node = await self._get_firm(node_id)
-        self._assert_in_scope(inspector, node)
+        await self._assert_in_scope(inspector, node)
 
         if node.status == NodeStatusEnum.APPROVED:
             raise ValueError("Cannot reject an already-approved firm")
@@ -247,7 +250,6 @@ class InspectorService:
         district = await resolve_district(self._db, payload.district_id)
         # Inspectors can only create firms in a district they cover. Admins bypass.
         if not _is_admin(inspector):
-            from services.inspector_districts import get_inspector_district_ids
             covered = await get_inspector_district_ids(self._db, inspector.node_id)
             if district.district_id not in covered:
                 raise ValueError(
@@ -354,7 +356,7 @@ class InspectorService:
         ip_address: str,
     ) -> FirmListItem:
         node = await self._get_firm(node_id, with_children=True)
-        self._assert_in_scope(inspector, node)
+        await self._assert_in_scope(inspector, node)
 
         if str(payload.contact_email).lower() != node.contact_email.lower():
             raise ValueError("Login email cannot be changed in direct inspector edit")
@@ -408,7 +410,6 @@ class InspectorService:
         node.address = payload.address
         _district = await resolve_district(self._db, payload.district_id)
         if not _is_admin(inspector):
-            from services.inspector_districts import get_inspector_district_ids
             covered = await get_inspector_district_ids(self._db, inspector.node_id)
             if _district.district_id not in covered:
                 raise ValueError(
@@ -562,13 +563,19 @@ class InspectorService:
             raise LookupError(f"Firm not found: {node_id}")
         return node
 
-    def _assert_in_scope(self, actor: NodeRegistry, firm: NodeRegistry) -> None:
-        """Inspectors only act on firms in their own district. Admins bypass."""
+    async def _assert_in_scope(self, actor: NodeRegistry, firm: NodeRegistry) -> None:
+        """Inspectors only act on firms in a district they are assigned to.
+
+        Reads the inspector_district join table — the same source every other
+        district gate uses — so a multi-district inspector can act across all
+        of them, not only their primary district. Admins bypass.
+        """
         if _is_admin(actor):
             return
-        if firm.district_id != actor.district_id:
+        covered = await get_inspector_district_ids(self._db, actor.node_id)
+        if firm.district_id not in covered:
             raise LookupError(
-                f"Firm {firm.node_id} is not in your district ({actor.district})"
+                f"Firm {firm.node_id} is not in a district you are assigned to"
             )
 
     async def _write_audit(

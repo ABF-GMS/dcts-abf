@@ -37,7 +37,9 @@ logger = logging.getLogger(__name__)
 public_router = APIRouter(prefix="/geography", tags=["Geography"])
 admin_router = APIRouter(prefix="/admin/geography", tags=["Admin / Geography"])
 
-_admin_dep = Depends(require_roles(NodeTypeEnum.ADMIN, NodeTypeEnum.INSPECTOR))
+# The district master defines an inspector's own scope, so only an admin may
+# create, rename, deactivate or delete a district.
+_admin_dep = Depends(require_roles(NodeTypeEnum.ADMIN))
 
 
 # ── Public ────────────────────────────────────────────────────────────────────

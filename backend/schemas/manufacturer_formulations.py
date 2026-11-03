@@ -26,12 +26,28 @@ class MoleculeApprovalCreateRequest(BaseModel):
     drug_code: str = Field(min_length=1, max_length=20)
     doc_s3_key: str = Field(min_length=1, max_length=500)
     doc_expires_at: date
+    mfr_node_id: str | None = Field(
+        default=None, max_length=50,
+        description=(
+            "Only for a C&F agent acting for an out-of-state manufacturer it "
+            "recorded. Manufacturers leave this unset."
+        ),
+    )
+
 
 
 class MoleculeApprovalReuploadRequest(BaseModel):
     """Re-upload doc after rejection / expiry. Always returns to PENDING."""
     doc_s3_key: str = Field(min_length=1, max_length=500)
     doc_expires_at: date
+    mfr_node_id: str | None = Field(
+        default=None, max_length=50,
+        description=(
+            "Only for a C&F agent acting for an out-of-state manufacturer it "
+            "recorded. Manufacturers leave this unset."
+        ),
+    )
+
 
 
 class MoleculeApprovalReviewRequest(BaseModel):

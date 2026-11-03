@@ -59,6 +59,7 @@ from schemas.inventory import DestructionRequestResponse, DestructionReviewReque
 from services.inventory_service import InventoryService
 from services.cognito_service import get_cognito_service
 from services.gstin_service import get_gstin_service
+from services.inspector_documents import assert_document_in_inspector_scope
 from services.inspector_service import InspectorService
 from services.s3_service import get_s3_service
 from services.verification_runner import run_verifications
@@ -67,6 +68,9 @@ router = APIRouter(prefix="/inspector", tags=["Inspector"])
 logger = logging.getLogger(__name__)
 
 _inspector_dep = Depends(require_roles(NodeTypeEnum.INSPECTOR, NodeTypeEnum.ADMIN))
+# The product master is state-wide, so it is not an inspector's to change even
+# though the endpoints live on this router (the admin UI calls them).
+_master_dep = Depends(require_roles(NodeTypeEnum.ADMIN))
 
 
 @router.get(
@@ -367,6 +371,9 @@ async def inspector_transactions(
             "vehicle_no": t.vehicle_no,
             "logistics_partner": t.logistics_partner,
             "logistics_phone": t.logistics_phone,
+            "payment_mode": t.payment_mode,
+            "payment_reference": t.payment_reference,
+            "cheque_no": t.cheque_no,
             "from_trade_name": fn.trade_name,
             "from_ufid": fn.ufid,
             "from_district": fn.district,
@@ -409,7 +416,7 @@ async def list_formulations(
 async def create_formulation(
     body: FormulationCreate,
     request: Request,
-    inspector: NodeRegistry = _inspector_dep,
+    inspector: NodeRegistry = _master_dep,
     db: AsyncSession = Depends(get_db),
 ):
     svc = InspectorService(db=db, cognito=get_cognito_service())
@@ -431,7 +438,7 @@ async def update_formulation(
     drug_code: str,
     body: FormulationUpdate,
     request: Request,
-    inspector: NodeRegistry = _inspector_dep,
+    inspector: NodeRegistry = _master_dep,
     db: AsyncSession = Depends(get_db),
 ):
     svc = InspectorService(db=db, cognito=get_cognito_service())
@@ -455,7 +462,7 @@ async def update_formulation(
 async def delete_formulation(
     drug_code: str,
     request: Request,
-    inspector: NodeRegistry = _inspector_dep,
+    inspector: NodeRegistry = _master_dep,
     db: AsyncSession = Depends(get_db),
 ):
     svc = InspectorService(db=db, cognito=get_cognito_service())
@@ -472,6 +479,42 @@ async def delete_formulation(
 
 
 @router.get(
+    "/me/districts",
+    response_model=ApiResponse[dict],
+    summary="Districts the calling inspector is assigned to",
+)
+async def get_my_districts(
+    inspector: NodeRegistry = _inspector_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    """Drives the inspector's own district display. An admin calling this gets
+    an empty set, since admins are not district-bound."""
+    from models.geography_district import GeographyDistrict
+    from models.inspector_district import InspectorDistrict
+
+    if inspector.node_type != NodeTypeEnum.INSPECTOR:
+        return ApiResponse.ok({"districts": [], "primary_district_id": None})
+
+    rows = (await db.execute(
+        select(InspectorDistrict.district_id, GeographyDistrict.name)
+        .join(GeographyDistrict, GeographyDistrict.district_id == InspectorDistrict.district_id)
+        .where(InspectorDistrict.inspector_node_id == inspector.node_id)
+        .order_by(GeographyDistrict.name.asc())
+    )).all()
+    return ApiResponse.ok({
+        "districts": [
+            {
+                "district_id": district_id,
+                "name": name,
+                "is_primary": district_id == inspector.district_id,
+            }
+            for district_id, name in rows
+        ],
+        "primary_district_id": inspector.district_id,
+    })
+
+
+@router.get(
     "/documents/view",
     response_model=ApiResponse[dict],
     summary="Get a short-lived CloudFront URL to view any firm document",
@@ -482,6 +525,8 @@ async def get_document_view_url(
     inspector: NodeRegistry = _inspector_dep,
     db: AsyncSession = Depends(get_db),
 ):
+    if inspector.node_type == NodeTypeEnum.INSPECTOR:
+        await assert_document_in_inspector_scope(db, inspector, key)
     s3 = get_s3_service()
     try:
         view_url = s3.generate_cloudfront_view_url(key)

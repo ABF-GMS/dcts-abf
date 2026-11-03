@@ -64,6 +64,14 @@ class CustomerSale(Base):
     prescriber_name: Mapped[str] = mapped_column(String(255), nullable=False, server_default="")
     prescriber_registration_no: Mapped[str] = mapped_column(String(100), nullable=False, server_default="")
     prescription_doc_s3_key: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    # The analysed prescription this dispense was made against. Nullable
+    # because historical rows predate prescription analysis.
+    prescription_id: Mapped[Optional[str]] = mapped_column(
+        String(36),
+        ForeignKey("prescription.prescription_id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
 
     invoice_no: Mapped[str] = mapped_column(String(100), nullable=False)
     invoice_date: Mapped[date] = mapped_column(Date, nullable=False)
@@ -86,5 +94,10 @@ class CustomerSale(Base):
     batch: Mapped["BatchRegistry"] = relationship(  # noqa: F821
         "BatchRegistry",
         foreign_keys=[batch_id],
+        lazy="select",
+    )
+    prescription: Mapped[Optional["Prescription"]] = relationship(  # noqa: F821
+        "Prescription",
+        back_populates="sales",
         lazy="select",
     )

@@ -3,11 +3,15 @@
 import Link from "next/link"
 import { useParams } from "next/navigation"
 import { useQuery } from "@tanstack/react-query"
-import { ArrowLeft, FileText, Receipt, Truck } from "lucide-react"
+import { ArrowLeft, FileText, IndianRupee, Receipt, Truck } from "lucide-react"
+
+import { toast } from "sonner"
 
 import { apiGet } from "@/lib/api"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { userErrorText } from "@/lib/errors"
+import { PAYMENT_MODES, paymentModeLabel } from "@/lib/payments"
 import type { InventoryTransaction } from "@/types"
 
 function Value({ label, value }: { label: string; value: string | number | null | undefined }) {
@@ -15,6 +19,37 @@ function Value({ label, value }: { label: string; value: string | number | null 
     <div>
       <p className="text-xs uppercase tracking-wide text-gray-500">{label}</p>
       <p className="mt-1 text-sm font-medium text-gray-900 break-words">{value || "—"}</p>
+    </div>
+  )
+}
+
+async function openDoc(key: string) {
+  try {
+    const res = await apiGet<{ url: string }>(
+      `/v1/admin/documents/view?key=${encodeURIComponent(key)}`,
+    )
+    window.open(res.url, "_blank", "noopener")
+  } catch (err) {
+    toast.error(userErrorText(err))
+  }
+}
+
+/** A document row that opens the file itself instead of just saying "Attached". */
+function DocValue({ label, s3Key }: { label: string; s3Key: string | null | undefined }) {
+  return (
+    <div>
+      <p className="text-xs uppercase tracking-wide text-gray-500">{label}</p>
+      {s3Key ? (
+        <button
+          type="button"
+          onClick={() => openDoc(s3Key)}
+          className="mt-1 text-sm font-medium text-violet-700 underline hover:text-violet-900"
+        >
+          View
+        </button>
+      ) : (
+        <p className="mt-1 text-sm font-medium text-gray-900">Not attached</p>
+      )}
     </div>
   )
 }
@@ -54,9 +89,27 @@ export default function AdminTransactionDetailPage() {
       <Card><CardHeader><CardTitle className="flex items-center gap-2 text-base"><Truck className="h-4 w-4" />Transport details</CardTitle></CardHeader><CardContent className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <Value label="Logistics partner" value={txn.logistics_partner} /><Value label="Vehicle number" value={txn.vehicle_no} /><Value label="Logistics phone" value={txn.logistics_phone} />
       </CardContent></Card>
-      <Card><CardHeader><CardTitle className="flex items-center gap-2 text-base"><FileText className="h-4 w-4" />Payment and documents</CardTitle></CardHeader><CardContent className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <Value label="Payment mode" value={txn.payment_mode} /><Value label="Payment reference" value={txn.payment_reference} /><Value label="Payment proof" value={txn.payment_proof_s3_key ? "Attached" : "Not attached"} />
-        <Value label="Invoice document" value={txn.invoice_doc_s3_key ? "Attached" : "Not attached"} /><Value label="E-way bill" value={txn.eway_bill_s3_key ? "Attached" : "Not attached"} /><Value label="Original transaction" value={txn.original_txn_id} />
+      <Card><CardHeader><CardTitle className="flex items-center gap-2 text-base"><IndianRupee className="h-4 w-4" />Payment details</CardTitle></CardHeader><CardContent className="space-y-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <Value label="Payment mode" value={paymentModeLabel(txn.payment_mode)} />
+          <Value label="Payment reference" value={txn.payment_reference} />
+          <DocValue label="Payment proof" s3Key={txn.payment_proof_s3_key} />
+          {txn.payment_mode === "CHEQUE" && (
+            <>
+              <Value label="Cheque number" value={txn.cheque_no} />
+              <DocValue label="Cheque photo" s3Key={txn.cheque_image_s3_key} />
+            </>
+          )}
+        </div>
+        <p className="border-t pt-3 text-xs text-gray-500">
+          <span className="font-medium uppercase tracking-wide">Payment modes:</span>{" "}
+          {PAYMENT_MODES.map((mode) => paymentModeLabel(mode)).join(" · ")}
+        </p>
+      </CardContent></Card>
+      <Card><CardHeader><CardTitle className="flex items-center gap-2 text-base"><FileText className="h-4 w-4" />Documents</CardTitle></CardHeader><CardContent className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <DocValue label="Invoice document" s3Key={txn.invoice_doc_s3_key} />
+        <DocValue label="E-way bill" s3Key={txn.eway_bill_s3_key} />
+        <Value label="Original transaction" value={txn.original_txn_id} />
       </CardContent></Card>
     </div>
   )

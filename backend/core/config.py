@@ -64,6 +64,26 @@ class Settings(BaseSettings):
     gstin_verify_url: str = ""
     gstin_verify_api_key: str = ""
 
+    # ── Prescription reading (Vertex AI Gemini) ──────────────
+    # Empty project id disables reading: prescriptions are then recorded
+    # unread and the pharmacist enters the date by hand.
+    gemini_project_id: str = ""
+    # asia-south1 keeps patient data in India.
+    gemini_location: str = "asia-south1"
+    gemini_model: str = "gemini-2.5-flash"
+    # The pharmacist is waiting on this during a preview, so it is short; on
+    # timeout the sale falls back to a hand-entered date.
+    gemini_timeout_seconds: float = 20.0
+    # Path to a service-account key file. Leave empty in production to use the
+    # ambient service account instead of a key on disk.
+    google_application_credentials: str = ""
+
+    # Keys the digests that stand in for a patient's name, the prescribing
+    # doctor and the date. Those values are small enough to enumerate, so an
+    # unkeyed hash of one would be reversible by anyone who obtained the table.
+    # It can never be rotated: the plaintext it was computed from is not kept.
+    prescription_hash_pepper: str = ""
+
 
 @lru_cache
 def get_settings() -> Settings:

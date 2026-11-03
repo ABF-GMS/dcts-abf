@@ -6,10 +6,12 @@ import {
   TransactionPreviewDialog,
   type PreviewFile,
   type PreviewIssue,
+  type PreviewRow,
   type PreviewSection,
   type TransactionPreview,
 } from "@/components/TransactionPreviewDialog"
 import { packsOf } from "@/lib/inventory"
+import { isChequePayment, paymentModeLabel } from "@/lib/payments"
 import type {
   BatchPreviewSummary,
   DispensePreviewSummary,
@@ -19,20 +21,20 @@ import type {
 
 // ─── Shared helpers ────────────────────────────────────────────────────────
 
-export const PAYMENT_MODE_LABELS: Record<string, string> = {
-  UPI: "UPI",
-  BANK_TRANSFER: "Bank transfer",
-  CHEQUE: "Cheque",
-  CARD: "Card",
-  CASH: "Cash",
-  OTHER: "Other",
-}
-
 function fmtDate(iso?: string | null): string {
   if (!iso) return "—"
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return iso
   return date.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })
+}
+
+/** The three legibility values the reader returns; anything else has no wording. */
+function legibilityLabel(
+  t: (key: string) => string, value: string | null,
+): string {
+  return value === "good" || value === "fair" || value === "poor"
+    ? t(`legibility.${value}`)
+    : "—"
 }
 
 /** Keep only the last four digits of a patient identifier visible. */
@@ -111,6 +113,23 @@ export function BatchPreview({
     {
       title: t("product"),
       rows: [
+        // Only a C&F agent registering on behalf of an out-of-state
+        // manufacturer has one to show; a manufacturer's batch is its own.
+        ...(summary?.manufacturer_name
+          ? [{
+              label: tInv("manufacturer"),
+              value: (
+                <span>
+                  {summary.manufacturer_name}
+                  {summary.manufacturer_state && (
+                    <span className="block text-xs font-normal text-muted-foreground">
+                      {summary.manufacturer_state}
+                    </span>
+                  )}
+                </span>
+              ),
+            }]
+          : []),
         { label: t("drug"), value: summary ? <DrugName name={summary.drug_generic_name} code={summary.drug_code} /> : skuLabel },
         { label: t("dosageStrength"), value: summary ? [summary.dosage_form, summary.strength].filter(Boolean).join(" · ") : skuLabel },
         { label: t("schedule"), value: summary?.drug_schedule ? tInv("scheduleValue", { schedule: summary.drug_schedule }) : "—" },
@@ -162,6 +181,7 @@ export interface TransferFormValues {
   logistics_phone: string
   payment_mode: string
   payment_reference: string
+  cheque_no: string
   reason_note: string
 }
 
@@ -266,8 +286,11 @@ export function TransferPreview({
     {
       title: t("payment"),
       rows: [
-        { label: t("mode"), value: PAYMENT_MODE_LABELS[form.payment_mode] ?? form.payment_mode },
+        { label: t("mode"), value: paymentModeLabel(form.payment_mode) },
         { label: t("paymentReference"), value: form.payment_reference },
+        ...(isChequePayment(form.payment_mode)
+          ? [{ label: t("chequeNumber"), value: form.cheque_no.trim() || "—" }]
+          : []),
       ],
     },
   )
@@ -380,6 +403,68 @@ export function DispensePreview({
       ],
     },
   ]
+
+  // What the server read off the prescription. Shown so the pharmacist can
+  // check it against the paper in their hand before confirming, and so a
+  // blocking reason above has something to point at.
+  const rx = summary?.prescription
+  if (rx) {
+    // A prescription already on record is not read again, and the names were
+    // never stored — so there is nothing to show, which is a different thing
+    // from their having been unreadable.
+    const identityRows: PreviewRow[] = rx.reading_available
+      ? [
+          { label: t("patient"), value: rx.patient_name ?? t("notRead") },
+          { label: t("prescriber"), value: rx.prescriber_name ?? t("notRead") },
+          { label: t("clinic"), value: rx.clinic ?? t("notRead") },
+        ]
+      : [{ label: t("onRecord"), value: t("detailsNotKept") }]
+
+    sections.push({
+      title: t("prescriptionReading"),
+      rows: [
+        ...identityRows,
+        {
+          label: t("prescriptionDate"),
+          value: rx.prescription_date
+            ? `${fmtDate(rx.prescription_date)}${rx.date_source && rx.date_source !== "OCR" ? ` · ${t(`dateSource.${rx.date_source}`)}` : ""}`
+            : t("notRead"),
+        },
+        { label: t("validUntil"), value: rx.valid_until ? fmtDate(rx.valid_until) : "—" },
+        ...(rx.reading_available
+          ? [{
+              label: t("drugsOnPrescription"),
+              value: rx.drugs.length ? rx.drugs.join(", ") : t("notRead"),
+            }]
+          : []),
+        {
+          label: t("alreadyDispensedStamp"),
+          value: rx.dispensed_stamp_detected ? t("stampFound") : t("stampNotFound"),
+        },
+        {
+          label: t("timesDispensed"),
+          value: rx.use_count
+            ? t("timesDispensedValue", { count: rx.use_count, date: fmtDate(rx.last_used_at) })
+            : t("firstUse"),
+        },
+        {
+          label: t("matchingPrescriptions"),
+          value: rx.matching_prescriptions
+            ? t("matchingPrescriptionsValue", { count: rx.matching_prescriptions })
+            : t("noMatchingPrescriptions"),
+        },
+        {
+          label: t("readingQuality"),
+          value: rx.analysis_status === "OK"
+            ? t("readingQualityValue", {
+                legibility: legibilityLabel(t, rx.legibility),
+                confidence: Math.round((rx.confidence ?? 0) * 100),
+              })
+            : t(`analysisStatus.${rx.analysis_status}`),
+        },
+      ],
+    })
+  }
 
   return (
     <TransactionPreviewDialog

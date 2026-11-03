@@ -50,6 +50,7 @@ from schemas.admin_inspectors import (
     AdminInspectorListResponse,
     AdminReassignInspectorRequest,
     AdminSetInspectorDistrictsRequest,
+    AdminUpdateInspectorRequest,
     InspectorDistrictBrief,
 )
 from schemas.firms import InspectorUpdateFirmRequest
@@ -492,6 +493,9 @@ async def admin_transactions(
             "vehicle_no": t.vehicle_no,
             "logistics_partner": t.logistics_partner,
             "logistics_phone": t.logistics_phone,
+            "payment_mode": t.payment_mode,
+            "payment_reference": t.payment_reference,
+            "cheque_no": t.cheque_no,
             "from_trade_name": fn.trade_name,
             "from_ufid": fn.ufid,
             "from_district": fn.district,
@@ -619,6 +623,9 @@ async def admin_batch_trace(
             "vehicle_no": t.vehicle_no,
             "logistics_partner": t.logistics_partner,
             "logistics_phone": t.logistics_phone,
+            "payment_mode": t.payment_mode,
+            "payment_reference": t.payment_reference,
+            "cheque_no": t.cheque_no,
             "from_trade_name": fn.trade_name,
             "from_ufid": fn.ufid,
             "from_district": fn.district,
@@ -1387,6 +1394,7 @@ async def admin_list_inspectors(
     )).scalars().all()
 
     # Hydrate the full set of districts each inspector covers.
+    primary_by_inspector = {r.node_id: r.district_id for r in rows}
     by_inspector: dict[str, list[InspectorDistrictBrief]] = {}
     if rows:
         join_rows = (await db.execute(
@@ -1406,7 +1414,10 @@ async def admin_list_inspectors(
         )).all()
         for inspector_id, district_id, name in join_rows:
             by_inspector.setdefault(inspector_id, []).append(
-                InspectorDistrictBrief(district_id=district_id, name=name)
+                InspectorDistrictBrief(
+                    district_id=district_id, name=name,
+                    is_primary=district_id == primary_by_inspector.get(inspector_id),
+                )
             )
 
     items = [
@@ -1584,6 +1595,33 @@ async def admin_create_inspector(
     ))
 
 
+async def _inspector_item(db: AsyncSession, node: NodeRegistry) -> AdminInspectorItem:
+    """Serialise one inspector, including every district they cover."""
+    from models.geography_district import GeographyDistrict
+    from models.inspector_district import InspectorDistrict
+
+    rows = (await db.execute(
+        select(InspectorDistrict.district_id, GeographyDistrict.name)
+        .join(GeographyDistrict, GeographyDistrict.district_id == InspectorDistrict.district_id)
+        .where(InspectorDistrict.inspector_node_id == node.node_id)
+        .order_by(GeographyDistrict.name.asc())
+    )).all()
+    return AdminInspectorItem(
+        node_id=node.node_id, ufid=node.ufid, status=node.status,
+        trade_name=node.trade_name, legal_name=node.legal_name,
+        contact_name=node.contact_name, contact_email=node.contact_email,
+        contact_phone=node.contact_phone, district=node.district,
+        district_id=node.district_id, state=node.state,
+        districts=[
+            InspectorDistrictBrief(
+                district_id=d_id, name=name, is_primary=d_id == node.district_id,
+            )
+            for d_id, name in rows
+        ],
+        created_at=node.created_at, approved_at=node.approved_at,
+    )
+
+
 @router.patch(
     "/inspectors/{node_id}/reassign",
     response_model=ApiResponse[AdminInspectorItem],
@@ -1657,6 +1695,59 @@ async def admin_reassign_inspector(
         district_id=node.district_id, state=node.state,
         created_at=node.created_at, approved_at=node.approved_at,
     ))
+
+
+@router.patch(
+    "/inspectors/{node_id}",
+    response_model=ApiResponse[AdminInspectorItem],
+    summary="Edit an inspector's contact details",
+)
+async def admin_update_inspector(
+    node_id: str,
+    body: AdminUpdateInspectorRequest,
+    request: Request,
+    admin: NodeRegistry = _admin_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    """Name and phone only. The login email lives in Cognito and district
+    assignment has its own endpoints."""
+    node = (await db.execute(
+        select(NodeRegistry).where(
+            NodeRegistry.node_id == node_id,
+            NodeRegistry.node_type == NodeTypeEnum.INSPECTOR,
+        )
+    )).scalar_one_or_none()
+    if not node:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "INSPECTOR_NOT_FOUND", "message": f"No inspector with id {node_id}"},
+        )
+
+    from models.enums import AuditActionEnum
+    from services.audit_service import add_audit_log
+
+    before = {
+        "trade_name": node.trade_name, "legal_name": node.legal_name,
+        "contact_name": node.contact_name, "contact_phone": node.contact_phone,
+    }
+    node.trade_name = body.trade_name.strip()
+    node.legal_name = body.legal_name.strip()
+    node.contact_name = body.contact_name.strip()
+    node.contact_phone = body.contact_phone.strip()
+
+    add_audit_log(
+        db, action=AuditActionEnum.UPDATE, entity_type="node_registry",
+        entity_id=node_id, actor=admin, summary="Admin edited an inspector profile",
+        old_value=before,
+        new_value={
+            "trade_name": node.trade_name, "legal_name": node.legal_name,
+            "contact_name": node.contact_name, "contact_phone": node.contact_phone,
+        },
+        request=request,
+    )
+    await db.commit()
+    await db.refresh(node)
+    return ApiResponse.ok(await _inspector_item(db, node))
 
 
 # ── Inspector district assignments (multi) ────────────────────────────────────

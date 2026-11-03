@@ -122,6 +122,7 @@ async def test_expired_license_allows_existing_stock_sale(db, manufacturer, reta
                             customer_name="Walk-in", prescriber_name="Dr Test",
                             prescriber_registration_no="REG-001",
                             prescription_doc_s3_key="s3://demo-dcts/prescriptions/test.pdf",
+                            prescription_date=date.today() - timedelta(days=2),
                             invoice_no="L-1", invoice_date=date.today()),
         fake_request,
     )

@@ -20,7 +20,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import ulid
-from sqlalchemy import and_, select
+from sqlalchemy import and_, case, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -156,17 +156,7 @@ async def approval_create(
             "Use re-upload to refresh the document or add SKUs under it."
         ) from exc
 
-    reviewers = await reviewer_node_ids(
-        db, state=mfr.state, district_id=mfr.district_id,
-    )
-    for reviewer_id in reviewers:
-        await notify(
-            db, node_id=reviewer_id,
-            kind=NotificationKindEnum.FIRM_REGISTERED,  # reuse existing kind
-            title=f"New molecule approval submitted Â· {mfr.trade_name}",
-            body=f"{drug.generic_name} â€” awaiting review.",
-            link="/admin/molecule-approvals?status=PENDING",
-        )
+    await _notify_approval_reviewers(db, mfr, drug)
 
     # Eager-load the (empty) skus collection for the response
     bundle = await _load_approval_full(db, row.approval_id)
@@ -175,6 +165,38 @@ async def approval_create(
     return _hydrate_approval(row, trade_name=node.trade_name,
                              generic_name=drug.generic_name,
                              schedule_class=drug.schedule_class)
+
+
+async def _review_routing_node(db: AsyncSession, mfr: NodeRegistry) -> NodeRegistry:
+    """Whose geography decides who reviews this approval.
+
+    For a normal firm that is the firm itself. For an out-of-state
+    manufacturer recorded by a C&F agent, it is that C&F agent: the goods land
+    in its ledger and its district inspector is the right reviewer. Falls back
+    to the manufacturer if the recording firm has gone.
+    """
+    if getattr(mfr, "is_external_manufacturer", False) and mfr.created_by_node_id:
+        recorder = await db.get(NodeRegistry, mfr.created_by_node_id)
+        if recorder is not None:
+            return recorder
+    return mfr
+
+
+async def _notify_approval_reviewers(
+    db: AsyncSession, mfr: NodeRegistry, drug: ProductMaster,
+) -> None:
+    routing = await _review_routing_node(db, mfr)
+    reviewers = await reviewer_node_ids(
+        db, state=routing.state, district_id=routing.district_id,
+    )
+    for reviewer_id in reviewers:
+        await notify(
+            db, node_id=reviewer_id,
+            kind=NotificationKindEnum.FIRM_REGISTERED,  # reuse existing kind
+            title=f"New molecule approval submitted · {mfr.trade_name}",
+            body=f"{drug.generic_name} — awaiting review.",
+            link="/admin/molecule-approvals?status=PENDING",
+        )
 
 
 async def approval_reupload(
@@ -355,15 +377,29 @@ async def active_sku_options_for_mfr(
 
 # â”€â”€ Reviewer (inspector + admin) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
+async def reviewer_district_for(db: AsyncSession, mfr_node_id: str) -> str | None:
+    """District that decides inspector scope for this manufacturer's approvals."""
+    node = await db.get(NodeRegistry, mfr_node_id)
+    if node is None:
+        return None
+    return (await _review_routing_node(db, node)).district_id
+
+
 async def _reviewer_can_see(
-    db: AsyncSession, reviewer: NodeRegistry, mfr_district_id: str
+    db: AsyncSession, reviewer: NodeRegistry, mfr_district_id: str,
+    mfr_node_id: str | None = None,
 ) -> bool:
     if reviewer.node_type == NodeTypeEnum.ADMIN:
         return True
     if reviewer.node_type == NodeTypeEnum.INSPECTOR:
         from services.inspector_districts import get_inspector_district_ids
         covered = await get_inspector_district_ids(db, reviewer.node_id)
-        return mfr_district_id in covered
+        district_id = mfr_district_id
+        if mfr_node_id is not None:
+            routed = await reviewer_district_for(db, mfr_node_id)
+            if routed is not None:
+                district_id = routed
+        return district_id in covered
     return False
 
 
@@ -381,9 +417,22 @@ async def reviewer_list(
         .order_by(ManufacturerMoleculeApproval.created_at.desc())
     )
     if reviewer.node_type == NodeTypeEnum.INSPECTOR:
+        from sqlalchemy.orm import aliased
+
         from services.inspector_districts import get_inspector_district_ids
         covered = await get_inspector_district_ids(db, reviewer.node_id)
-        q = q.where(NodeRegistry.district_id.in_(covered or {""}))
+        Recorder = aliased(NodeRegistry)
+        q = q.outerjoin(
+            Recorder, Recorder.node_id == NodeRegistry.created_by_node_id,
+        ).where(
+            case(
+                (
+                    NodeRegistry.is_external_manufacturer.is_(True),
+                    Recorder.district_id,
+                ),
+                else_=NodeRegistry.district_id,
+            ).in_(covered or {""})
+        )
     if status:
         q = q.where(ManufacturerMoleculeApproval.status == status)
     rows = (await db.execute(q)).all()
@@ -403,7 +452,7 @@ async def reviewer_approve(
     if bundle is None:
         raise LookupError(f"Approval not found: {approval_id}")
     row, node, drug = bundle
-    if not await _reviewer_can_see(db, reviewer, node.district_id):
+    if not await _reviewer_can_see(db, reviewer, node.district_id, node.node_id):
         raise PermissionError(
             f"Approval belongs to a firm outside your district ({reviewer.district})."
         )
@@ -447,7 +496,7 @@ async def reviewer_reject(
     if bundle is None:
         raise LookupError(f"Approval not found: {approval_id}")
     row, node, drug = bundle
-    if not await _reviewer_can_see(db, reviewer, node.district_id):
+    if not await _reviewer_can_see(db, reviewer, node.district_id, node.node_id):
         raise PermissionError("Out of district scope.")
     if row.status != MfrFormulationStatusEnum.PENDING:
         raise ValueError(
@@ -488,7 +537,7 @@ async def reviewer_suspend(
     if bundle is None:
         raise LookupError(f"Approval not found: {approval_id}")
     row, node, drug = bundle
-    if not await _reviewer_can_see(db, reviewer, node.district_id):
+    if not await _reviewer_can_see(db, reviewer, node.district_id, node.node_id):
         raise PermissionError("Out of district scope.")
     if row.status != MfrFormulationStatusEnum.ACTIVE:
         raise ValueError("Only ACTIVE approvals can be suspended.")
@@ -515,7 +564,7 @@ async def reviewer_reinstate(
     if bundle is None:
         raise LookupError(f"Approval not found: {approval_id}")
     row, node, drug = bundle
-    if not await _reviewer_can_see(db, reviewer, node.district_id):
+    if not await _reviewer_can_see(db, reviewer, node.district_id, node.node_id):
         raise PermissionError("Out of district scope.")
     if row.status != MfrFormulationStatusEnum.SUSPENDED:
         raise ValueError("Only SUSPENDED approvals can be reinstated.")

@@ -132,6 +132,7 @@ def _dispense(batch_id: str, units: int, invoice: str, *, preview: bool = True):
     body = dict(
         batch_id=batch_id, units_dispensed=units, customer_name="Walk-in Patient",
         prescriber_name="Dr Test", prescriber_registration_no="REG-001",
+        prescription_date=date.today() - timedelta(days=2),
         invoice_no=invoice, invoice_date=date.today(),
     )
     if preview:
@@ -276,7 +277,9 @@ async def test_validate_dispense_ok_with_near_expiry_warning(
         retailer, _dispense(batch.batch_id, 30, "BILL-OK-1"))
 
     assert result.ok, result.errors
-    assert _codes(result.warnings) == {"NEAR_EXPIRY"}
+    # The preview allows a dispense to be checked before the prescription is
+    # attached; it says so rather than staying silent about it.
+    assert _codes(result.warnings) == {"NEAR_EXPIRY", "RX_NOT_ATTACHED"}
     assert result.summary.qty_in_hand_before == 100
     assert result.summary.qty_in_hand_after == 70
     assert await _counts(db) == before

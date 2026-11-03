@@ -24,7 +24,9 @@ export function proxy(request: NextRequest) {
     const nodeType = request.cookies.get("node_type")?.value
     const url = request.nextUrl.clone()
     url.pathname =
-      nodeType === "ADMIN" || nodeType === "INSPECTOR" ? "/admin" : "/dashboard"
+      nodeType === "ADMIN" ? "/admin"
+        : nodeType === "INSPECTOR" ? "/inspector"
+          : "/dashboard"
     return NextResponse.redirect(url)
   }
 

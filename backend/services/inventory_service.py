@@ -29,7 +29,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import aliased, selectinload
 
 from models.audit_log import AuditLog
 from models.batch_registry import BatchRegistry
@@ -40,12 +40,21 @@ from models.enums import (
     NodeStatusEnum,
     NodeTypeEnum,
     NotificationKindEnum,
+    PaymentModeEnum,
+    PrescriptionAnalysisStatusEnum,
+    PrescriptionDateSourceEnum,
     ReturnReasonCodeEnum,
     TxnStatusEnum,
     TxnTypeEnum,
 )
+from services import prescription_rules
 from services.notification_service import notify
 from services.preflight import Preflight, api_error
+from services.prescription_service import (
+    forget_document,
+    record_use,
+    resolve_prescription,
+)
 from models.cf_wholesaler_link import CfWholesalerLink
 from models.enums import CfWholesalerLinkStatusEnum
 from models.stock_destruction import StockDestruction
@@ -56,6 +65,7 @@ from models.suspicious_movement_alert import SuspiciousMovementAlert
 from models.transaction_acknowledgement import TransactionAcknowledgement
 from models.transaction_log import TransactionLog
 from models.customer_sale import CustomerSale
+from models.prescription import Prescription
 from schemas.inventory import (
     AcceptRequest,
     AcknowledgementResponse,
@@ -76,6 +86,7 @@ from schemas.inventory import (
     ExpiryStockTotals,
     OutwardDispatchRequest,
     PartySummary,
+    PrescriptionSnapshot,
     RejectRequest,
     ReturnInitiateRequest,
     StockLedgerEntry,
@@ -128,6 +139,10 @@ class _BatchCtx:
     sku: Any = None
     approval: Any = None
     drug: Optional[ProductMaster] = None
+    # The manufacturer the batch belongs to. Equal to the caller for a
+    # manufacturer; an out-of-state manufacturer when a C&F agent records
+    # inventory on its behalf.
+    principal: Optional[NodeRegistry] = None
 
 
 @dataclass
@@ -142,6 +157,11 @@ class _TransferCtx:
 class _DispenseCtx:
     batch: Optional[BatchRegistry] = None
     qty_in_hand: Optional[int] = None
+    prescription: Optional[Prescription] = None
+    validity: Optional[prescription_rules.ValidityRule] = None
+    #: What the page says, held for this request only and never stored.
+    reading: Optional[object] = None
+    matched_prescriptions: int = 0
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
@@ -299,21 +319,29 @@ class InventoryService:
 
     async def register_batch(
         self,
-        manufacturer: NodeRegistry,
+        caller: NodeRegistry,
         payload: BatchRegisterRequest,
         request: Request,
     ) -> BatchResponse:
         """
-        Manufacturer creates a production batch.
+        Create a production batch — the one place new stock enters the system.
+
+        A manufacturer registers its own production. A C&F agent may also
+        register a batch on behalf of an out-of-state manufacturer it has
+        recorded: the batch belongs to that manufacturer, while the stock lands
+        in the C&F agent's own ledger, because that is where Punjab's tracked
+        chain starts.
 
         Effect (single DB transaction):
-          - INSERT batch_registry row
-          - INSERT stock_ledger row for (manufacturer, batch) with
+          - INSERT batch_registry row owned by the principal manufacturer
+          - INSERT stock_ledger row for (holder, batch) with
             qty_in_hand = qty_produced
-          - INSERT audit_log entry
+          - INSERT audit_log entry naming both parties
         """
-        ctx = await self._check_batch(manufacturer, payload, Preflight(collect=False))
+        ctx = await self._check_batch(caller, payload, Preflight(collect=False))
         sku, approval, drug = ctx.sku, ctx.approval, ctx.drug
+        principal = ctx.principal or caller
+        on_behalf = principal.node_id != caller.node_id
 
         batch_id = str(ulid.new())
         now = _now()
@@ -323,7 +351,7 @@ class InventoryService:
 
         batch = BatchRegistry(
             batch_id=batch_id,
-            manufacturer_id=manufacturer.node_id,
+            manufacturer_id=principal.node_id,
             mfr_sku_id=sku.sku_id,
             drug_code=approval.drug_code,
             batch_no=payload.batch_no,
@@ -339,7 +367,7 @@ class InventoryService:
 
         ledger = StockLedger(
             ledger_id=str(ulid.new()),
-            node_id=manufacturer.node_id,
+            node_id=caller.node_id,
             batch_id=batch_id,
             drug_code=approval.drug_code,
             qty_in_hand=qty_produced,
@@ -350,12 +378,15 @@ class InventoryService:
 
         self._db.add(AuditLog(
             log_id=str(ulid.new()),
-            node_id=manufacturer.node_id,
+            node_id=caller.node_id,
             action=AuditActionEnum.CREATE,
             entity_type="batch_registry",
             entity_id=batch_id,
             old_value=None,
             new_value={
+                "registered_by_node_id": caller.node_id,
+                "manufacturer_id": principal.node_id,
+                "on_behalf_of_external_manufacturer": on_behalf,
                 "drug_code": approval.drug_code,
                 "mfr_sku_id": sku.sku_id,
                 "approval_id": approval.approval_id,
@@ -397,24 +428,29 @@ class InventoryService:
 
     async def _check_batch(
         self,
-        manufacturer: NodeRegistry,
+        caller: NodeRegistry,
         payload: BatchRegisterRequest,
         pf: Preflight,
     ) -> _BatchCtx:
         """Business rules for batch creation, shared by save and preview.
 
-        The batch's SKU must exist, belong to this MFR, and its parent
-        molecule approval must be ACTIVE (the same gate is reused on outward
-        dispatch). The batch number must be new for this manufacturer.
+        The SKU must exist, belong to the manufacturer the batch is registered
+        for, and its parent molecule approval must be ACTIVE (the same gate is
+        reused on outward dispatch). The batch number must be new for that
+        manufacturer.
+
+        A C&F agent may register for an out-of-state manufacturer it recorded.
+        The stock then lands in the C&F agent's own ledger, so it must also
+        hold a valid licence and an authorization for the drug.
         """
         from models.manufacturer_sku import ManufacturerSku
         from services.manufacturer_formulation_service import assert_sku_dispatchable
 
         ctx = _BatchCtx()
-        if manufacturer.node_type != NodeTypeEnum.MANUFACTURER:
-            pf.block("ROLE_FORBIDDEN", "Only manufacturers can register batches.",
-                     http=status.HTTP_403_FORBIDDEN)
+        principal = await self._resolve_batch_principal(caller, payload, pf)
+        if principal is None:
             return ctx
+        ctx.principal = principal
 
         ctx.sku = await self._db.get(ManufacturerSku, payload.mfr_sku_id)
         if ctx.sku is None:
@@ -429,12 +465,17 @@ class InventoryService:
                          http=status.HTTP_404_NOT_FOUND)
             except ValueError as exc:
                 pf.block("APPROVAL_NOT_ACTIVE", str(exc), field="mfr_sku_id",
-                         params={"firm": manufacturer.trade_name},
+                         params={"firm": principal.trade_name},
                          http=status.HTTP_409_CONFLICT)
 
-        if ctx.approval is not None and ctx.approval.mfr_node_id != manufacturer.node_id:
-            pf.block("SKU_FORBIDDEN", "This product (SKU) does not belong to your firm.",
-                     field="mfr_sku_id", http=status.HTTP_403_FORBIDDEN)
+        if ctx.approval is not None and ctx.approval.mfr_node_id != principal.node_id:
+            pf.block(
+                "SKU_FORBIDDEN",
+                "This product (SKU) does not belong to your firm."
+                if principal.node_id == caller.node_id
+                else "This product (SKU) does not belong to %s." % principal.trade_name,
+                field="mfr_sku_id", http=status.HTTP_403_FORBIDDEN,
+            )
             ctx.approval = None
 
         if ctx.approval is not None:
@@ -444,16 +485,20 @@ class InventoryService:
                 pf.block("UNKNOWN_DRUG",
                          f"Drug {ctx.approval.drug_code} is not in the product master.",
                          http=status.HTTP_404_NOT_FOUND)
+            elif caller.node_type == NodeTypeEnum.CF_AGENT:
+                await self._check_cf_may_hold_drug(caller, ctx.drug.drug_code, pf)
 
         duplicate = await self._db.scalar(
             select(func.count(BatchRegistry.batch_id)).where(
-                BatchRegistry.manufacturer_id == manufacturer.node_id,
+                BatchRegistry.manufacturer_id == principal.node_id,
                 BatchRegistry.batch_no == payload.batch_no,
             )
         )
         if duplicate:
+            owner = ("by your firm." if principal.node_id == caller.node_id
+                     else "for %s." % principal.trade_name)
             pf.block("DUPLICATE_BATCH",
-                     f"Batch number {payload.batch_no} is already registered by your firm.",
+                     f"Batch number {payload.batch_no} is already registered {owner}",
                      field="batch_no", params={"batch_no": payload.batch_no},
                      http=status.HTTP_409_CONFLICT)
 
@@ -474,12 +519,91 @@ class InventoryService:
                     field="mfg_date", params={"date": _fmt_date(payload.mfg_date)})
         return ctx
 
+    async def _resolve_batch_principal(
+        self,
+        caller: NodeRegistry,
+        payload: BatchRegisterRequest,
+        pf: Preflight,
+    ) -> Optional[NodeRegistry]:
+        """Which manufacturer this batch belongs to, and may the caller do it?
+
+        Returns None when the caller may not register this batch at all, in
+        which case `pf` already carries the blocking issue.
+        """
+        if caller.node_type == NodeTypeEnum.MANUFACTURER:
+            if payload.mfr_node_id and payload.mfr_node_id != caller.node_id:
+                pf.block(
+                    "MANUFACTURER_FORBIDDEN",
+                    "A manufacturer can only register its own batches.",
+                    field="mfr_node_id", http=status.HTTP_403_FORBIDDEN,
+                )
+                return None
+            return caller
+
+        if caller.node_type == NodeTypeEnum.CF_AGENT:
+            if not payload.mfr_node_id:
+                pf.block(
+                    "MANUFACTURER_REQUIRED",
+                    "Choose the out-of-state manufacturer this batch came from.",
+                    field="mfr_node_id",
+                )
+                return None
+            from services.external_manufacturer_service import load_acting_manufacturer
+            principal = await pf.capture(
+                load_acting_manufacturer(self._db, caller, payload.mfr_node_id)
+            )
+            if principal is not None and caller.license_validity < date.today():
+                pf.block(
+                    "DISTRIBUTION_LICENSE_EXPIRED",
+                    f"Your distribution licence expired on "
+                    f"{_fmt_date(caller.license_validity)}. Renew it before creating inventory.",
+                    params={"firm": caller.trade_name,
+                            "date": _fmt_date(caller.license_validity)},
+                    http=status.HTTP_403_FORBIDDEN,
+                )
+            # Recording the manufacturer rejects an already-expired licence,
+            # but a principal recorded months ago may have lapsed since. New
+            # production cannot be booked against a lapsed licence.
+            if principal is not None and principal.license_validity < date.today():
+                pf.block(
+                    "PRINCIPAL_LICENSE_EXPIRED",
+                    f"{principal.trade_name}'s manufacturing licence expired on "
+                    f"{_fmt_date(principal.license_validity)}. It cannot be used "
+                    f"for new batches.",
+                    params={"firm": principal.trade_name,
+                            "date": _fmt_date(principal.license_validity)},
+                    http=status.HTTP_403_FORBIDDEN,
+                )
+            return principal
+
+        pf.block(
+            "ROLE_FORBIDDEN",
+            "Only manufacturers and C&F agents can register batches.",
+            http=status.HTTP_403_FORBIDDEN,
+        )
+        return None
+
+    async def _check_cf_may_hold_drug(
+        self, cf_agent: NodeRegistry, drug_code: str, pf: Preflight,
+    ) -> None:
+        """A C&F agent registering inventory ends up holding the stock, so it
+        needs the same drug authorization it would need to receive it."""
+        from services.firm_drug_authorization_service import assert_drug_authorized
+        try:
+            await assert_drug_authorized(self._db, cf_agent, drug_code)
+        except ValueError as exc:
+            from services.official_order_service import has_active_order_for_drug
+            if not await has_active_order_for_drug(self._db, cf_agent.node_id, drug_code):
+                pf.block("DRUG_NOT_AUTHORIZED", str(exc), field="mfr_sku_id",
+                         params={"firm": cf_agent.trade_name},
+                         http=status.HTTP_409_CONFLICT)
+
     async def validate_batch(
-        self, manufacturer: NodeRegistry, payload: BatchRegisterRequest,
+        self, caller: NodeRegistry, payload: BatchRegisterRequest,
     ) -> BatchPreflightResponse:
         """Preview a batch registration: run every rule, write nothing."""
         pf = Preflight(collect=True)
-        ctx = await self._check_batch(manufacturer, payload, pf)
+        ctx = await self._check_batch(caller, payload, pf)
         strength = dosage_form = None
         if ctx.sku is not None:
             # Columns are plain strings but may hold str-enum members; use the raw value.
@@ -488,6 +612,8 @@ class InventoryService:
             strength = f"{value} {unit}"
             dosage_form = getattr(ctx.sku.dosage_form, "value", ctx.sku.dosage_form)
         summary = BatchPreviewSummary(
+            manufacturer_name=ctx.principal.trade_name if ctx.principal else None,
+            manufacturer_state=ctx.principal.state if ctx.principal else None,
             drug_code=ctx.drug.drug_code if ctx.drug else None,
             drug_generic_name=ctx.drug.generic_name if ctx.drug else None,
             drug_schedule=ctx.drug.schedule_class if ctx.drug else None,
@@ -509,7 +635,22 @@ class InventoryService:
         self._discard_pending_writes()
         return response
 
-    async def list_batches(self, manufacturer: NodeRegistry) -> list[BatchResponse]:
+    async def list_batches(self, caller: NodeRegistry) -> list[BatchResponse]:
+        """Batches the caller registered.
+
+        A manufacturer's own production carries its node id in
+        `manufacturer_id`. A C&F agent's on-behalf batches carry the
+        principal's, so matching the caller alone hides every batch it has
+        just booked.
+        """
+        scope = BatchRegistry.manufacturer_id == caller.node_id
+        if caller.node_type == NodeTypeEnum.CF_AGENT:
+            principals = select(NodeRegistry.node_id).where(
+                NodeRegistry.is_external_manufacturer.is_(True),
+                NodeRegistry.created_by_node_id == caller.node_id,
+            )
+            scope = or_(scope, BatchRegistry.manufacturer_id.in_(principals))
+
         result = await self._db.execute(
             select(BatchRegistry, ProductMaster, StockLedger)
             .join(ProductMaster, BatchRegistry.drug_code == ProductMaster.drug_code)
@@ -517,10 +658,11 @@ class InventoryService:
                 StockLedger,
                 and_(
                     StockLedger.batch_id == BatchRegistry.batch_id,
-                    StockLedger.node_id == manufacturer.node_id,
+                    # The holder, which for an on-behalf batch is the C&F.
+                    StockLedger.node_id == caller.node_id,
                 ),
             )
-            .where(BatchRegistry.manufacturer_id == manufacturer.node_id)
+            .where(scope)
             .order_by(BatchRegistry.created_at.desc())
         )
         out: list[BatchResponse] = []
@@ -584,6 +726,8 @@ class InventoryService:
             payment_mode=payload.payment_mode,
             payment_reference=payload.payment_reference,
             payment_proof_s3_key=payload.payment_proof_s3_key,
+            cheque_no=payload.cheque_no,
+            cheque_image_s3_key=payload.cheque_image_s3_key,
             update_qty_released_delta=(+qty if is_manufacturer_origin else 0),
             request=request,
         )
@@ -761,6 +905,9 @@ class InventoryService:
             prescriber_name=payload.prescriber_name,
             prescriber_registration_no=payload.prescriber_registration_no,
             prescription_doc_s3_key=payload.prescription_doc_s3_key,
+            prescription_id=(
+                ctx.prescription.prescription_id if ctx.prescription else None
+            ),
             invoice_no=payload.invoice_no,
             invoice_date=payload.invoice_date,
             logged_by=seller.node_id,
@@ -787,6 +934,13 @@ class InventoryService:
                 "invoice_no": payload.invoice_no,
                 "prescriber_name": payload.prescriber_name,
                 "prescription_document_attached": True,
+                "prescription_id": (
+                    ctx.prescription.prescription_id if ctx.prescription else None
+                ),
+                "prescription_date": (
+                    ctx.prescription.prescription_date.isoformat()
+                    if ctx.prescription and ctx.prescription.prescription_date else None
+                ),
             },
             user_agent=user_agent,
             logged_at=now,
@@ -814,6 +968,20 @@ class InventoryService:
             logger.exception("Unmapped integrity error while recording a dispense")
             raise _bad("SAVE_CONFLICT", _SAVE_CONFLICT_MESSAGE,
                        http=status.HTTP_409_CONFLICT) from exc
+
+        # After the commit: the re-use rule reads this, and a failure to record
+        # it must not unwind a sale that is already on the books. The image is
+        # dropped at the same point — it has been read, and keeping it would
+        # mean holding patient data for no operational purpose.
+        if ctx.prescription is not None:
+            await record_use(
+                ctx.prescription.prescription_id,
+                drug_code=batch.drug_code,
+                node_id=seller.node_id,
+                sale_id=sale_id,
+                when=now,
+            )
+        await forget_document(payload.prescription_doc_s3_key)
 
         drug_map = await self._drug_name_map({batch.drug_code})
         drug = drug_map.get(batch.drug_code)
@@ -935,7 +1103,164 @@ class InventoryService:
                      field="invoice_no",
                      params={"invoice_no": payload.invoice_no, "date": _fmt_date(payload.invoice_date)},
                      http=status.HTTP_409_CONFLICT)
+
+        await self._check_prescription(pf, seller, payload, ctx)
         return ctx
+
+    async def _check_prescription(
+        self,
+        pf: Preflight,
+        seller: NodeRegistry,
+        payload: CustomerSaleRequest,
+        ctx: _DispenseCtx,
+    ) -> None:
+        """Read the attached prescription and apply the dispensing rules to it.
+
+        Reading happens here, on the shared path, so the preview the pharmacist
+        confirms is the same reading the save is checked against: the document
+        is identified by its bytes, so the save reuses the stored reading
+        instead of paying for a second one.
+        """
+        doc_key = payload.prescription_doc_s3_key
+        if not doc_key:
+            # Only reachable from the preview, where the document is optional.
+            pf.warn("RX_NOT_ATTACHED",
+                    "Attach the prescription to have it checked before you dispense.",
+                    field="prescription_doc_s3_key")
+            return
+
+        drug = await self._db.get(ProductMaster, ctx.batch.drug_code) if ctx.batch else None
+        rule = await prescription_rules.load_validity_rule(
+            self._db, drug.schedule_class if drug else None,
+        )
+        ctx.validity = rule
+
+        resolved = await resolve_prescription(
+            self._db,
+            s3_key=doc_key,
+            node_id=seller.node_id,
+            manual_date=payload.prescription_date,
+        )
+
+        if resolved.prescription is None:
+            # The upload could not be opened, which is not the same as the
+            # model failing to read it. The date rules still apply to whatever
+            # the pharmacist typed, so they run against an unsaved stand-in.
+            pf.warn("RX_NOT_READ",
+                    "The attached prescription could not be opened for checking. "
+                    "Enter the date written on it and check it by hand.",
+                    field="prescription_doc_s3_key")
+            prescription_rules.evaluate(
+                pf,
+                Prescription(
+                    prescription_id="",
+                    sha256="",
+                    analysis_status=PrescriptionAnalysisStatusEnum.SKIPPED,
+                    prescription_date=payload.prescription_date,
+                    date_source=(
+                        PrescriptionDateSourceEnum.MANUAL
+                        if payload.prescription_date else None
+                    ),
+                    use_count=0,
+                    first_seen_by_node_id=seller.node_id,
+                ),
+                rule=rule,
+            )
+            return
+
+        prescription = resolved.prescription
+        ctx.prescription = prescription
+        ctx.reading = resolved.reading
+
+        # Layer 1: another prescription whose patient, date, drugs and doctor
+        # agree on three of the four. One stored digest matching is what that
+        # means, so this stays an indexed lookup.
+        matched = await prescription_rules.find_matching_prescriptions(
+            self._db,
+            digests=resolved.digests,
+            exclude_prescription_id=prescription.prescription_id,
+        )
+        # Scoped to the drug being dispensed: the same prescription used again
+        # for a different molecule is ordinary practice.
+        prior_uses = await prescription_rules.find_prior_uses(
+            self._db,
+            prescription_id=prescription.prescription_id,
+            matched_ids=matched,
+            drug_code=ctx.batch.drug_code if ctx.batch else "",
+            rule=rule,
+        )
+        ctx.matched_prescriptions = len(matched)
+
+        # Layer 2: the stamp blocks on its own; this only says whether it is
+        # the only prescription carrying it.
+        stamp_shared_with = await prescription_rules.count_sharing_stamp(
+            self._db,
+            stamp_digest=prescription.stamp_digest,
+            exclude_prescription_id=prescription.prescription_id,
+        ) if prescription.dispensed_stamp_detected else 0
+
+        prescription_rules.evaluate(
+            pf, prescription,
+            rule=rule,
+            prior_uses=prior_uses,
+            drug_name=drug.generic_name if drug else None,
+            read_drug_names=[
+                entry.get("name", "")
+                for entry in (resolved.reading.drugs if resolved.reading else None) or []
+                if entry.get("name")
+            ],
+            stamp_shared_with=stamp_shared_with,
+        )
+
+    @staticmethod
+    def _prescription_snapshot(
+        prescription: Prescription,
+        rule: prescription_rules.ValidityRule,
+        reading,
+        matched_prescriptions: int,
+    ) -> PrescriptionSnapshot:
+        """What to show the pharmacist about the prescription in front of them.
+
+        The names and the drug list come from `reading` - this request's
+        reading of the image - not from the stored row, which holds none of
+        them. They are shown so the paper can be checked against what the
+        system understood, and are gone when the response is sent.
+        """
+        drugs = [
+            " ".join(filter(None, [
+                str(entry.get("name", "")),
+                str(entry.get("strength", "")),
+                str(entry.get("quantity", "")),
+            ])).strip()
+            for entry in ((reading.drugs if reading else None) or [])
+            if isinstance(entry, dict) and entry.get("name")
+        ]
+        return PrescriptionSnapshot(
+            prescription_id=prescription.prescription_id,
+            analysis_status=prescription.analysis_status,
+            is_prescription=prescription.is_prescription,
+            reading_available=reading is not None,
+            patient_name=reading.patient_name if reading else None,
+            prescriber_name=reading.prescriber_name if reading else None,
+            clinic=reading.clinic if reading else None,
+            prescription_date=prescription.prescription_date,
+            date_source=prescription.date_source,
+            drugs=drugs,
+            legibility=prescription.legibility,
+            confidence=(
+                float(prescription.confidence)
+                if prescription.confidence is not None else None
+            ),
+            dispensed_stamp_detected=prescription.dispensed_stamp_detected,
+            valid_days=rule.valid_days,
+            valid_until=(
+                prescription.prescription_date + timedelta(days=rule.valid_days)
+                if prescription.prescription_date else None
+            ),
+            use_count=prescription.use_count or 0,
+            last_used_at=prescription.last_used_at,
+            matching_prescriptions=matched_prescriptions,
+        )
 
     async def validate_dispense(
         self, seller: NodeRegistry, payload: CustomerSaleRequest,
@@ -951,6 +1276,13 @@ class InventoryService:
             qty_in_hand_after=(
                 ctx.qty_in_hand - payload.units_dispensed
                 if ctx.qty_in_hand is not None else None
+            ),
+            prescription=(
+                self._prescription_snapshot(
+                    ctx.prescription, ctx.validity, ctx.reading,
+                    ctx.matched_prescriptions,
+                )
+                if ctx.prescription and ctx.validity else None
             ),
         )
         response = DispensePreflightResponse(
@@ -1011,6 +1343,8 @@ class InventoryService:
             payment_mode=payload.payment_mode,
             payment_reference=payload.payment_reference,
             payment_proof_s3_key=payload.payment_proof_s3_key,
+            cheque_no=payload.cheque_no,
+            cheque_image_s3_key=payload.cheque_image_s3_key,
             update_qty_released_delta=0,  # finalised on CONFIRMED (see ack)
             request=request,
         )
@@ -1130,7 +1464,8 @@ class InventoryService:
         limit: int = 50,
         offset: int = 0,
     ) -> list[TransactionResponse]:
-        is_inspector_or_admin = node.node_type in (NodeTypeEnum.INSPECTOR, NodeTypeEnum.ADMIN)
+        is_admin = node.node_type == NodeTypeEnum.ADMIN
+        is_inspector = node.node_type == NodeTypeEnum.INSPECTOR
 
         stmt = (
             select(TransactionLog)
@@ -1145,7 +1480,22 @@ class InventoryService:
             .offset(offset)
         )
 
-        if not is_inspector_or_admin:
+        if is_inspector:
+            # An inspector sees movements with either end in a district they
+            # are assigned to; an empty assignment sees nothing.
+            from services.inspector_districts import get_inspector_district_ids
+            covered = await get_inspector_district_ids(self._db, node.node_id) or {""}
+            FromNode = aliased(NodeRegistry)
+            ToNode = aliased(NodeRegistry)
+            stmt = (
+                stmt.join(FromNode, FromNode.node_id == TransactionLog.from_node_id)
+                .join(ToNode, ToNode.node_id == TransactionLog.to_node_id)
+                .where(or_(
+                    FromNode.district_id.in_(covered),
+                    ToNode.district_id.in_(covered),
+                ))
+            )
+        elif not is_admin:
             stmt = stmt.where(or_(
                 TransactionLog.from_node_id == node.node_id,
                 TransactionLog.to_node_id == node.node_id,
@@ -1180,9 +1530,12 @@ class InventoryService:
         - Inspectors / admins may pass target_node_id to view another firm.
         """
         is_priv = node.node_type in (NodeTypeEnum.INSPECTOR, NodeTypeEnum.ADMIN)
-        if target_node_id and target_node_id != node.node_id and not is_priv:
-            raise _bad("ROLE_FORBIDDEN", "Cannot view another firm's ledger",
-                       http=status.HTTP_403_FORBIDDEN)
+        if target_node_id and target_node_id != node.node_id:
+            if not is_priv:
+                raise _bad("ROLE_FORBIDDEN", "Cannot view another firm's ledger",
+                           http=status.HTTP_403_FORBIDDEN)
+            if node.node_type == NodeTypeEnum.INSPECTOR:
+                await self._assert_firm_in_inspector_scope(node, target_node_id)
 
         view_node_id = target_node_id or node.node_id
 
@@ -1374,9 +1727,11 @@ class InventoryService:
         original_txn_id: Optional[str],
         invoice_doc_s3_key: Optional[str],
         eway_bill_s3_key: Optional[str],
-        payment_mode: str,
+        payment_mode: PaymentModeEnum | str,
         payment_reference: str,
         payment_proof_s3_key: str,
+        cheque_no: Optional[str],
+        cheque_image_s3_key: Optional[str],
         update_qty_released_delta: int,
         request: Request,
     ) -> TransactionResponse:
@@ -1434,9 +1789,11 @@ class InventoryService:
             logistics_phone=logistics_phone,
             invoice_doc_s3_key=invoice_doc_s3_key,
             eway_bill_s3_key=eway_bill_s3_key,
-            payment_mode=payment_mode,
+            payment_mode=getattr(payment_mode, "value", payment_mode),
             payment_reference=payment_reference,
             payment_proof_s3_key=payment_proof_s3_key,
+            cheque_no=cheque_no,
+            cheque_image_s3_key=cheque_image_s3_key,
             txn_type=txn_type,
             status=TxnStatusEnum.INITIATED,
             original_txn_id=original_txn_id,
@@ -1844,6 +2201,22 @@ class InventoryService:
                        http=status.HTTP_404_NOT_FOUND)
         return node
 
+    async def _assert_firm_in_inspector_scope(
+        self, inspector: NodeRegistry, target_node_id: str,
+    ) -> None:
+        """An inspector may only inspect firms in a district they are assigned to."""
+        from services.inspector_districts import get_inspector_district_ids
+        covered = await get_inspector_district_ids(self._db, inspector.node_id)
+        district_id = await self._db.scalar(
+            select(NodeRegistry.district_id).where(NodeRegistry.node_id == target_node_id)
+        )
+        if district_id is None or district_id not in covered:
+            raise _bad(
+                "OUT_OF_DISTRICT",
+                "This firm is not in a district you are assigned to.",
+                http=status.HTTP_403_FORBIDDEN,
+            )
+
     # ── Preflight helpers ───────────────────────────────────────────────
 
     def _discard_pending_writes(self) -> None:
@@ -2119,6 +2492,8 @@ class InventoryService:
             payment_mode=txn.payment_mode,
             payment_reference=txn.payment_reference,
             payment_proof_s3_key=txn.payment_proof_s3_key,
+            cheque_no=txn.cheque_no,
+            cheque_image_s3_key=txn.cheque_image_s3_key,
             original_txn_id=txn.original_txn_id,
             reason_note=txn.reason_note,
             logged_by=txn.logged_by,

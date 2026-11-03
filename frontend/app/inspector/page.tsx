@@ -9,18 +9,20 @@ import {
   FlaskConical,
   Trash2,
   ArrowRight,
+  MapPin,
 } from "lucide-react"
 import { apiGet } from "@/lib/api"
 import { ExpiryStockSection } from "@/components/ExpiryStockSection"
 import { useAuthStore } from "@/store/auth"
 import type {
   AdminNodeListResponse,
+  InspectorDistrictsResponse,
   LicenseRenewalListResponse,
   MoleculeApprovalListResponse,
 } from "@/types"
 import { useTranslations } from "next-intl"
 
-type DestructionListResponse = { items: Array<{ destruction_id: string; status: string }> }
+type DestructionList = Array<{ destruction_id: string; status: string }>
 
 function StatCard({
   href, icon: Icon, label, count, tone,
@@ -77,22 +79,33 @@ export default function InspectorDashboardPage() {
     refetchInterval: 60_000,
   })
 
-  // Destruction requests waiting on phase-1 or phase-2 review
-  const { data: destPhase1 } = useQuery<DestructionListResponse>({
+  // Destruction requests waiting on review: phase 1 is PENDING (the intent),
+  // phase 2 is DOC_PENDING (the certificate uploaded after destruction).
+  const { data: destPhase1 } = useQuery<DestructionList>({
     queryKey: ["inspector", "dash", "destruction-p1"],
-    queryFn: () => apiGet("/v1/inspector/destruction-requests?status=PENDING_PHASE1"),
+    queryFn: () => apiGet("/v1/inspector/destruction-requests?status=PENDING"),
     refetchInterval: 60_000,
   })
-  const { data: destPhase2 } = useQuery<DestructionListResponse>({
+  const { data: destPhase2 } = useQuery<DestructionList>({
     queryKey: ["inspector", "dash", "destruction-p2"],
-    queryFn: () => apiGet("/v1/inspector/destruction-requests?status=PENDING_PHASE2"),
+    queryFn: () => apiGet("/v1/inspector/destruction-requests?status=DOC_PENDING"),
     refetchInterval: 60_000,
   })
+
+  // Districts this inspector is assigned to (the join table, not just the
+  // primary district kept on their own node row).
+  const { data: myDistricts } = useQuery<InspectorDistrictsResponse>({
+    queryKey: ["inspector", "me", "districts"],
+    queryFn: () => apiGet("/v1/inspector/me/districts"),
+    staleTime: 5 * 60_000,
+  })
+  const districts = myDistricts?.districts ?? []
+  const districtNames = districts.map((d) => d.name)
 
   const firmCount = pendingFirms?.items.length ?? 0
   const renewalCount = renewals?.items.length ?? 0
   const approvalCount = approvals?.items.length ?? 0
-  const destCount = (destPhase1?.items.length ?? 0) + (destPhase2?.items.length ?? 0)
+  const destCount = (destPhase1?.length ?? 0) + (destPhase2?.length ?? 0)
 
   return (
     <div className="p-6 max-w-6xl mx-auto space-y-6">
@@ -103,7 +116,11 @@ export default function InspectorDashboardPage() {
         <div>
           <h1 className="text-xl font-semibold text-gray-900">{t("title")}</h1>
           <p className="text-sm text-gray-500">
-            <span className="font-medium text-gray-700">{t("district", { district: profile?.district ?? "-" })}</span>
+            <span className="font-medium text-gray-700">
+              {t("district", {
+                district: districtNames.length ? districtNames.join(", ") : profile?.district ?? "-",
+              })}
+            </span>
             {" / "}{t("scope")}
           </p>
         </div>
@@ -139,6 +156,31 @@ export default function InspectorDashboardPage() {
           tone="rose"
         />
       </div>
+
+      <section className="rounded-xl border border-gray-200 bg-white p-5">
+        <h2 className="flex items-center gap-1.5 text-sm font-semibold text-gray-700 uppercase tracking-wide mb-3">
+          <MapPin className="h-4 w-4" /> {t("myDistricts")}
+        </h2>
+        {districts.length === 0 ? (
+          <p className="text-sm text-gray-500">{t("myDistrictsNone")}</p>
+        ) : (
+          <div className="flex flex-wrap gap-2">
+            {districts.map((d) => (
+              <span
+                key={d.district_id}
+                className={`rounded-full border px-2.5 py-1 text-xs ${
+                  d.is_primary
+                    ? "border-emerald-300 bg-emerald-50 text-emerald-800 font-medium"
+                    : "border-gray-200 bg-gray-50 text-gray-700"
+                }`}
+              >
+                {d.name}
+                {d.is_primary && <span className="ml-1 text-[10px] uppercase">· {t("primaryDistrict")}</span>}
+              </span>
+            ))}
+          </div>
+        )}
+      </section>
 
       <ExpiryStockSection scope="inspector" />
 

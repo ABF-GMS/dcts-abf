@@ -144,8 +144,8 @@ def _return_payload(**overrides) -> ReturnInitiateRequest:
         "vehicle_no": "PB10CD1234",
         "logistics_partner": "Return Logistics",
         "logistics_phone": "9810000001",
-        "payment_mode": "BANK_TRANSFER",
-        "payment_reference": "BANK-TEST-001",
+        "payment_mode": "NEFT",
+        "payment_reference": "NEFT-TEST-001",
         "payment_proof_s3_key": "s3://demo-dcts/payments/proof.pdf",
     }
     defaults.update(overrides)

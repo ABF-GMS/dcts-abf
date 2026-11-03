@@ -62,6 +62,31 @@ resource "aws_s3_bucket_lifecycle_configuration" "documents" {
       storage_class   = "STANDARD_IA"
     }
   }
+
+  # Prescriptions are read when the sale is recorded and deleted immediately
+  # afterwards. This is the backstop for the ones that deletion misses: a
+  # preview the pharmacist abandoned, or a crash between reading and deleting.
+  # Nothing here should still exist a day later.
+  rule {
+    id     = "expire-prescription-images"
+    status = "Enabled"
+
+    filter {
+      prefix = "documents/prescription/"
+    }
+
+    expiration {
+      days = 1
+    }
+
+    noncurrent_version_expiration {
+      noncurrent_days = 1
+    }
+
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 1
+    }
+  }
 }
 
 # Origin Access Control — CloudFront authenticates to S3 with this

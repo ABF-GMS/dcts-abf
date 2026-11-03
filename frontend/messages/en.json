@@ -211,7 +211,11 @@
     "responsibilityFirms": "Verify new firm registrations (drug licence, GST, premise photos) in your district.",
     "responsibilityRenewals": "Approve or reject licence-renewal requests submitted before expiry.",
     "responsibilityMolecules": "Review manufacturer molecule approvals, check the regulatory document, and approve eligible SKU variants.",
-    "responsibilityDestruction": "Sign off on two-phase destruction requests (intent and post-destruction confirmation)."
+    "responsibilityDestruction": "Sign off on two-phase destruction requests (intent and post-destruction confirmation).",
+    "myDistricts": "My districts",
+    "myDistrictsNone": "No districts assigned yet. Ask an administrator to assign one.",
+    "primaryDistrict": "Primary",
+    "districtsCovered": "{count} districts"
   },
   "firmDashboard": {
     "recentTransactions": "Recent transactions",
@@ -459,7 +463,7 @@
     "startTypingDestination": "Start typing {destination} name",
     "noDestinationMatches": "No {destination} matches â€œ{query}â€",
     "returningUnits": "returning {count} units",
-    "manufacturer": "manufacturer",
+    "manufacturer": "Manufacturer",
     "supplier": "supplier",
     "packQuantity": "{packs} packs ({units} units)",
     "vehicleValue": "Vehicle {number}",
@@ -567,8 +571,93 @@
       "dispenseNotice": "This dispensing is final. The stock leaves the tracked chain and cannot be reversed.",
       "noEwayBill": "No e-way bill attached. It is required for shipments worth ₹50,000 or more.",
       "partialPack": "{units} units is not a whole number of packs (pack size {size}).",
-      "notFound": "Not found"
-    }
+      "notFound": "Not found",
+      "chequeNumber": "Cheque number",
+      "chequeImage": "Cheque photo",
+      "paymentLegend": "Payment modes",
+      "manufacturer": "Manufacturer",
+      "prescriptionReading": "Prescription reading",
+      "prescriptionDate": "Prescription date",
+      "validUntil": "Valid until",
+      "drugsOnPrescription": "Drugs written",
+      "alreadyDispensedStamp": "Dispensed stamp",
+      "stampFound": "Found — already dispensed",
+      "stampNotFound": "Not found",
+      "timesDispensed": "Dispensed before",
+      "timesDispensedValue": "{count, plural, =1 {1 time} other {# times}} · last on {date}",
+      "firstUse": "Not dispensed against before",
+      "readingQuality": "Reading",
+      "readingQualityValue": "{legibility} · {confidence}% confidence",
+      "notRead": "Could not be read",
+      "dateSource": {
+        "OCR": "read from the prescription",
+        "OCR_OVERRIDDEN": "corrected by hand",
+        "MANUAL": "entered by hand"
+      },
+      "analysisStatus": {
+        "OK": "Read",
+        "FAILED": "Could not be read automatically",
+        "TIMED_OUT": "Reading took too long",
+        "SKIPPED": "Not read"
+      },
+      "legibility": {
+        "good": "Clear",
+        "fair": "Readable",
+        "poor": "Hard to read"
+      },
+      "clinic": "Clinic or hospital",
+      "matchingPrescriptions": "Matching records",
+      "matchingPrescriptionsValue": "{count} other prescription(s) with the same details",
+      "noMatchingPrescriptions": "None on record",
+      "onRecord": "Already on record",
+      "detailsNotKept": "Read when it was first presented. The patient's details are not kept."
+    },
+    "paymentModes": {
+      "UPI": "UPI",
+      "RTGS": "RTGS",
+      "NEFT": "NEFT",
+      "CHEQUE": "Cheque",
+      "BANK_TRANSFER": "Bank transfer",
+      "CARD": "Card",
+      "CASH": "Cash",
+      "OTHER": "Other"
+    },
+    "chequeNumber": "Cheque number *",
+    "chequePhoto": "Photo of the cheque *",
+    "chequeNumberPlaceholder": "Number printed on the cheque",
+    "chequeRequired": "Cheque number and a photo of the cheque are required",
+    "manufacturers": "Manufacturers",
+    "createInventory": "Create inventory",
+    "externalManufacturersTitle": "Out-of-state manufacturers",
+    "externalManufacturersDescription": "Record the manufacturers outside Punjab you receive stock from. Punjab's tracked chain starts here, with you.",
+    "noExternalManufacturers": "No manufacturers recorded yet. Add the first one to start creating inventory.",
+    "addManufacturer": "Add manufacturer",
+    "manufacturerAdded": "Manufacturer recorded",
+    "newExternalManufacturer": "Record an out-of-state manufacturer",
+    "mfrTradeName": "Trade name",
+    "mfrLegalName": "Legal name",
+    "mfrLicenseNo": "Manufacturing licence number",
+    "mfrLicenseAuthority": "Issuing authority",
+    "mfrLicenseValidity": "Licence valid until",
+    "mfrAddress": "Address",
+    "mfrDistrict": "District",
+    "mfrState": "State",
+    "mfrStatePlaceholder": "Select a state outside Punjab",
+    "mfrPincode": "Pincode",
+    "mfrGstinOptional": "GSTIN (optional)",
+    "selectManufacturer": "Select the manufacturer",
+    "manufacturerRequired": "Choose the manufacturer this batch came from",
+    "forManufacturer": "For {manufacturer}",
+    "licenceValidUntil": "Licence valid until {date}",
+    "cfBatchNotice": "The stock is added to your own inventory. The batch stays recorded against the manufacturer.",
+    "noMoleculeApprovalForMfr": "No active product for this manufacturer yet. Submit a molecule approval for it first.",
+    "mfrContactName": "Contact person",
+    "mfrContactPhone": "Contact phone",
+    "mfrContactEmail": "Contact email",
+    "recordedBatches": "Batches you have recorded",
+    "mfrPhonePlaceholder": "Manufacturer contact number",
+    "prescriptionDate": "Prescription date",
+    "prescriptionDateHint": "Leave this blank unless the date could not be read off the prescription, or what was read needs correcting."
   },
   "molecules": {
     "title": "My molecule approvals",
@@ -618,7 +707,7 @@
     "resubmitted": "Re-submitted for review",
     "reuploadApproval": "Re-upload approval",
     "newDocumentExpiryRequired": "New document expiry *",
-      "pickDocumentExpiry": "Select the document expiry date.",
+    "pickDocumentExpiry": "Select the document expiry date.",
     "freshApprovalDocument": "Fresh approval certificate / drug document",
     "resubmit": "Resubmit"
   },
@@ -779,7 +868,10 @@
     "verificationPending": "Pending",
     "verificationVerified": "Verified",
     "verificationMismatch": "Mismatch",
-    "verificationFailed": "Failed"
+    "verificationInactive": "Cancelled or suspended",
+    "verificationNotFound": "Not found on the GST portal",
+    "verificationUnavailable": "Could not be checked",
+    "verificationUnknown": "Unknown"
   },
   "nodesPage": {
     "deleteFirm": "Delete firm",
@@ -1110,7 +1202,12 @@
     "reassign": "Reassign inspector",
     "currently": "{name} - currently {district}",
     "newDistrict": "New district",
-    "saving": "Saving..."
+    "saving": "Saving...",
+    "editProfile": "Edit details",
+    "editProfileTitle": "Edit inspector details",
+    "savedMessage": "Inspector details updated",
+    "officerName": "Officer's full name",
+    "contactPhone": "Contact phone"
   },
   "adminRegister": {
     "copied": "Copied",
@@ -1633,7 +1730,9 @@
     "previous": "Previous",
     "next": "Next",
     "batchValue": "Batch {batch}",
-    "transport": "Transport"
+    "transport": "Transport",
+    "payment": "Payment",
+    "paymentLegend": "Payment modes"
   },
   "apiErrors": {
     "AUTH_FAILED": "Sign in failed. Check your email and password.",
@@ -1687,6 +1786,23 @@
       "wholeNumber": "{field} must be a whole number.",
       "invalidDate": "{field} must be a valid date.",
       "invalidChoice": "{field} has an invalid value."
-    }
+    },
+    "RX_NOT_A_PRESCRIPTION": "The attached document does not look like a prescription. Attach the prescription itself, not a bill or a discharge summary.",
+    "RX_ALREADY_DISPENSED": "This prescription is marked as already dispensed. It cannot be used again.",
+    "RX_DATE_REQUIRED": "The prescription date could not be read. Enter the date written on the prescription to continue.",
+    "RX_DATE_IN_FUTURE": "The prescription is dated {date}, which is in the future. Check the date written on the prescription.",
+    "RX_EXPIRED": "The prescription is dated {date}, {age_days} days ago, and is valid for {valid_days} days. Ask the patient for a current prescription.",
+    "RX_REUSED_TOO_SOON": "{drug} was already dispensed against this prescription on {date}. It cannot be dispensed again for another {wait_days} day(s).",
+    "RX_ANALYSIS_UNAVAILABLE": "The prescription could not be read automatically. Check the date and that it has not already been dispensed before you continue.",
+    "RX_NEAR_EXPIRY": "The prescription is dated {date} and stops being valid in {days_left} day(s).",
+    "RX_DATE_OVERRIDDEN": "The prescription date was corrected by hand to {date}. The original reading is kept on record.",
+    "RX_REUSED": "{drug} was dispensed against this prescription on {date}.",
+    "RX_POOR_LEGIBILITY": "The prescription image is hard to read. Check the details against the paper in front of you.",
+    "RX_LOW_CONFIDENCE": "Some details were read with low confidence. Confirm the date and the drug before you dispense.",
+    "RX_DRUG_NOT_LISTED": "{drug} was not found among the drugs read off this prescription. Check that the prescription covers it.",
+    "RX_NOT_ATTACHED": "Attach the prescription to have it checked before you dispense.",
+    "RX_NOT_READ": "The attached prescription could not be opened for checking. Enter the date written on it and check it by hand.",
+    "RX_DUPLICATE_PRESCRIPTION": "A prescription with the same details was already used to dispense {drug} on {date}. It cannot be used again for another {wait_days} day(s).",
+    "RX_STAMP_NOT_UNIQUE": "The same dispensing stamp appears on {count} other prescription(s) on record."
   }
 }

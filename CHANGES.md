@@ -1,5 +1,250 @@
 # DCTS — Development Session Changes
 
+## 2026-10-29 — Phase I point 3: prescription management
+
+Implements Summary of Changes (21 Oct 2026) Phase I point 3: a prescription
+cannot be dispensed against twice, expires after 30 days, and cannot be re-used
+too soon. The prescription is read with Gemini on Vertex AI when the sale is
+previewed, every rule is applied before it is saved, and **nothing about the
+patient is kept** — not the name, not the drugs, not the image.
+
+### How a repeat is recognised
+
+Two independent layers, neither of which looks at the photograph:
+
+1. **What the page says.** Four fields are read — patient, date, drugs, doctor
+   — and three of the four agreeing is a match. Rather than scoring every
+   prescription in the window, all four three-field combinations are stored as
+   digests, so "three of four agree" is one indexed equality lookup.
+2. **What is on the page.** A DISPENSED stamp says another pharmacy filled it,
+   whatever the digests say. Its (pharmacy, date) digest identifies which
+   dispensing; many prescriptions sharing one is a pad stamped in bulk, which
+   is reported to an inspector rather than blocked.
+
+Measured on the project's sample prescriptions, each read three times — as
+supplied, turned sideways, and re-photographed (tilted, re-cropped, brightened,
+re-encoded):
+
+| | re-photographed pages caught |
+|---|---|
+| Layer 1 alone | 3 of 8 |
+| Layer 2 alone | 3 of 8 |
+| Both | **6 of 8** |
+
+The two layers caught different pages. An exact re-upload is caught by the file
+hash, so the realistic re-photograph is the hard case measured above. The two
+escapes were both the date: one page where two readings disagreed on it, one
+washed-out printout where nothing read at all.
+
+**What was tried and rejected**, since the numbers are the argument:
+
+- *All four fields in one hash*: matched **0 of 16** re-presentations. One
+  differing field changes the hash, and the drug list agreed on only 1 of 16
+  re-readings. Loosening the drug stem from five letters to three changed
+  nothing — the failures are whole items appearing and disappearing, not
+  spelling drift.
+- *Two of four agreeing*: 12 of 16, and zero false positives on this sample —
+  but only because these eight prescriptions carry different dates. Two
+  patients seen by one doctor on one day already share two fields, so a busy
+  clinic would generate false blocks by the dozen.
+- *Perceptual image hashing*: it misses the case it exists for. A
+  re-photographed page moved 21 to 34 bits on 6 of 12 samples, further apart
+  than two unrelated documents sit. Turning the page a quarter turn moved it 33
+  bits. Removed along with the stored images.
+- *Gemini 3.5 Flash*: identical extraction rates on both sample sets, and it
+  misread the **year** on both prescriptions where the two models disagreed.
+  Stayed on 2.5 Flash; `GEMINI_MODEL` still selects it.
+
+### Judged per drug, not per prescription
+
+`prescription_use` records a dispense per `drug_code`, taken from the batch
+rather than from the image — the transcribed drug list agreed on 1 of 16
+readings, a drug code is exact. Only a repeat of the same molecule inside the
+re-use window is a duplicate, so a prescription listing several drugs can
+legitimately be filled at more than one pharmacy, and a second prescription
+written the same day for something else is not refused.
+
+### Nothing identifying is stored
+
+- The `prescription` row holds digests, dates, how well it read, and the usage
+  counters. No patient name, no doctor name, no drug list, no model response.
+- Digests are **HMAC**, keyed by `PRESCRIPTION_HASH_PEPPER`: a patient name, a
+  date or a clinic name is small enough to enumerate, so an unkeyed digest
+  would be reversible by anyone who obtained the table. It cannot be rotated
+  afterwards, because the plaintext it was built from is gone.
+- The image is deleted once read. The bucket is versioned, so every version of
+  the key goes, not merely the current one — an ordinary delete would leave it
+  retrievable behind a delete marker. A lifecycle rule expiring
+  `documents/prescription/` after a day is the backstop for an abandoned
+  preview or a crash between reading and deleting.
+- A firm's prescriptions are no longer served by `/v1/firms/documents/view`.
+- The preview still shows the pharmacist the patient, doctor, clinic and drugs
+  so they can check the paper against what the system understood. Those values
+  live for the length of that one request.
+
+### Still open
+
+- **Schedule X retention.** Schedule X prescriptions may have to be retained for
+  two years, unlike H and H1. Deleting the scan would breach that, so retention
+  needs to be settled per schedule before this reaches production.
+- `customer_sale.customer_name` and the encrypted Aadhaar are untouched, pending
+  the same question about the Schedule H1 register.
+- There is no override for a false block. Two prescriptions written for one
+  patient, by one doctor, on one day, for the same drug would be refused.
+- Layer 2 depends on pharmacies actually stamping. The lever that would make
+  duplicates detectable by design is DCTS marking the paper itself at dispense
+  time.
+
+### Notes
+
+- A dispense now needs a prescription date. Where it cannot be read, the form
+  asks for it; `date_source` records whether a human or the reading supplied it.
+- 197 tests. The model and S3 are stubbed, and the stub counts its calls — not
+  reading one document twice is the design, not an optimisation. Boundaries are
+  tested on both sides: 30 days passes and 31 does not; a re-use on day 15 is
+  allowed and day 14 is not.
+
+## 2026-10-27 — Phase I: inspector module, C&F inventory, payment & cheque
+
+Implements Summary of Changes (21 Oct 2026) Phase I points 1, 2 and 4. Point 1's
+"roles and responsibilities of administrators" is excluded (awaiting reply), so
+no inspector hierarchy was introduced.
+
+### Point 4 — Transaction & payment management
+
+- **Payment mode is now validated.** New `PaymentModeEnum` (UPI, RTGS, NEFT,
+  CHEQUE) replaces an unvalidated `String(30)`. Retired values
+  (BANK_TRANSFER / CARD / CASH / OTHER) still read back on historical rows —
+  `transaction_log` is append-only — but are no longer offered or accepted.
+- **Cheque capture.** `transaction_log.cheque_no` + `cheque_image_s3_key`, with
+  `chk_txn_cheque_details` keeping both empty for every other mode. The reverse
+  rule (a cheque must carry both) lives in `PaymentDetailsMixin`, because old
+  rows can't be backfilled. Preview requests relax only the photo, which is
+  uploaded on confirm. New `cheque_image` document type.
+- **Dedicated payment section.** The admin transaction detail page splits
+  Payment from Documents and every document is now a working **View** link
+  (invoice, e-way bill, payment proof, cheque photo) instead of the text
+  "Attached". Payment mode / reference / cheque number added to the admin and
+  inspector transaction list payloads — inspectors previously saw no payment
+  data at all. `/v1/firms/documents/view` now also whitelists a firm's own
+  invoice and e-way bill (it only allowed the payment proof, so a firm got 403
+  on its own invoice).
+- **Legend.** The admin transactions table gains a Payment column plus a
+  payment-mode legend beneath it, and the detail page lists the modes. Mode
+  labels moved out of hardcoded English into `en.json` / `pa.json`.
+
+### Point 1 — Inspector module
+
+District bonding is now actually enforced. Previously:
+
+- `inspector_service.list_firms` / `_assert_in_scope` read the inspector's
+  single primary district column, so a multi-district inspector could only see
+  and act on one district. Both now read the `inspector_district` join table,
+  like every other gate.
+- `GET /v1/inventory/transactions` returned **every** transaction in the state
+  to any inspector; `GET /v1/inventory/stock?target_node_id=` read **any**
+  firm's ledger. Both are district-scoped now (admins unchanged).
+- `GET /v1/inspector/documents/view` signed a CloudFront URL for **any** S3
+  key. New `services/inspector_documents.py` resolves the owning firm and
+  refuses documents outside the inspector's districts (and unknown keys).
+- Inspectors could create, rename, deactivate and **delete districts** — the
+  master that defines their own scope — and mutate the state-wide product
+  master. Both are admin-only now.
+
+Added: `PATCH /v1/admin/inspectors/{id}` (name / phone, the only inspector
+field with no edit path) with an Edit details modal; `GET
+/v1/inspector/me/districts` so an inspector can finally see their own covered
+set, shown in the sidebar and a My districts card; `InspectorDistrictBrief`
+gains `is_primary`; `proxy.ts` sends inspectors to `/inspector` instead of
+bouncing them via `/admin`.
+
+### Point 2 — Production verification & MFCR tracking
+
+Punjab's tracked chain now starts at its C&F agents.
+
+- **Out-of-state manufacturers** are recorded by a C&F agent as ordinary
+  `node_registry` rows flagged `is_external_manufacturer`, with no Cognito
+  account (they can never sign in), a non-Punjab state, and
+  `created_by_node_id` = the recording C&F. Modelling them as real nodes means
+  batches, molecule approvals, SKUs, reports and batch genealogy all work
+  unchanged. `chk_node_external_manufacturer` enforces the three invariants.
+  Their district is created on demand in `geography_district` (which already
+  carries a `state` column for exactly this) and marked inactive so it stays
+  out of the Punjab dropdowns.
+- **Molecule approvals on behalf.** A C&F may create, re-upload, withdraw and
+  add SKUs for a manufacturer it recorded, via an `mfr_node_id` on the existing
+  `/v1/firms/me/molecule-approvals*` endpoints. The services needed no change —
+  they key off the acting manufacturer node. Review routing and inspector scope
+  follow the **recording C&F's** district, not the manufacturer's out-of-state
+  one, so the local inspector reviews it instead of it falling to admins.
+- **Batch registration on behalf.** `register_batch` now separates the
+  *principal* (the manufacturer the batch belongs to, and the batch-number
+  namespace) from the *holder* (whose ledger is credited). A C&F must name a
+  manufacturer it recorded, hold a valid licence, and be authorized for the
+  drug — the same bar as receiving a shipment of it. `qty_released` stays 0 for
+  these batches, as it does for an ordinary one: the goods never sat with the
+  manufacturer inside DCTS, and `qty_released + qty_destroyed <= qty_produced`
+  means a full release would leave nothing destroyable. (That invariant is
+  declared on the model as `chk_batch_qty` but is **not** in the schema — the
+  initial migration created `batch_registry` by hand and left it out. Logged
+  separately; it predates this work.) The audit row names both the acting C&F
+  and the principal.
+- **Frontend.** C&F inventory gains **Manufacturers** (record + list) and
+  **Batches** tabs; the batch form grows a manufacturer picker that filters the
+  SKU list; Molecule approvals is now in the C&F nav with a manufacturer
+  selector driving every call.
+
+### Verification
+
+74 backend tests pass (`test_payment_cheque.py` 9, `test_inspector_scope.py` 9,
+`test_cf_inventory.py` 15, plus the existing suites) against an isolated
+`dcts_test` database. `tsc`, ESLint and `i18n:check` clean. Three migrations:
+`y3z4a5b6c7d8` (cheque columns), `z4a5b6c7d8e9` (external-manufacturer flag).
+`conftest.py` now clears `inspector_district` for test nodes — the replica-role
+cleanup disables FK cascades, so assignments leaked between tests.
+Not done: no manual run-through in the browser (needs a signed-in account).
+
+## 2026-09-15 — Transaction preview with server checks + clear error messages
+
+Every form that places a transaction now opens a **preview** before saving:
+batch creation, outward dispatch (manufacturer, C&F, wholesaler, retailer →
+hospital / de-addiction centre), return to supplier, and patient dispensing.
+Accept / reject / cancel are unchanged.
+
+- **Preflight checks.** `register_batch`, `dispatch_outward`, `initiate_return`
+  and `sell_to_customer` are split into a shared `_check_*` step plus the
+  existing write. `services/preflight.py` either raises on the first problem
+  (save path — error codes and HTTP statuses unchanged) or collects every
+  problem (preview path). The write still re-checks stock under `FOR UPDATE`.
+- **New endpoints (write nothing, not audited).**
+  `POST /v1/inventory/batches/validate`, `…/transactions/outward/validate`,
+  `…/transactions/return/validate`, `…/customer-sales/validate` → `{ ok, errors,
+  warnings, summary }`. Document S3 keys are optional (files upload on confirm).
+  New checks surfaced up front: duplicate batch number / invoice / bill,
+  stock on hand, near-expiry, future manufacture date, receiver stock-cap alert.
+- **Clear errors.** Every integrity error in the save paths is mapped by
+  constraint name (`DUPLICATE_BATCH`, `INVALID_BATCH_DATES`, `DUPLICATE_INVOICE`,
+  `STOCK_CHANGED`, `RELEASED_EXCEEDS_PRODUCED`, `SAME_NODE`) with a
+  `SAVE_CONFLICT` fallback instead of a 500. Errors carry `params` for
+  translated, specific messages. 422s list every failed field
+  (`error.errors[]` with type + limits). Error `meta.request_id` now matches the
+  middleware's `X-Request-ID`; the generic 500 message says nothing was saved and
+  gives that reference.
+- **Frontend.** `components/TransactionPreviewDialog.tsx` (server summary,
+  blocking errors with "Fix" → focuses the field, warnings, local file "View",
+  upload/save progress, errors kept in the dialog) and
+  `app/dashboard/inventory/_previews.tsx`. `lib/errors.ts` turns API, validation,
+  S3 upload and network failures into plain messages; the API client attaches
+  `params` / field errors / reference. ~40 new `apiErrors` and
+  `inventory.preview` messages in English and Punjabi.
+- **Retailer Dispatch tab restored** (removed in `64436ed`; the backend still
+  allows retailer → hospital / de-addiction centre).
+- **Return form Cancel** now clears the form.
+- **Verification.** New `tests/test_preflight.py` (13 tests). 37/37 passing
+  across preflight, customer sale, official orders, alerts/licence, audit trail
+  and ORM mappings, against an isolated `dcts_test` database. `tsc`, ESLint and
+  `i18n:check` clean. (`test_inventory_flow.py` remains broken — pre-existing.)
+
 ## 2026-06-16 — Retailer outbound (hospital / de-addiction / customer)
 
 Extended the chain past the retailer. A retailer can now dispatch onward to two

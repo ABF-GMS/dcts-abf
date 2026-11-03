@@ -59,6 +59,8 @@ class AdminCreateInspectorResponse(BaseModel):
 class InspectorDistrictBrief(BaseModel):
     district_id: str
     name: str
+    # True for the inspector's primary (office) district.
+    is_primary: bool = False
 
 
 class AdminInspectorItem(BaseModel):
@@ -83,6 +85,25 @@ class AdminInspectorItem(BaseModel):
 class AdminInspectorListResponse(BaseModel):
     items: list[AdminInspectorItem]
     total: int
+
+
+class AdminUpdateInspectorRequest(BaseModel):
+    """Edit an inspector's contact details.
+
+    The login email is owned by Cognito and is not editable here; district
+    assignment has its own endpoints.
+    """
+    trade_name: str = Field(min_length=2, max_length=255)
+    legal_name: str = Field(min_length=2, max_length=255)
+    contact_name: str = Field(min_length=2, max_length=255)
+    contact_phone: str
+
+    @field_validator("contact_phone")
+    @classmethod
+    def validate_phone(cls, v: str) -> str:
+        if not PHONE_RE.match(v):
+            raise ValueError("Enter a valid 10-digit mobile number starting with 6-9")
+        return v
 
 
 class AdminReassignInspectorRequest(BaseModel):

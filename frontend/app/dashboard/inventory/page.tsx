@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useTranslations } from "next-intl"
@@ -21,6 +21,7 @@ import {
   Ban,
   AlertTriangle,
   Flame,
+  Factory,
 } from "lucide-react"
 import { toast } from "sonner"
 
@@ -55,7 +56,14 @@ import type { BatchRegisterPayload } from "@/lib/inventory"
 import { uploadDestructionCert, uploadPrescription, uploadTxnDoc } from "@/lib/manufacturer"
 import { userErrorText } from "@/lib/errors"
 import { useTransactionPreview } from "@/components/TransactionPreviewDialog"
-import { BatchPreview, DispensePreview, PAYMENT_MODE_LABELS, TransferPreview } from "./_previews"
+import { BatchPreview, DispensePreview, TransferPreview } from "./_previews"
+import { ManufacturersSection } from "./_manufacturers"
+import {
+  DEFAULT_PAYMENT_MODE,
+  PAYMENT_MODES,
+  isChequePayment,
+  paymentModeLabel,
+} from "@/lib/payments"
 import type {
   AckReasonCode,
   BatchSummary,
@@ -208,6 +216,8 @@ export default function InventoryPage() {
       : isCf
         ? [
             { key: "stock", label: t("stock"), icon: <Layers className="h-3.5 w-3.5" /> },
+            { key: "manufacturers", label: t("manufacturers"), icon: <Factory className="h-3.5 w-3.5" /> },
+            { key: "batches", label: t("batches"), icon: <Package className="h-3.5 w-3.5" /> },
             { key: "inbound", label: t("inbound"), icon: <Inbox className="h-3.5 w-3.5" /> },
             { key: "outbound", label: t("dispatch"), icon: <Truck className="h-3.5 w-3.5" /> },
             { key: "returns", label: t("returns"), icon: <Undo2 className="h-3.5 w-3.5" /> },
@@ -282,6 +292,8 @@ export default function InventoryPage() {
         )}
         {isManufacturer && tab === "destruction" && <DestructionSection />}
 
+        {isCf && tab === "manufacturers" && <ManufacturersSection />}
+        {isCf && tab === "batches" && <BatchesSection isCfAgent />}
         {isCf && tab === "inbound" && <InboundSection />}
         {isCf && tab === "outbound" && <OutboundSection />}
         {isCf && tab === "returns" && <ReturnsSection />}
@@ -391,7 +403,7 @@ function StockSection({ isPatientDispenser }: { isPatientDispenser: boolean }) {
 
 // ─── Batches section (manufacturer) ────────────────────────────────────────
 
-function BatchesSection() {
+function BatchesSection({ isCfAgent = false }: { isCfAgent?: boolean }) {
   const t = useTranslations("inventory")
   const tCommon = useTranslations("common")
   const qc = useQueryClient()
@@ -400,6 +412,7 @@ function BatchesSection() {
     queryFn: () => inventoryApi.listBatches(),
   })
   const [showForm, setShowForm] = useState(false)
+  const [mfrNodeId, setMfrNodeId] = useState("")
   const [form, setForm] = useState({
     mfr_sku_id: "",
     batch_no: "",
@@ -410,15 +423,23 @@ function BatchesSection() {
     num_packs: "",
   })
 
+  // A C&F agent registers against an out-of-state manufacturer it recorded;
+  // a manufacturer always registers its own production.
+  const externalMfrs = useQuery({
+    queryKey: ["inventory", "external-manufacturers"],
+    queryFn: () => inventoryApi.listExternalManufacturers(),
+    enabled: isCfAgent,
+  })
   const activeSkus = useQuery({
-    queryKey: ["inventory", "active-skus"],
-    queryFn: () => inventoryApi.listActiveSkus(),
-    enabled: showForm,
+    queryKey: ["inventory", "active-skus", mfrNodeId || "self"],
+    queryFn: () => inventoryApi.listActiveSkus(isCfAgent ? mfrNodeId : null),
+    enabled: showForm && (!isCfAgent || !!mfrNodeId),
   })
 
   const tPreview = useTranslations("inventory.preview")
   const batchPayload = (): BatchRegisterPayload => ({
     mfr_sku_id: form.mfr_sku_id,
+    mfr_node_id: isCfAgent ? mfrNodeId : null,
     batch_no: form.batch_no.trim(),
     brand_name: form.brand_name.trim() || null,
     mfg_date: form.mfg_date,
@@ -435,6 +456,7 @@ function BatchesSection() {
     onSaved: () => {
       toast.success(t("batchRegistered"))
       setShowForm(false)
+      setMfrNodeId("")
       setForm({
         mfr_sku_id: "",
         batch_no: "",
@@ -451,6 +473,7 @@ function BatchesSection() {
 
   const totalUnits = Number(form.pack_size) * Number(form.num_packs)
   const formValid =
+    (!isCfAgent || mfrNodeId) &&
     form.mfr_sku_id &&
     form.batch_no.trim() &&
     form.mfg_date &&
@@ -465,7 +488,8 @@ function BatchesSection() {
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <h2 className="text-sm font-medium text-muted-foreground">
-          {t("producedBatches")}
+          {/* A C&F records a manufacturer's batch; it does not produce it. */}
+          {isCfAgent ? t("recordedBatches") : t("producedBatches")}
         </h2>
         <Button
           size="sm"
@@ -483,6 +507,33 @@ function BatchesSection() {
             <CardTitle className="text-base">{t("newBatch")}</CardTitle>
           </CardHeader>
           <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {isCfAgent && (
+              <div className="md:col-span-2">
+                <Label>{t("manufacturer")}</Label>
+                <select
+                  data-field="mfr_node_id"
+                  className="w-full h-10 px-3 border border-input rounded-md text-sm bg-background"
+                  value={mfrNodeId}
+                  onChange={(e) => {
+                    setMfrNodeId(e.target.value)
+                    // The SKU list belongs to the manufacturer, so clear it.
+                    setForm({ ...form, mfr_sku_id: "" })
+                  }}
+                >
+                  <option value="">{t("selectManufacturer")}</option>
+                  {(externalMfrs.data?.items ?? []).map((m) => (
+                    <option key={m.node_id} value={m.node_id}>
+                      {m.trade_name} · {m.state}
+                    </option>
+                  ))}
+                </select>
+                {externalMfrs.data && externalMfrs.data.total === 0 && (
+                  <p className="text-xs text-amber-700 mt-1">
+                    {t("noExternalManufacturers")}
+                  </p>
+                )}
+              </div>
+            )}
             <div className="md:col-span-2">
               <Label>{t("sku")}</Label>
               <Select
@@ -502,8 +553,17 @@ function BatchesSection() {
               </Select>
               {activeSkus.data && activeSkus.data.total === 0 && (
                 <p className="text-xs text-amber-700 mt-1">
-                  {t("noActiveSkus")}{" "}
-                  <a className="underline" href="/dashboard/molecule-approvals">{t("moleculeApprovals")}</a>
+                  {isCfAgent ? t("noMoleculeApprovalForMfr") : t("noActiveSkus")}{" "}
+                  <a
+                    className="underline"
+                    href={
+                      isCfAgent && mfrNodeId
+                        ? `/dashboard/molecule-approvals?mfr_node_id=${encodeURIComponent(mfrNodeId)}`
+                        : "/dashboard/molecule-approvals"
+                    }
+                  >
+                    {t("moleculeApprovals")}
+                  </a>
                 </p>
               )}
             </div>
@@ -837,10 +897,14 @@ function NewCustomerSaleForm({ refetch }: { refetch: () => void }) {
     patient_aadhaar: "",
     prescriber_name: "",
     prescriber_registration_no: "",
+    prescription_date: "",
     invoice_no: "",
     invoice_date: new Date().toISOString().slice(0, 10),
   })
   const [prescriptionFile, setPrescriptionFile] = useState<File | null>(null)
+  // The prescription is uploaded before the check, not on confirm, because the
+  // check reads it. Remembering the key keeps confirming from uploading twice.
+  const uploadedPrescription = useRef<{ file: File; key: string } | null>(null)
 
   const stock = useQuery<StockLedgerRow[]>({
     queryKey: ["inventory", "stock"],
@@ -857,10 +921,12 @@ function NewCustomerSaleForm({ refetch }: { refetch: () => void }) {
       patient_aadhaar: "",
       prescriber_name: "",
       prescriber_registration_no: "",
+      prescription_date: "",
       invoice_no: "",
       invoice_date: new Date().toISOString().slice(0, 10),
     })
     setPrescriptionFile(null)
+    uploadedPrescription.current = null
   }
 
   const tPreview = useTranslations("inventory.preview")
@@ -872,15 +938,29 @@ function NewCustomerSaleForm({ refetch }: { refetch: () => void }) {
     patient_aadhaar: form.patient_aadhaar.trim() || null,
     prescriber_name: form.prescriber_name.trim(),
     prescriber_registration_no: form.prescriber_registration_no.trim(),
+    prescription_date: form.prescription_date || null,
     invoice_no: form.invoice_no.trim(),
     invoice_date: form.invoice_date,
   })
+  const prescriptionKey = async () => {
+    if (!prescriptionFile) return null
+    if (uploadedPrescription.current?.file === prescriptionFile) {
+      return uploadedPrescription.current.key
+    }
+    const key = await uploadPrescription(prescriptionFile)
+    uploadedPrescription.current = { file: prescriptionFile, key }
+    return key
+  }
   const preview = useTransactionPreview({
-    validate: () => inventoryApi.validateCustomerSale(saleBody()),
+    validate: async () =>
+      inventoryApi.validateCustomerSale({
+        ...saleBody(),
+        prescription_doc_s3_key: await prescriptionKey(),
+      }),
     submit: async (step) => {
-      if (!prescriptionFile) throw new Error(t("prescriptionRequired"))
       step("uploading")
-      const prescription_doc_s3_key = await uploadPrescription(prescriptionFile)
+      const prescription_doc_s3_key = await prescriptionKey()
+      if (!prescription_doc_s3_key) throw new Error(t("prescriptionRequired"))
       step("saving")
       return inventoryApi.sellToCustomer({ ...saleBody(), prescription_doc_s3_key })
     },
@@ -1007,6 +1087,17 @@ function NewCustomerSaleForm({ refetch }: { refetch: () => void }) {
         <div className="md:col-span-2">
           <Label>{t("prescriptionDocument")}</Label>
           <Input data-field="prescription_doc_s3_key" type="file" accept="application/pdf,image/jpeg,image/jpg,image/png" onChange={(e) => setPrescriptionFile(e.target.files?.[0] ?? null)} />
+        </div>
+        <div className="md:col-span-2">
+          <Label>{t("prescriptionDate")}</Label>
+          <Input
+            data-field="prescription_date"
+            type="date"
+            max={new Date().toISOString().slice(0, 10)}
+            value={form.prescription_date}
+            onChange={(e) => setForm({ ...form, prescription_date: e.target.value })}
+          />
+          <p className="text-xs text-muted-foreground mt-1">{t("prescriptionDateHint")}</p>
         </div>
         <div className="md:col-span-2 flex justify-end gap-2">
           <Button
@@ -1664,7 +1755,7 @@ function TxnRow({
           )}
           {txn.payment_mode && (
             <div className="text-xs text-muted-foreground mt-0.5">
-              {t("payment")}: {txn.payment_mode} · {txn.payment_reference ?? "—"}
+              {t("payment")}: {paymentModeLabel(txn.payment_mode)} · {txn.payment_reference ?? "—"}
             </div>
           )}
           {txn.latest_acknowledgement?.reason_code && (
@@ -1794,12 +1885,14 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
     logistics_partner: "",
     logistics_phone: "",
     reason_note: "",
-    payment_mode: "UPI",
+    payment_mode: DEFAULT_PAYMENT_MODE as string,
     payment_reference: "",
+    cheque_no: "",
   })
   const [invoiceFile, setInvoiceFile] = useState<File | null>(null)
   const [ewayFile, setEwayFile] = useState<File | null>(null)
   const [paymentProofFile, setPaymentProofFile] = useState<File | null>(null)
+  const [chequeImageFile, setChequeImageFile] = useState<File | null>(null)
 
   const { data: profile } = useQuery<FirmProfile>({
     queryKey: ["firm-profile"],
@@ -1876,12 +1969,14 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
       logistics_partner: "",
       logistics_phone: "",
       reason_note: "",
-      payment_mode: "UPI",
+      payment_mode: DEFAULT_PAYMENT_MODE as string,
       payment_reference: "",
+      cheque_no: "",
     })
     setInvoiceFile(null)
     setEwayFile(null)
     setPaymentProofFile(null)
+    setChequeImageFile(null)
   }
 
   const tPreview = useTranslations("inventory.preview")
@@ -1898,16 +1993,22 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
     reason_note: form.reason_note.trim() || null,
     payment_mode: form.payment_mode,
     payment_reference: form.payment_reference.trim(),
+    cheque_no: isChequePayment(form.payment_mode) ? form.cheque_no.trim() : null,
   })
   const preview = useTransactionPreview({
     validate: () => inventoryApi.validateDispatch(dispatchBody()),
     submit: async (step) => {
       if (!invoiceFile || !paymentProofFile) throw new Error(t("paymentProofRequired"))
+      const needsCheque = isChequePayment(form.payment_mode)
+      if (needsCheque && !chequeImageFile) throw new Error(t("chequeRequired"))
       step("uploading")
-      const [invoiceKey, ewayKey, paymentProofKey] = await Promise.all([
+      const [invoiceKey, ewayKey, paymentProofKey, chequeKey] = await Promise.all([
         uploadTxnDoc(invoiceFile, "invoice"),
         ewayFile ? uploadTxnDoc(ewayFile, "eway_bill") : Promise.resolve(null),
         uploadTxnDoc(paymentProofFile, "payment_proof"),
+        needsCheque && chequeImageFile
+          ? uploadTxnDoc(chequeImageFile, "cheque_image")
+          : Promise.resolve(null),
       ])
       step("saving")
       return inventoryApi.dispatchOutward({
@@ -1915,6 +2016,7 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
         invoice_doc_s3_key: invoiceKey,
         eway_bill_s3_key: ewayKey,
         payment_proof_s3_key: paymentProofKey,
+        cheque_image_s3_key: chequeKey,
       })
     },
     onSaved: () => {
@@ -1941,6 +2043,7 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
     invoiceFile &&
     form.payment_reference.trim() &&
     paymentProofFile &&
+    (!isChequePayment(form.payment_mode) || (form.cheque_no.trim() && chequeImageFile)) &&
     (selectedBatch ? availablePacks >= Number(form.num_packs) : true)
 
   if (!open) {
@@ -2112,14 +2215,48 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
         </div>
         <div>
           <Label>{t("paymentMode")}</Label>
-          <select data-field="payment_mode" className="w-full h-10 px-3 border border-input rounded-md text-sm bg-background" value={form.payment_mode} onChange={(e) => setForm({ ...form, payment_mode: e.target.value })}>
-            {Object.entries(PAYMENT_MODE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          <select
+            data-field="payment_mode"
+            className="w-full h-10 px-3 border border-input rounded-md text-sm bg-background"
+            value={form.payment_mode}
+            onChange={(e) => {
+              const payment_mode = e.target.value
+              // Cheque details belong to a cheque payment only.
+              setForm({ ...form, payment_mode, cheque_no: isChequePayment(payment_mode) ? form.cheque_no : "" })
+              if (!isChequePayment(payment_mode)) setChequeImageFile(null)
+            }}
+          >
+            {PAYMENT_MODES.map((value) => <option key={value} value={value}>{paymentModeLabel(value)}</option>)}
           </select>
         </div>
         <div>
           <Label>{t("paymentReference")}</Label>
           <Input data-field="payment_reference" value={form.payment_reference} onChange={(e) => setForm({ ...form, payment_reference: e.target.value })} placeholder={t("paymentReferencePlaceholder")} />
         </div>
+        {isChequePayment(form.payment_mode) && (
+          <>
+            <div>
+              <Label>{t("chequeNumber")}</Label>
+              <Input
+                data-field="cheque_no"
+                value={form.cheque_no}
+                onChange={(e) => setForm({ ...form, cheque_no: e.target.value })}
+                placeholder={t("chequeNumberPlaceholder")}
+              />
+            </div>
+            <div>
+              <Label>{t("chequePhoto")}</Label>
+              <input
+                data-field="cheque_image_s3_key"
+                type="file"
+                accept="application/pdf,image/jpeg,image/jpg,image/png"
+                className="mt-1 block w-full text-sm text-muted-foreground file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border file:border-input file:text-sm file:cursor-pointer"
+                onChange={(e) => setChequeImageFile(e.target.files?.[0] ?? null)}
+              />
+              {chequeImageFile && <p className="text-xs text-green-700 mt-1">✓ {chequeImageFile.name}</p>}
+            </div>
+          </>
+        )}
         <div>
           <Label>
             {t("invoiceDocument")} <span className="text-red-500">*</span>
@@ -2187,6 +2324,9 @@ function NewDispatchForm({ refetch }: { refetch: () => void }) {
               { label: tPreview("invoiceDoc"), file: invoiceFile },
               { label: tPreview("ewayDoc"), file: ewayFile },
               { label: tPreview("paymentProof"), file: paymentProofFile },
+              ...(isChequePayment(form.payment_mode)
+                ? [{ label: tPreview("chequeImage"), file: chequeImageFile }]
+                : []),
             ]}
             localWarnings={ewayFile ? [] : [{ code: "NO_EWAY_BILL", message: tPreview("noEwayBill") }]}
           />
@@ -2214,11 +2354,13 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
     logistics_phone: "",
     return_reason_code: "OTHER" as ReturnReasonCode,
     reason_note: "",
-    payment_mode: "UPI",
+    payment_mode: DEFAULT_PAYMENT_MODE as string,
     payment_reference: "",
+    cheque_no: "",
   })
   const [nameQuery, setNameQuery] = useState("")
   const [paymentProofFile, setPaymentProofFile] = useState<File | null>(null)
+  const [chequeImageFile, setChequeImageFile] = useState<File | null>(null)
 
   const { data: profile } = useQuery<FirmProfile>({
     queryKey: ["firm-profile"],
@@ -2265,10 +2407,12 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
       logistics_phone: "",
       return_reason_code: "OTHER",
       reason_note: "",
-      payment_mode: "UPI",
+      payment_mode: DEFAULT_PAYMENT_MODE as string,
       payment_reference: "",
+      cheque_no: "",
     })
     setPaymentProofFile(null)
+    setChequeImageFile(null)
     setNameQuery("")
   }
   const returnBody = () => ({
@@ -2284,15 +2428,27 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
     reason_note: form.reason_note.trim() || null,
     payment_mode: form.payment_mode,
     payment_reference: form.payment_reference.trim(),
+    cheque_no: isChequePayment(form.payment_mode) ? form.cheque_no.trim() : null,
   })
   const preview = useTransactionPreview({
     validate: () => inventoryApi.validateReturn(returnBody()),
     submit: async (step) => {
       if (!paymentProofFile) throw new Error(t("paymentProofRequired"))
+      const needsCheque = isChequePayment(form.payment_mode)
+      if (needsCheque && !chequeImageFile) throw new Error(t("chequeRequired"))
       step("uploading")
-      const paymentProofKey = await uploadTxnDoc(paymentProofFile, "payment_proof")
+      const [paymentProofKey, chequeKey] = await Promise.all([
+        uploadTxnDoc(paymentProofFile, "payment_proof"),
+        needsCheque && chequeImageFile
+          ? uploadTxnDoc(chequeImageFile, "cheque_image")
+          : Promise.resolve(null),
+      ])
       step("saving")
-      return inventoryApi.initiateReturn({ ...returnBody(), payment_proof_s3_key: paymentProofKey })
+      return inventoryApi.initiateReturn({
+        ...returnBody(),
+        payment_proof_s3_key: paymentProofKey,
+        cheque_image_s3_key: chequeKey,
+      })
     },
     onSaved: () => {
       toast.success(t("returnLogged"))
@@ -2317,6 +2473,7 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
     form.logistics_partner.trim() &&
     form.payment_reference.trim() &&
     paymentProofFile &&
+    (!isChequePayment(form.payment_mode) || (form.cheque_no.trim() && chequeImageFile)) &&
     (selectedRow ? availablePacks >= Number(form.num_packs) : true)
 
   if (!open) {
@@ -2503,14 +2660,48 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
         </div>
         <div>
           <Label>{t("paymentMode")}</Label>
-          <select data-field="payment_mode" className="w-full h-10 px-3 border border-input rounded-md text-sm bg-background" value={form.payment_mode} onChange={(e) => setForm({ ...form, payment_mode: e.target.value })}>
-            {Object.entries(PAYMENT_MODE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          <select
+            data-field="payment_mode"
+            className="w-full h-10 px-3 border border-input rounded-md text-sm bg-background"
+            value={form.payment_mode}
+            onChange={(e) => {
+              const payment_mode = e.target.value
+              // Cheque details belong to a cheque payment only.
+              setForm({ ...form, payment_mode, cheque_no: isChequePayment(payment_mode) ? form.cheque_no : "" })
+              if (!isChequePayment(payment_mode)) setChequeImageFile(null)
+            }}
+          >
+            {PAYMENT_MODES.map((value) => <option key={value} value={value}>{paymentModeLabel(value)}</option>)}
           </select>
         </div>
         <div>
           <Label>{t("paymentReference")}</Label>
           <Input data-field="payment_reference" value={form.payment_reference} onChange={(e) => setForm({ ...form, payment_reference: e.target.value })} placeholder={t("paymentReferencePlaceholder")} />
         </div>
+        {isChequePayment(form.payment_mode) && (
+          <>
+            <div>
+              <Label>{t("chequeNumber")}</Label>
+              <Input
+                data-field="cheque_no"
+                value={form.cheque_no}
+                onChange={(e) => setForm({ ...form, cheque_no: e.target.value })}
+                placeholder={t("chequeNumberPlaceholder")}
+              />
+            </div>
+            <div>
+              <Label>{t("chequePhoto")}</Label>
+              <input
+                data-field="cheque_image_s3_key"
+                type="file"
+                accept="application/pdf,image/jpeg,image/jpg,image/png"
+                className="mt-1 block w-full text-sm text-muted-foreground file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border file:border-input file:text-sm file:cursor-pointer"
+                onChange={(e) => setChequeImageFile(e.target.files?.[0] ?? null)}
+              />
+              {chequeImageFile && <p className="text-xs text-green-700 mt-1">✓ {chequeImageFile.name}</p>}
+            </div>
+          </>
+        )}
         <div>
           <Label>{t("paymentProof")} <span className="text-red-500">*</span></Label>
           <input data-field="payment_proof_s3_key" type="file" accept="application/pdf,image/jpeg,image/jpg,image/png" className="mt-1 block w-full text-sm text-muted-foreground file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border file:border-input file:text-sm file:cursor-pointer" onChange={(e) => setPaymentProofFile(e.target.files?.[0] ?? null)} />
@@ -2544,7 +2735,12 @@ function NewReturnForm({ refetch }: { refetch: () => void }) {
             batchFallback={selectedRow}
             form={{ ...form, num_packs: Number(form.num_packs) }}
             reasonLabel={returnReasonLabel(t, form.return_reason_code)}
-            files={[{ label: tPreview("paymentProof"), file: paymentProofFile }]}
+            files={[
+              { label: tPreview("paymentProof"), file: paymentProofFile },
+              ...(isChequePayment(form.payment_mode)
+                ? [{ label: tPreview("chequeImage"), file: chequeImageFile }]
+                : []),
+            ]}
           />
         )}
       </CardContent>

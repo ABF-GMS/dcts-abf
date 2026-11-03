@@ -51,6 +51,16 @@ class TransactionLog(Base):
             "from_node_id", "invoice_no", "invoice_date",
             name="uq_txn_sender_invoice",
         ),
+        # Cheque details belong to a cheque payment and nothing else. The
+        # reverse (a CHEQUE row must carry both) is enforced in the request
+        # schema rather than here: this table is append-only, so a stricter
+        # constraint could not be satisfied by rows written before cheque
+        # capture existed.
+        CheckConstraint(
+            "payment_mode = 'CHEQUE' "
+            "OR (cheque_no IS NULL AND cheque_image_s3_key IS NULL)",
+            name="chk_txn_cheque_details",
+        ),
     )
 
     txn_id: Mapped[str] = mapped_column(String(36), primary_key=True)
@@ -91,6 +101,9 @@ class TransactionLog(Base):
     payment_mode: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
     payment_reference: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
     payment_proof_s3_key: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # Cheque-only: the instrument number and a photo of the cheque itself.
+    cheque_no: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    cheque_image_s3_key: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     txn_type: Mapped[TxnTypeEnum] = mapped_column(
         SAEnum(TxnTypeEnum, name="txn_type_enum"),

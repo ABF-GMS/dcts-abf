@@ -8,7 +8,7 @@ Pydantic schemas for the inventory flow:
   • Transaction listing
 """
 from datetime import date, datetime
-from typing import Literal, Optional
+from typing import ClassVar, Literal, Optional
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -16,6 +16,9 @@ from models.enums import (
     AckReasonCodeEnum,
     DestructionStatusEnum,
     NodeTypeEnum,
+    PaymentModeEnum,
+    PrescriptionAnalysisStatusEnum,
+    PrescriptionDateSourceEnum,
     ReturnReasonCodeEnum,
     ScheduleClassEnum,
     TxnStatusEnum,
@@ -38,6 +41,14 @@ class BatchRegisterRequest(BaseModel):
     mfr_sku_id: str = Field(
         min_length=1, max_length=36,
         description="sku_id from /v1/firms/me/molecule-approvals/active-skus",
+    )
+    mfr_node_id: Optional[str] = Field(
+        default=None, max_length=50,
+        description=(
+            "Only for a C&F agent registering inventory on behalf of an "
+            "out-of-state manufacturer it recorded. Manufacturers leave this "
+            "unset — the batch is always their own."
+        ),
     )
     batch_no: str = Field(min_length=1, max_length=100,
                           description="Manufacturer's internal batch number")
@@ -75,9 +86,48 @@ class BatchResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+# ── Payment ──────────────────────────────────────────────────────────────────
+
+class PaymentDetailsMixin(BaseModel):
+    """Payment block shared by dispatch and return requests.
+
+    A cheque payment must carry the cheque number and a photo of the cheque;
+    every other mode must carry neither. `_require_cheque_image` is relaxed on
+    the preview variants, where documents have not been uploaded yet.
+    """
+    _require_cheque_image: ClassVar[bool] = True
+
+    payment_mode: PaymentModeEnum
+    payment_reference: str = Field(min_length=2, max_length=150)
+    payment_proof_s3_key: str = Field(description="S3 key of the uploaded payment proof")
+    cheque_no: Optional[str] = Field(
+        default=None, max_length=50,
+        description="Cheque number — required when payment_mode is CHEQUE",
+    )
+    cheque_image_s3_key: Optional[str] = Field(
+        default=None,
+        description="S3 key of the cheque photo — required when payment_mode is CHEQUE",
+    )
+
+    @model_validator(mode="after")
+    def _cheque_details_match_mode(self):
+        is_cheque = self.payment_mode == PaymentModeEnum.CHEQUE
+        if is_cheque:
+            if not (self.cheque_no or "").strip():
+                raise ValueError("Cheque number is required when paying by cheque.")
+            if self._require_cheque_image and not self.cheque_image_s3_key:
+                raise ValueError("A photo of the cheque is required when paying by cheque.")
+        else:
+            if self.cheque_no or self.cheque_image_s3_key:
+                raise ValueError(
+                    "Cheque number and cheque photo apply only to a cheque payment."
+                )
+        return self
+
+
 # ── Outward dispatch ─────────────────────────────────────────────────────────
 
-class OutwardDispatchRequest(BaseModel):
+class OutwardDispatchRequest(PaymentDetailsMixin):
     """Manufacturer sends a batch (or part of it) to a C&F agent.
 
     Quantity is in whole packs — the atomic qty is num_packs * batch.pack_size.
@@ -103,9 +153,6 @@ class OutwardDispatchRequest(BaseModel):
         default=None,
         description="S3 key of the uploaded e-way bill PDF (optional for sub-₹50k shipments)",
     )
-    payment_mode: str = Field(min_length=2, max_length=30)
-    payment_reference: str = Field(min_length=2, max_length=150)
-    payment_proof_s3_key: str = Field(description="S3 key of the uploaded payment proof")
 
 
 # ── Customer sale (retailer → walk-in consumer, terminal) ────────────────────
@@ -125,6 +172,13 @@ class CustomerSaleRequest(BaseModel):
     prescriber_name: str = Field(min_length=2, max_length=255)
     prescriber_registration_no: str = Field(min_length=2, max_length=100)
     prescription_doc_s3_key: str = Field(min_length=1, max_length=500)
+    prescription_date: Optional[date] = Field(
+        default=None,
+        description=(
+            "The date written on the prescription. Only needed when it could not "
+            "be read off the image, or to correct what was read."
+        ),
+    )
     invoice_no: str = Field(min_length=1, max_length=100)
     invoice_date: date
 
@@ -152,7 +206,7 @@ class CustomerSaleResponse(BaseModel):
 
 # ── Returns ──────────────────────────────────────────────────────────────────
 
-class ReturnInitiateRequest(BaseModel):
+class ReturnInitiateRequest(PaymentDetailsMixin):
     """C&F sends stock back to the manufacturer (full or partial).
 
     Quantity is in whole packs — the atomic qty is num_packs * batch.pack_size.
@@ -175,9 +229,6 @@ class ReturnInitiateRequest(BaseModel):
         default=None, max_length=36,
         description="Optional reference to a specific outward txn being returned against",
     )
-    payment_mode: str = Field(min_length=2, max_length=30)
-    payment_reference: str = Field(min_length=2, max_length=150)
-    payment_proof_s3_key: str = Field(description="S3 key of the uploaded payment proof")
 
 
 # ── Preflight (preview) ──────────────────────────────────────────────────────
@@ -186,11 +237,15 @@ class ReturnInitiateRequest(BaseModel):
 # document S3 keys are optional: files are only uploaded once the user confirms.
 
 class OutwardDispatchPreviewRequest(OutwardDispatchRequest):
+    _require_cheque_image: ClassVar[bool] = False
+
     invoice_doc_s3_key: Optional[str] = None
     payment_proof_s3_key: Optional[str] = None
 
 
 class ReturnPreviewRequest(ReturnInitiateRequest):
+    _require_cheque_image: ClassVar[bool] = False
+
     payment_proof_s3_key: Optional[str] = None
 
 
@@ -225,6 +280,8 @@ class BatchSnapshot(BaseModel):
 
 
 class BatchPreviewSummary(BaseModel):
+    manufacturer_name: Optional[str] = None
+    manufacturer_state: Optional[str] = None
     drug_code: Optional[str] = None
     drug_generic_name: Optional[str] = None
     drug_schedule: Optional[ScheduleClassEnum] = None
@@ -253,12 +310,46 @@ class TransferPreviewSummary(BaseModel):
     qty_in_hand_after: Optional[int] = None
 
 
+class PrescriptionSnapshot(BaseModel):
+    """What was read off the prescription, for the pharmacist to check against
+    the paper in front of them before the sale is saved.
+
+    The names and the drug list are this request's reading of the image. They
+    are shown here and nowhere else: the stored prescription keeps only
+    digests, so these values exist for the length of the preview and are then
+    gone.
+    """
+    prescription_id: str
+    analysis_status: PrescriptionAnalysisStatusEnum
+    is_prescription: Optional[bool] = None
+    #: False when this prescription was already on record, so it was not read
+    #: again. The names below are then absent because they are never stored,
+    #: which is a different thing from their having been unreadable.
+    reading_available: bool = False
+    patient_name: Optional[str] = None
+    prescriber_name: Optional[str] = None
+    clinic: Optional[str] = None
+    prescription_date: Optional[date] = None
+    date_source: Optional[PrescriptionDateSourceEnum] = None
+    drugs: list[str] = Field(default_factory=list)
+    legibility: Optional[str] = None
+    confidence: Optional[float] = None
+    dispensed_stamp_detected: bool = False
+    valid_days: int
+    valid_until: Optional[date] = None
+    use_count: int = 0
+    last_used_at: Optional[datetime] = None
+    #: Other prescriptions on record whose details match this one.
+    matching_prescriptions: int = 0
+
+
 class DispensePreviewSummary(BaseModel):
     dispenser: PartySummary
     batch: Optional[BatchSnapshot] = None
     units_dispensed: int
     qty_in_hand_before: Optional[int] = None
     qty_in_hand_after: Optional[int] = None
+    prescription: Optional[PrescriptionSnapshot] = None
 
 
 class BatchPreflightResponse(BaseModel):
@@ -346,9 +437,12 @@ class TransactionResponse(BaseModel):
     logistics_phone: Optional[str] = None
     invoice_doc_s3_key: Optional[str] = None
     eway_bill_s3_key: Optional[str] = None
+    # Kept as a plain string: retired modes live on in historical rows.
     payment_mode: Optional[str] = None
     payment_reference: Optional[str] = None
     payment_proof_s3_key: Optional[str] = None
+    cheque_no: Optional[str] = None
+    cheque_image_s3_key: Optional[str] = None
 
     original_txn_id: Optional[str]
     reason_note: Optional[str]

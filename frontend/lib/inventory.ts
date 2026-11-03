@@ -6,6 +6,8 @@ import type {
   BatchSummary,
   CustomerSale,
   DispensePreviewSummary,
+  ExternalManufacturer,
+  ExternalManufacturerListResponse,
   FirmLookupSummary,
   InventoryTransaction,
   PreflightResult,
@@ -21,6 +23,11 @@ import type {
 export interface BatchRegisterPayload {
   /** sku_id from /v1/firms/me/molecule-approvals/active-skus */
   mfr_sku_id: string
+  /**
+   * C&F agents only: the out-of-state manufacturer this batch belongs to.
+   * Manufacturers leave it unset — the batch is always their own.
+   */
+  mfr_node_id?: string | null
   batch_no: string
   brand_name?: string | null
   mfg_date: string
@@ -29,7 +36,13 @@ export interface BatchRegisterPayload {
   num_packs: number
 }
 
-export interface DispatchPayload {
+export interface ChequeFields {
+  /** Required when payment_mode is CHEQUE, must be null otherwise. */
+  cheque_no?: string | null
+  cheque_image_s3_key?: string | null
+}
+
+export interface DispatchPayload extends ChequeFields {
   to_ufid: string
   batch_id: string
   num_packs: number
@@ -56,11 +69,13 @@ export interface CustomerSalePayload {
   prescriber_name: string
   prescriber_registration_no: string
   prescription_doc_s3_key: string
+  /** Only needed when the date could not be read off the prescription. */
+  prescription_date?: string | null
   invoice_no: string
   invoice_date: string
 }
 
-export interface ReturnPayload {
+export interface ReturnPayload extends ChequeFields {
   to_ufid: string
   batch_id: string
   num_packs: number
@@ -78,9 +93,14 @@ export interface ReturnPayload {
 }
 
 // Preview bodies: documents are only uploaded once the user confirms.
-export type DispatchPreviewPayload = Omit<DispatchPayload, "invoice_doc_s3_key" | "payment_proof_s3_key" | "eway_bill_s3_key">
-export type CustomerSalePreviewPayload = Omit<CustomerSalePayload, "prescription_doc_s3_key">
-export type ReturnPreviewPayload = Omit<ReturnPayload, "payment_proof_s3_key">
+export type DispatchPreviewPayload = Omit<DispatchPayload, "invoice_doc_s3_key" | "payment_proof_s3_key" | "eway_bill_s3_key" | "cheque_image_s3_key">
+// Unlike the other documents, the prescription is uploaded before the check
+// runs: it is what the check is about, so the preview needs its key.
+export type CustomerSalePreviewPayload =
+  Omit<CustomerSalePayload, "prescription_doc_s3_key"> & {
+    prescription_doc_s3_key?: string | null
+  }
+export type ReturnPreviewPayload = Omit<ReturnPayload, "payment_proof_s3_key" | "cheque_image_s3_key">
 
 export const inventoryApi = {
   // batches
@@ -166,8 +186,30 @@ export const inventoryApi = {
         schedule_class: "H" | "H1" | "X"
       }[]
     >("/v1/inventory/products"),
-  listActiveSkus: () =>
-    apiGet<ActiveSkusResponse>("/v1/firms/me/molecule-approvals/active-skus"),
+  listActiveSkus: (mfrNodeId?: string | null) =>
+    apiGet<ActiveSkusResponse>(
+      "/v1/firms/me/molecule-approvals/active-skus"
+      + (mfrNodeId ? `?mfr_node_id=${encodeURIComponent(mfrNodeId)}` : ""),
+    ),
+
+  // Out-of-state manufacturers a C&F agent has recorded
+  listExternalManufacturers: () =>
+    apiGet<ExternalManufacturerListResponse>("/v1/firms/me/external-manufacturers"),
+  createExternalManufacturer: (body: {
+    trade_name: string
+    legal_name: string
+    license_no: string
+    license_authority: string
+    license_validity: string
+    address: string
+    district: string
+    state: string
+    pincode: string
+    contact_name: string
+    contact_phone: string
+    contact_email: string
+    gstin?: string | null
+  }) => apiPost<ExternalManufacturer>("/v1/firms/me/external-manufacturers", body),
   lookupFirm: (ufid: string) =>
     apiGet<FirmLookupSummary>(
       `/v1/inventory/firms/lookup?ufid=${encodeURIComponent(ufid)}`,

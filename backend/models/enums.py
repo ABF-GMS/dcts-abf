@@ -105,6 +105,20 @@ class TxnStatusEnum(str, enum.Enum):
     CANCELLED   = "CANCELLED"
 
 
+class PaymentModeEnum(str, enum.Enum):
+    """Payment instruments accepted on a stock movement.
+
+    These four are the modes the regulator maintains. Older rows may still
+    carry retired values (BANK_TRANSFER / CARD / CASH / OTHER) — the column is
+    a plain string so history stays readable, but new transactions must use
+    one of these.
+    """
+    UPI     = "UPI"
+    RTGS    = "RTGS"
+    NEFT    = "NEFT"
+    CHEQUE  = "CHEQUE"
+
+
 class AckReasonCodeEnum(str, enum.Enum):
     """Reason codes recorded on REJECTED / CANCELLED acknowledgement rows."""
     NEVER_RECEIVED      = "NEVER_RECEIVED"      # Receiver: shipment never arrived
@@ -169,6 +183,28 @@ class LicenseRenewalStatusEnum(str, enum.Enum):
     APPROVED = "APPROVED"  # admin approved — node_registry updated
     REJECTED = "REJECTED"  # admin rejected — terminal, firm may submit a new one
     CANCELLED = "CANCELLED" # firm withdrew before admin reviewed
+
+
+class PrescriptionDateSourceEnum(str, enum.Enum):
+    """Where the prescription date on a dispensing record came from.
+
+    Extraction reads the date off the image about two thirds of the time on
+    archived paper, and far more reliably on fresh prescriptions. When it
+    cannot be read the pharmacist types it from the document in their hand —
+    the 30-day expiry rule applies either way, but a typed date is not
+    independently verified, so the provenance is recorded and auditable.
+    """
+    OCR             = "OCR"              # read from the image, left as-is
+    OCR_OVERRIDDEN  = "OCR_OVERRIDDEN"   # read, then corrected by the pharmacist
+    MANUAL          = "MANUAL"           # not readable; entered by the pharmacist
+
+
+class PrescriptionAnalysisStatusEnum(str, enum.Enum):
+    """Outcome of the vision analysis for one uploaded prescription."""
+    OK          = "OK"           # model returned a parsed result
+    FAILED      = "FAILED"       # model or network error
+    TIMED_OUT   = "TIMED_OUT"    # exceeded the analysis budget
+    SKIPPED     = "SKIPPED"      # analysis disabled or not configured
 
 
 class NotificationKindEnum(str, enum.Enum):

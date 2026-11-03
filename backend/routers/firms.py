@@ -17,7 +17,6 @@ from sqlalchemy.orm import aliased
 from core.database import get_db
 from core.deps import get_current_node, require_approved
 from models.batch_registry import BatchRegistry
-from models.customer_sale import CustomerSale
 from models.firm_drug_authorization import FirmDrugAuthorization
 from models.official_order import OfficialOrder
 from models.enums import (
@@ -34,6 +33,11 @@ from models.stock_destruction import StockDestruction
 from models.stock_ledger import StockLedger
 from models.transaction_log import TransactionLog
 from schemas.common import ApiResponse
+from schemas.external_manufacturers import (
+    ExternalManufacturerCreateRequest,
+    ExternalManufacturerItem,
+    ExternalManufacturerListResponse,
+)
 from schemas.firms import (
     FirmProfileResponse,
     FirmRegisterRequest,
@@ -73,6 +77,7 @@ from schemas.official_orders import (
 )
 from services import official_order_service as official_orders
 from services.cognito_service import get_cognito_service
+from services import external_manufacturer_service as ext_mfr
 from services.firm_service import FirmService
 from services.gstin_service import get_gstin_service
 from services.s3_service import get_s3_service
@@ -678,20 +683,25 @@ async def get_document_view_url(
         select(OfficialOrder.doc_s3_key).where(OfficialOrder.node_id == node.node_id)
     )).scalars().all()
     owned_keys.update(order_docs)
-    transaction_docs = (await db.execute(
-        select(TransactionLog.payment_proof_s3_key).where(
+    # Every document attached to a movement this firm sent or received:
+    # invoice, e-way bill, payment proof and cheque photo.
+    txn_doc_rows = (await db.execute(
+        select(
+            TransactionLog.invoice_doc_s3_key,
+            TransactionLog.eway_bill_s3_key,
+            TransactionLog.payment_proof_s3_key,
+            TransactionLog.cheque_image_s3_key,
+        ).where(
             (TransactionLog.from_node_id == node.node_id) | (TransactionLog.to_node_id == node.node_id),
-            TransactionLog.payment_proof_s3_key.is_not(None),
         )
-    )).scalars().all()
-    owned_keys.update(transaction_docs)
-    prescription_docs = (await db.execute(
-        select(CustomerSale.prescription_doc_s3_key).where(
-            CustomerSale.retailer_node_id == node.node_id,
-            CustomerSale.prescription_doc_s3_key.is_not(None),
-        )
-    )).scalars().all()
-    owned_keys.update(prescription_docs)
+    )).all()
+    for row in txn_doc_rows:
+        owned_keys.update(doc for doc in row if doc)
+    # Prescriptions are deliberately absent. They are read when the sale is
+    # recorded and the image is deleted immediately afterwards, so there is
+    # nothing to serve — and nothing that could be served if the deletion ever
+    # failed. `customer_sale.prescription_doc_s3_key` remains as the record
+    # that a prescription was presented, not as something to open.
     # Renewal docs submitted by this firm (pending or historical)
     renewal_doc_rows = (await db.execute(
         select(
@@ -860,6 +870,40 @@ async def cancel_my_license_renewal(
 
 
 # ── Per-MFR molecule approvals (firm self-service) ──────────────────────────
+
+async def _acting_mfr(
+    db: AsyncSession, node: NodeRegistry, mfr_node_id: str | None,
+) -> NodeRegistry:
+    """The manufacturer whose molecule approvals are being managed.
+
+    A manufacturer always acts for itself. A C&F agent may act for an
+    out-of-state manufacturer it recorded, which is how Punjab's tracked stock
+    gets a molecule approval for goods made elsewhere.
+    """
+    if node.node_type == NodeTypeEnum.MANUFACTURER:
+        if mfr_node_id and mfr_node_id != node.node_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={"code": "MANUFACTURER_FORBIDDEN",
+                        "message": "A manufacturer can only manage its own molecule approvals"},
+            )
+        return node
+    if node.node_type == NodeTypeEnum.CF_AGENT:
+        if not mfr_node_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={"code": "MANUFACTURER_REQUIRED",
+                        "message": "Choose the out-of-state manufacturer first",
+                        "field": "mfr_node_id"},
+            )
+        from services.external_manufacturer_service import load_acting_manufacturer
+        return await load_acting_manufacturer(db, node, mfr_node_id)
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail={"code": "ROLE_FORBIDDEN",
+                "message": "Only manufacturers and C&F agents can manage molecule approvals"},
+    )
+
 
 def _require_mfr(node: NodeRegistry) -> None:
     if node.node_type != NodeTypeEnum.MANUFACTURER:
@@ -1042,11 +1086,15 @@ async def create_my_official_order(
     summary="List the MFR's molecule approvals (with their SKUs)",
 )
 async def list_my_molecule_approvals(
+    mfr_node_id: str | None = Query(
+        default=None,
+        description="C&F agents: the out-of-state manufacturer to list for",
+    ),
     node: NodeRegistry = Depends(require_approved),
     db: AsyncSession = Depends(get_db),
 ):
-    _require_mfr(node)
-    return ApiResponse.ok(await mfr_form.approval_list(db, node))
+    acting = await _acting_mfr(db, node, mfr_node_id)
+    return ApiResponse.ok(await mfr_form.approval_list(db, acting))
 
 
 @router.get(
@@ -1055,11 +1103,15 @@ async def list_my_molecule_approvals(
     summary="SKUs whose parent approval is ACTIVE (dropdown for batch form)",
 )
 async def list_my_active_skus(
+    mfr_node_id: str | None = Query(
+        default=None,
+        description="C&F agents: the out-of-state manufacturer to list for",
+    ),
     node: NodeRegistry = Depends(require_approved),
     db: AsyncSession = Depends(get_db),
 ):
-    _require_mfr(node)
-    return ApiResponse.ok(await mfr_form.active_sku_options_for_mfr(db, node))
+    acting = await _acting_mfr(db, node, mfr_node_id)
+    return ApiResponse.ok(await mfr_form.active_sku_options_for_mfr(db, acting))
 
 
 @router.post(
@@ -1073,9 +1125,9 @@ async def create_my_molecule_approval(
     node: NodeRegistry = Depends(require_approved),
     db: AsyncSession = Depends(get_db),
 ):
-    _require_mfr(node)
+    acting = await _acting_mfr(db, node, body.mfr_node_id)
     try:
-        result = await mfr_form.approval_create(db, node, body)
+        result = await mfr_form.approval_create(db, acting, body)
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
                             detail={"code": "UNKNOWN_DRUG", "message": str(exc)}) from exc
@@ -1100,9 +1152,9 @@ async def reupload_my_molecule_approval(
     node: NodeRegistry = Depends(require_approved),
     db: AsyncSession = Depends(get_db),
 ):
-    _require_mfr(node)
+    acting = await _acting_mfr(db, node, body.mfr_node_id)
     try:
-        result = await mfr_form.approval_reupload(db, node, approval_id, body)
+        result = await mfr_form.approval_reupload(db, acting, approval_id, body)
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
                             detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
@@ -1122,12 +1174,16 @@ async def reupload_my_molecule_approval(
 )
 async def withdraw_my_molecule_approval(
     approval_id: str,
+    mfr_node_id: str | None = Query(
+        default=None,
+        description="C&F agents: the out-of-state manufacturer being acted for",
+    ),
     node: NodeRegistry = Depends(require_approved),
     db: AsyncSession = Depends(get_db),
 ):
-    _require_mfr(node)
+    acting = await _acting_mfr(db, node, mfr_node_id)
     try:
-        await mfr_form.approval_withdraw(db, node, approval_id)
+        await mfr_form.approval_withdraw(db, acting, approval_id)
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
                             detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
@@ -1150,12 +1206,16 @@ async def withdraw_my_molecule_approval(
 async def add_sku_to_approval(
     approval_id: str,
     body: SkuCreateRequest,
+    mfr_node_id: str | None = Query(
+        default=None,
+        description="C&F agents: the out-of-state manufacturer being acted for",
+    ),
     node: NodeRegistry = Depends(require_approved),
     db: AsyncSession = Depends(get_db),
 ):
-    _require_mfr(node)
+    acting = await _acting_mfr(db, node, mfr_node_id)
     try:
-        result = await mfr_form.sku_add(db, node, approval_id, body)
+        result = await mfr_form.sku_add(db, acting, approval_id, body)
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
                             detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
@@ -1176,12 +1236,16 @@ async def add_sku_to_approval(
 async def remove_sku_from_approval(
     approval_id: str,
     sku_id: str,
+    mfr_node_id: str | None = Query(
+        default=None,
+        description="C&F agents: the out-of-state manufacturer being acted for",
+    ),
     node: NodeRegistry = Depends(require_approved),
     db: AsyncSession = Depends(get_db),
 ):
-    _require_mfr(node)
+    acting = await _acting_mfr(db, node, mfr_node_id)
     try:
-        await mfr_form.sku_remove(db, node, approval_id, sku_id)
+        await mfr_form.sku_remove(db, acting, approval_id, sku_id)
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
                             detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
@@ -1193,3 +1257,39 @@ async def remove_sku_from_approval(
                             detail={"code": "SKU_IN_USE", "message": str(exc)}) from exc
     await db.commit()
     return ApiResponse.ok({"deleted": sku_id})
+
+
+# ── Out-of-state manufacturers recorded by a C&F agent ─────────────────────
+#
+# Punjab's tracked chain starts at its C&F agents, so a C&F records the
+# out-of-state manufacturer it buys from and then registers the batch itself.
+
+@router.get(
+    "/me/external-manufacturers",
+    response_model=ApiResponse[ExternalManufacturerListResponse],
+    summary="Out-of-state manufacturers this C&F agent has recorded",
+)
+async def list_my_external_manufacturers(
+    node: NodeRegistry = Depends(require_approved),
+    db: AsyncSession = Depends(get_db),
+):
+    items = await ext_mfr.list_external_manufacturers(db, node)
+    return ApiResponse.ok(
+        ExternalManufacturerListResponse(items=items, total=len(items))
+    )
+
+
+@router.post(
+    "/me/external-manufacturers",
+    response_model=ApiResponse[ExternalManufacturerItem],
+    status_code=status.HTTP_201_CREATED,
+    summary="Record an out-of-state manufacturer (C&F agents only)",
+)
+async def create_my_external_manufacturer(
+    body: ExternalManufacturerCreateRequest,
+    request: Request,
+    node: NodeRegistry = Depends(require_approved),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await ext_mfr.create_external_manufacturer(db, node, body, request)
+    return ApiResponse.ok(result)

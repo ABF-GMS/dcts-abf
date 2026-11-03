@@ -39,3 +39,12 @@ dump*.sql*
 *.docx
 *.xlsx
 ~$*
+
+# Service-account keys and other credentials — never commit
+*-key-gcp.json
+**/service-account*.json
+**/*credentials*.json
+.gcp/
+
+# Sample prescriptions (patient data)
+prescriptions/

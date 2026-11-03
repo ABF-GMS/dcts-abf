@@ -120,6 +120,61 @@ class S3Service:
 
     # ── Helpers ───────────────────────────────────────────────────────────────
 
+    def fetch_object(self, s3_key: str) -> tuple[bytes, str] | None:
+        """The object's bytes and content type, or None when it cannot be read.
+
+        Returns None rather than raising for the two cases a caller cannot do
+        anything about: a demo stub key, which exists only in seeded data and
+        never in a bucket, and an object that is missing or not readable. The
+        prescription path then records the document unread instead of failing
+        the sale.
+        """
+        if s3_key.startswith(DEMO_STUB_PREFIX):
+            return None
+        try:
+            response = self._client.get_object(Bucket=self._bucket, Key=s3_key)
+            return response["Body"].read(), response.get("ContentType", "")
+        except ClientError as exc:
+            logger.warning(
+                "Could not fetch s3 object: %s",
+                exc.response.get("Error", {}).get("Code", "unknown"),
+            )
+            return None
+
+    def delete_object(self, s3_key: str) -> None:
+        """Remove an object and every version of it.
+
+        Used for prescription images, which are read and then discarded. The
+        bucket is versioned, so an ordinary delete only writes a delete marker
+        and leaves the image retrievable — which would defeat the point. Every
+        version of the key goes, and the bucket's lifecycle rule on this prefix
+        is the backstop for anything this misses.
+        """
+        if s3_key.startswith(DEMO_STUB_PREFIX):
+            return
+        try:
+            versions = self._client.list_object_versions(
+                Bucket=self._bucket, Prefix=s3_key,
+            )
+            # A prefix search can return neighbours, so match the key exactly.
+            doomed = [
+                {"Key": entry["Key"], "VersionId": entry["VersionId"]}
+                for entry in (versions.get("Versions", [])
+                              + versions.get("DeleteMarkers", []))
+                if entry.get("Key") == s3_key
+            ]
+            if doomed:
+                self._client.delete_objects(
+                    Bucket=self._bucket, Delete={"Objects": doomed, "Quiet": True},
+                )
+            else:
+                self._client.delete_object(Bucket=self._bucket, Key=s3_key)
+        except ClientError as exc:
+            logger.warning(
+                "Could not delete s3 object: %s",
+                exc.response.get("Error", {}).get("Code", "unknown"),
+            )
+
     def key_exists(self, s3_key: str) -> bool:
         try:
             self._client.head_object(Bucket=self._bucket, Key=s3_key)

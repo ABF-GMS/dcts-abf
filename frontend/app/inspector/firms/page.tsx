@@ -28,6 +28,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { apiGet, apiPatch } from "@/lib/api";
+import type { DocVerificationStatus, GstinVerificationStatus } from "@/types";
 
 type FirmStatus = "PENDING" | "APPROVED" | "REJECTED" | "SUSPENDED";
 
@@ -53,17 +54,27 @@ interface FirmRow {
   drug_license_doc: string | null;
   gst_cert_doc: string | null;
   cin_doc_s3_key: string | null;
-  gstin_verification_status:
-    "PENDING" | "VERIFIED" | "MISMATCH" | "FAILED" | null;
+  gstin_verification_status: GstinVerificationStatus | null;
   gstin_verification_notes: string | null;
-  drug_license_verification_status:
-    "PENDING" | "VERIFIED" | "MISMATCH" | "FAILED" | null;
+  drug_license_verification_status: DocVerificationStatus | null;
 }
 
 interface FirmListResponse {
   items: FirmRow[];
   total?: number;
 }
+
+// Every value of GstinVerificationStatus. The message key used to be built out
+// of the status string, so the three statuses with no matching key threw
+// instead of rendering.
+const GSTIN_STATUS_KEYS: Record<GstinVerificationStatus, string> = {
+  PENDING: "verificationPending",
+  VERIFIED: "verificationVerified",
+  MISMATCH: "verificationMismatch",
+  INACTIVE: "verificationInactive",
+  NOT_FOUND: "verificationNotFound",
+  UNAVAILABLE: "verificationUnavailable",
+};
 
 const STATUS_STYLE: Record<FirmStatus, string> = {
   PENDING: "bg-amber-100 text-amber-800",
@@ -203,9 +214,7 @@ function FirmCard({ firm, onAction }: { firm: FirmRow; onAction: () => void }) {
         <div>
           <span className="text-gray-400">{t("gstinStatus")}</span>{" "}
           {firm.gstin_verification_status
-            ? t(
-                `verification${firm.gstin_verification_status[0]}${firm.gstin_verification_status.slice(1).toLowerCase()}`,
-              )
+            ? t(GSTIN_STATUS_KEYS[firm.gstin_verification_status] ?? "verificationUnknown")
             : "—"}
         </div>
         <div>

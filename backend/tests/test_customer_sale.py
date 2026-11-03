@@ -109,6 +109,8 @@ def _dispense_request(batch_id: str, units: int, invoice_no: str) -> CustomerSal
         batch_id=batch_id, units_dispensed=units, customer_name="Walk-in Patient",
         prescriber_name="Dr Test", prescriber_registration_no="REG-001",
         prescription_doc_s3_key="s3://demo-dcts/prescriptions/test.pdf",
+        # Demo keys are not readable from S3, so the date is the hand-entered one.
+        prescription_date=date.today() - timedelta(days=2),
         invoice_no=invoice_no, invoice_date=date.today(),
     )
 

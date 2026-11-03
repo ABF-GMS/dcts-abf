@@ -37,13 +37,16 @@ resource "aws_iam_role_policy" "backend_s3" {
           "s3:PutObject",
           "s3:GetObject",
           "s3:DeleteObject",
+          # Prescription images are deleted once read, and the bucket is
+          # versioned, so every version of the key has to go with them.
+          "s3:DeleteObjectVersion",
           "s3:HeadObject",
         ]
         Resource = "${aws_s3_bucket.documents.arn}/*"
       },
       {
         Effect   = "Allow"
-        Action   = ["s3:ListBucket"]
+        Action   = ["s3:ListBucket", "s3:ListBucketVersions"]
         Resource = aws_s3_bucket.documents.arn
       }
     ]

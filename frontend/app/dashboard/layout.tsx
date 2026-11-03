@@ -189,7 +189,9 @@ export default function DashboardLayout({
       label: tNav("moleculeApprovals"),
       icon: FlaskConical,
       alwaysShow: false,
-      show: isMfr,
+      // C&F agents manage approvals for the out-of-state manufacturers they
+      // record, so Punjab-bound stock has an approved molecule behind it.
+      show: isMfr || isCf,
     },
     {
       href: "/dashboard/drug-authorizations",

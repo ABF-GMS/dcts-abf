@@ -23,6 +23,10 @@ import { Button } from "@/components/ui/button"
 import { NotificationBell } from "@/components/NotificationBell"
 import { LanguageSwitcher } from "@/components/LanguageSwitcher"
 import { useTranslations } from "next-intl"
+import { useQuery } from "@tanstack/react-query"
+
+import { apiGet } from "@/lib/api"
+import type { InspectorDistrictsResponse } from "@/types"
 
 const SIDEBAR_KEY = "inspector_sidebar_collapsed"
 
@@ -35,6 +39,15 @@ export default function InspectorLayout({ children }: { children: React.ReactNod
   const [loading, setLoading] = useState(true)
   const [collapsed, setCollapsed] = useState(false)
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
+
+  // Declared with the other hooks so it runs before the loading guard below.
+  const { data: myDistricts } = useQuery<InspectorDistrictsResponse>({
+    queryKey: ["inspector", "me", "districts"],
+    queryFn: () => apiGet("/v1/inspector/me/districts"),
+    enabled: profile?.node_type === "INSPECTOR",
+    staleTime: 5 * 60_000,
+  })
+  const districts = myDistricts?.districts ?? []
 
   useEffect(() => {
     if (typeof window === "undefined") return
@@ -86,6 +99,12 @@ export default function InspectorLayout({ children }: { children: React.ReactNod
     router.push("/sign-in")
   }
 
+  // Every district this inspector covers, not just the primary one kept on
+  // their own node row.
+  const districtLabel = districts.length
+    ? districts.map((d) => d.name).join(", ")
+    : profile.district ?? "-"
+
   const navItems: Array<{
     href: string
     label: string
@@ -128,8 +147,11 @@ export default function InspectorLayout({ children }: { children: React.ReactNod
               </div>
               <div className="min-w-0">
                 <p className="text-xs font-bold text-gray-900 leading-none">{tNav("inspectorTitle")}</p>
-                <p className="text-[10px] text-gray-400 mt-0.5 truncate">
-                  {tNav("districtSubtitle", { district: profile.district ?? "-" })}
+                <p
+                  className="text-[10px] text-gray-400 mt-0.5 truncate"
+                  title={districtLabel}
+                >
+                  {tNav("districtSubtitle", { district: districtLabel })}
                 </p>
               </div>
             </div>
