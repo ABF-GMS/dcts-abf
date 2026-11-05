@@ -26,6 +26,8 @@ export const analysisApi = {
     to_date: string
     manufacturer_id?: string
     drug_code?: string
+    /** The manufacturer's own batch number. Matched exactly, ignoring case. */
+    batch_no?: string
   }) => apiGet<FlowchartResponse>(`/v1/admin/flowchart${qs(params)}`),
 
   heatmap: (params: {

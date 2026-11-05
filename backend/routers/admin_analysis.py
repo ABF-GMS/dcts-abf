@@ -65,6 +65,11 @@ class FlowchartResponse(BaseModel):
     filters: dict[str, str | None]
     total_dispatched_qty: int
     entity_count: int
+    # How many registered batches carry the number searched for, ignoring the
+    # date window. It separates "no such batch" from "that batch did not move
+    # in these dates", which otherwise both render as an empty chart. Zero
+    # when no batch number was given.
+    matching_batches: int = 0
 
 
 @router.get(
@@ -82,6 +87,13 @@ async def flowchart(
                     "the principal's node_id.",
     ),
     drug_code: str | None = Query(default=None),
+    batch_no: str | None = Query(
+        default=None,
+        description="Restrict to one manufacturer's batch number. Matched "
+                    "exactly, ignoring case. Batch numbers are the "
+                    "manufacturer's own reference and are only unique per "
+                    "manufacturer, so a number may match more than one batch.",
+    ),
     admin: NodeRegistry = _admin_dep,
     db: AsyncSession = Depends(get_db),
 ):
@@ -98,8 +110,18 @@ async def flowchart(
     hi = datetime.combine(to_date, time.max, tzinfo=UTC)
 
     edge_rows = (await db.execute(
-        _edge_query(lo, hi, manufacturer_id, drug_code)
+        _edge_query(lo, hi, manufacturer_id, drug_code, batch_no)
     )).all()
+
+    # Asked without the window, so an empty chart can tell the operator
+    # whether the batch number is wrong or the dates are.
+    matching_batches = 0
+    if batch_no:
+        matching_batches = int((await db.execute(
+            select(func.count())
+            .select_from(BatchRegistry)
+            .where(BatchRegistry.batch_no.ilike(batch_no))
+        )).scalar_one())
 
     # Entities referenced by any edge, hydrated once.
     node_ids: set[str] = set()
@@ -166,14 +188,20 @@ async def flowchart(
             "to_date": to_date.isoformat(),
             "manufacturer_id": manufacturer_id,
             "drug_code": drug_code,
+            "batch_no": batch_no,
         },
         total_dispatched_qty=total,
         entity_count=len(nodes),
+        matching_batches=matching_batches,
     ))
 
 
 def _edge_query(
-    lo: datetime, hi: datetime, manufacturer_id: str | None, drug_code: str | None,
+    lo: datetime,
+    hi: datetime,
+    manufacturer_id: str | None,
+    drug_code: str | None,
+    batch_no: str | None = None,
 ) -> Select:
     """from_node → to_node edges with confirmed and in-transit quantities."""
     confirmed = func.coalesce(
@@ -208,6 +236,11 @@ def _edge_query(
         q = q.where(BatchRegistry.manufacturer_id == manufacturer_id)
     if drug_code:
         q = q.where(TransactionLog.drug_code == drug_code)
+    if batch_no:
+        # Exact, case-insensitive. A partial match would quietly fold several
+        # batches into one tree, and a chart that claims to follow one batch
+        # while actually showing three is worse than no chart.
+        q = q.where(BatchRegistry.batch_no.ilike(batch_no))
     return q
 
 

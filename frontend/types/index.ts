@@ -1204,6 +1204,13 @@ export interface FlowchartResponse {
   filters: Record<string, string | null>
   total_dispatched_qty: number
   entity_count: number
+  /**
+   * Registered batches carrying the number searched for, ignoring the date
+   * window. Distinguishes "no such batch" from "that batch did not move in
+   * these dates", which would otherwise both render as an empty chart. Zero
+   * when no batch number was given.
+   */
+  matching_batches: number
 }
 
 // ─── Admin monitoring: district heat map ────────────────────────────────────

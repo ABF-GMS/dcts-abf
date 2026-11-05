@@ -259,13 +259,18 @@ function FlowInner({ roots, height = 620 }: Omit<Props, "resetKey">) {
       >
         <Background variant={BackgroundVariant.Dots} gap={18} size={1} color="#cbd5e1" />
         <Controls showInteractive={false} position="bottom-right" />
-        <MiniMap
-          pannable
-          zoomable
-          position="bottom-left"
-          nodeStrokeWidth={2}
-          className="!bg-white/80"
-        />
+        {/* A minimap earns its place once the chart runs off the screen. On a
+            handful of boxes it is a large empty white rectangle parked over
+            the canvas, telling you nothing you cannot already see. */}
+        {graph.nodes.length > 12 && (
+          <MiniMap
+            pannable
+            zoomable
+            position="bottom-left"
+            nodeStrokeWidth={2}
+            className="!bg-white/80"
+          />
+        )}
       </ReactFlow>
 
       {/* ── Whole-chart controls ──────────────────────────────────────── */}
