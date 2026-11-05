@@ -7,6 +7,7 @@ import { apiGet } from "@/lib/api"
 import { analysisApi } from "@/lib/analysis"
 import { AdminMonitoringTabs } from "@/components/PortalSectionTabs"
 import { DistrictChoropleth, type DistrictValue } from "@/components/DistrictChoropleth"
+import { HEAT_SHADES } from "@/lib/districts"
 import { NODE_TYPE_LABELS } from "@/types"
 import type {
   Formulation,
@@ -104,11 +105,8 @@ export default function AdminHeatmapPage() {
       districts.map((d) => ({
         district: d.district,
         value: d.current_value,
+        previous: d.previous_value,
         changePct: d.change_pct,
-        caption:
-          d.change_pct === null
-            ? `was ${fmt(d.previous_value)}`
-            : `was ${fmt(d.previous_value)} · ${d.change_pct > 0 ? "+" : ""}${d.change_pct}%`,
       })),
     [districts],
   )
@@ -258,11 +256,7 @@ export default function AdminHeatmapPage() {
                 <span
                   className="h-3 w-5 rounded-sm ring-1 ring-black/5"
                   style={{
-                    backgroundColor: max > 0
-                      ? ["#f1f5f9", "#fde8d7", "#fac89b", "#f59e5f", "#ea7317", "#c2410c"][
-                          Math.min(5, i + 1)
-                        ]
-                      : "#f1f5f9",
+                    backgroundColor: max > 0 ? HEAT_SHADES[Math.min(5, i + 1)] : HEAT_SHADES[0],
                   }}
                 />
                 {b.label}

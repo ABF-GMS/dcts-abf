@@ -82,6 +82,11 @@ services:
     environment:
       # API URL used by the browser — must be reachable from the host machine
       NEXT_PUBLIC_API_URL: http://localhost:8101
+      # Basemap under the Monitoring heat map. Put the key in a .env file beside
+      # this one (see frontend/.env.example); without it the heat map falls back
+      # to its tile grid and nothing else changes.
+      NEXT_PUBLIC_GOOGLE_MAPS_API_KEY: ${NEXT_PUBLIC_GOOGLE_MAPS_API_KEY:-}
+      NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID: ${NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID:-}
       # Windows bind mounts don't deliver file-change events into the
       # container, so Fast Refresh never fires and edits need a restart.
       # Polling costs a little CPU and makes hot-reload work again.
