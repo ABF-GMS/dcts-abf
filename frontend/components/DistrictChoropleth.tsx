@@ -19,7 +19,13 @@
  */
 
 import { useEffect, useState } from "react"
-import { matchKey, shadeFor, inkOn } from "@/lib/districts"
+import {
+  MISSING_POLYGON,
+  canonicalDistrict,
+  inkOn,
+  matchKey,
+  shadeFor,
+} from "@/lib/districts"
 import { GoogleDistrictMap, type MapDistrict } from "./map/GoogleDistrictMap"
 import { SvgDistrictMap, parseGeoJson, type GeoFeature } from "./map/SvgDistrictMap"
 
@@ -59,6 +65,32 @@ export function DistrictChoropleth({
       .finally(() => setGeoChecked(true))
     return () => ctrl.abort()
   }, [])
+
+  // A district the registry reports but no polygon covers is simply not
+  // drawn, which on screen is indistinguishable from a district where
+  // nothing happened — the worst kind of bug, because the page still looks
+  // right. The check lives here rather than in a renderer so it fires
+  // whichever one is on screen. One vowel in "Shaheed"/"Shahid" was enough
+  // to hide a district until this caught it.
+  useEffect(() => {
+    if (process.env.NODE_ENV === "production") return
+    if (!features?.length || !values.length) return
+    const drawn = new Set(features.map((f) => matchKey(f.district)))
+    const missing = [
+      ...new Set(
+        values
+          .map((v) => canonicalDistrict(v.district))
+          .filter((d) => !drawn.has(matchKey(d)) && !(d in MISSING_POLYGON)),
+      ),
+    ]
+    if (missing.length) {
+      console.warn(
+        `[heatmap] no boundary polygon for: ${missing.join(", ")}. ` +
+          "Add an alias to ALIASES in lib/districts.ts, or refresh " +
+          "public/geo/punjab-districts.geojson.",
+      )
+    }
+  }, [features, values])
 
   if (!geoChecked) {
     return (

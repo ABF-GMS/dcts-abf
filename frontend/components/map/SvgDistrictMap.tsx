@@ -22,13 +22,21 @@ import {
   isMarkerOnly,
   matchKey,
   shadeFor,
+  worthLabelling,
 } from "@/lib/districts"
 import { DistrictCallouts, type CalloutDatum } from "./DistrictCallouts"
 import type { MapDistrict } from "./GoogleDistrictMap"
 
-const VIEW_W = 760
-const VIEW_H = 520
-/** Matches the Google renderer's margins, so cards sit in the same places. */
+/**
+ * Margins kept clear for callout cards, matching the Google renderer's
+ * `FIT_PADDING` so the two lay out identically.
+ *
+ * The viewBox is the container's own pixel size rather than a fixed
+ * 760×520, so one viewBox unit is one pixel and the shapes fill the band
+ * between these margins. A fixed viewBox letterboxes inside the container
+ * and then pads again inside the viewBox, which shrinks the state to a
+ * blob in the middle with enormous leader lines reaching out to it.
+ */
 const PAD_X = 168
 const PAD_Y = 16
 
@@ -62,15 +70,15 @@ function boundsOf(features: GeoFeature[]) {
   return { minLon, maxLon, minLat, maxLat }
 }
 
-function projector(b: ReturnType<typeof boundsOf>) {
+function projector(b: ReturnType<typeof boundsOf>, w: number, h: number) {
   const lonSpan = Math.max(1e-6, b.maxLon - b.minLon)
   const latSpan = Math.max(1e-6, b.maxLat - b.minLat)
   const scale = Math.min(
-    (VIEW_W - PAD_X * 2) / lonSpan,
-    (VIEW_H - PAD_Y * 2) / latSpan,
+    (w - PAD_X * 2) / lonSpan,
+    (h - PAD_Y * 2) / latSpan,
   )
-  const offX = (VIEW_W - lonSpan * scale) / 2
-  const offY = (VIEW_H - latSpan * scale) / 2
+  const offX = (w - lonSpan * scale) / 2
+  const offY = (h - latSpan * scale) / 2
   return (lon: number, lat: number): [number, number] => [
     offX + (lon - b.minLon) * scale,
     // SVG y grows downward; latitude grows upward.
@@ -114,34 +122,28 @@ export function SvgDistrictMap({
     return m
   }, [values])
 
-  const project = useMemo(() => projector(boundsOf(features)), [features])
-
-  const shapes = useMemo(
-    () => features.map((f) => ({ feature: f, d: pathFor(f, project) })),
-    [features, project],
+  const project = useMemo(
+    () => projector(boundsOf(features), box.w, box.h),
+    [features, box],
   )
 
-  /**
-   * The SVG is letterboxed inside the container by `xMidYMid meet`, so a
-   * viewBox coordinate is not a container pixel. Callouts are plain HTML
-   * positioned over the top, so they need the real transform.
-   */
-  const toPixels = useMemo(() => {
-    const scale = Math.min(box.w / VIEW_W, box.h / VIEW_H)
-    const dx = (box.w - VIEW_W * scale) / 2
-    const dy = (box.h - VIEW_H * scale) / 2
-    return (x: number, y: number): [number, number] => [dx + x * scale, dy + y * scale]
-  }, [box])
+  const shapes = useMemo(
+    () =>
+      box.w > 0 && box.h > 0
+        ? features.map((f) => ({ feature: f, d: pathFor(f, project) }))
+        : [],
+    [features, project, box],
+  )
 
   const callouts: CalloutDatum[] = useMemo(() => {
     if (box.w <= 0 || box.h <= 0) return []
     const out: CalloutDatum[] = []
     for (const v of values) {
+      if (!worthLabelling(v, selected)) continue
       const name = canonicalDistrict(v.district)
       const c = DISTRICT_CENTROIDS[name]
       if (!c) continue
-      const [vx, vy] = project(c[1], c[0])
-      const [x, y] = toPixels(vx, vy)
+      const [x, y] = project(c[1], c[0])
       out.push({
         district: name,
         x,
@@ -154,7 +156,7 @@ export function SvgDistrictMap({
       })
     }
     return out
-  }, [values, project, toPixels, box, max])
+  }, [values, project, box, max, selected])
 
   const active = hover ?? selected ?? null
 
@@ -165,8 +167,7 @@ export function SvgDistrictMap({
         .dc-shape:hover { stroke: #0f172a; stroke-width: 1.8; }
       `}</style>
       <svg
-        viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
-        preserveAspectRatio="xMidYMid meet"
+        viewBox={`0 0 ${Math.max(1, box.w)} ${Math.max(1, box.h)}`}
         className="absolute inset-0 h-full w-full"
         role="img"
         aria-label="District heat map"

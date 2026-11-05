@@ -37,10 +37,14 @@ const ALIASES: Record<string, string> = {
   sahibzadaajitsinghnagar: "S.A.S. Nagar",
   ajitgarh: "S.A.S. Nagar",
   // Renamed Shahid Bhagat Singh Nagar in 2008; still widely Nawanshahr.
+  // The registry spells it "Shaheed", the boundary file "Shahid" — the one
+  // vowel is the whole difference, and it is enough to leave the district
+  // unshaded, so both spellings are listed.
   nawanshahr: "Shahid Bhagat Singh Nagar",
   nawansahar: "Shahid Bhagat Singh Nagar",
   sbsnagar: "Shahid Bhagat Singh Nagar",
   shahidbhagatsinghnagar: "Shahid Bhagat Singh Nagar",
+  shaheedbhagatsinghnagar: "Shahid Bhagat Singh Nagar",
   // Ropar is the colloquial form of Rupnagar.
   ropar: "Rupnagar",
   rupnagar: "Rupnagar",
@@ -147,4 +151,22 @@ export function shadeFor(value: number, max: number): string {
 /** Readable ink for a swatch of `shadeFor(value, max)`. */
 export function inkOn(value: number, max: number): string {
   return max > 0 && value / max > 0.55 ? "#ffffff" : "#1f2937"
+}
+
+/**
+ * Should this district get a callout card?
+ *
+ * A card reading "0, was 0, new" costs a slot, a leader line and a piece of
+ * the reader's attention to say nothing happened — and with a narrow filter
+ * most of Punjab is zero, so the map fills with cards that all say the same
+ * thing while the one district that moved is lost among them. Districts with
+ * no movement stay shaded and unlabelled; the table below the map is where
+ * you go to confirm a zero.
+ */
+export function worthLabelling(
+  d: { district: string; value: number; previous?: number },
+  selected?: string | null,
+): boolean {
+  if (selected && matchKey(selected) === matchKey(d.district)) return true
+  return d.value > 0 || (d.previous ?? 0) > 0
 }

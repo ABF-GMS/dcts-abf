@@ -24,12 +24,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Loader } from "@googlemaps/js-api-loader"
 import {
   DISTRICT_CENTROIDS,
-  MISSING_POLYGON,
   PUNJAB_BOUNDS,
   canonicalDistrict,
   isMarkerOnly,
   matchKey,
   shadeFor,
+  worthLabelling,
 } from "@/lib/districts"
 import { DistrictCallouts, type CalloutDatum } from "./DistrictCallouts"
 
@@ -172,24 +172,6 @@ export function GoogleDistrictMap({
             onUnavailable?.(`No features parsed from ${GEOJSON_URL}.`)
             return
           }
-          if (process.env.NODE_ENV !== "production") {
-            // A district the registry reports but no polygon covers would
-            // otherwise simply not be drawn, which is indistinguishable from
-            // a district where nothing happened.
-            const drawn = new Set(
-              feats.map((f) => matchKey(String(f.getProperty("district") ?? ""))),
-            )
-            const missing = values
-              .map((v) => canonicalDistrict(v.district))
-              .filter((d) => !drawn.has(matchKey(d)) && !(d in MISSING_POLYGON))
-            if (missing.length) {
-              console.warn(
-                "[heatmap] no boundary polygon for: " +
-                  [...new Set(missing)].join(", ") +
-                  ". Add an alias in lib/districts.ts or refresh public/geo/punjab-districts.geojson.",
-              )
-            }
-          }
           setReady(true)
         })
 
@@ -253,6 +235,7 @@ export function GoogleDistrictMap({
 
     const out: CalloutDatum[] = []
     for (const v of values) {
+      if (!worthLabelling(v, selected)) continue
       const name = canonicalDistrict(v.district)
       const c = DISTRICT_CENTROIDS[name]
       if (!c) continue
@@ -272,7 +255,7 @@ export function GoogleDistrictMap({
       })
     }
     return out
-  }, [values, bounds, box, max])
+  }, [values, bounds, box, max, selected])
 
   const hovered = hover ?? selected ?? null
 
