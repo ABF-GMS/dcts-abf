@@ -125,12 +125,20 @@ export function GoogleDistrictMap({
       const isSel =
         selectedRef.current != null &&
         matchKey(selectedRef.current) === matchKey(name)
+      const value = row?.value ?? 0
       return {
-        fillColor: shadeFor(row?.value ?? 0, maxRef.current),
-        fillOpacity: 0.82,
-        strokeColor: isSel ? "#0f172a" : "#ffffff",
-        strokeWeight: isSel ? 2.4 : 1,
-        strokeOpacity: 1,
+        fillColor: shadeFor(value, maxRef.current),
+        // A district where nothing moved is barely tinted, so the basemap —
+        // the whole reason for being on Google rather than a bare SVG — stays
+        // readable underneath it. Districts that did move take a solid enough
+        // fill to carry their colour.
+        fillOpacity: value > 0 ? 0.78 : 0.22,
+        // Slate rather than white. Over terrain tiles a white hairline
+        // disappears completely, and a choropleth whose districts you cannot
+        // make out is just a tinted map.
+        strokeColor: isSel ? "#0f172a" : "#334155",
+        strokeWeight: isSel ? 2.6 : 1.1,
+        strokeOpacity: isSel ? 1 : 0.55,
         cursor: "pointer",
         zIndex: isSel ? 3 : 1,
       }
@@ -216,6 +224,16 @@ export function GoogleDistrictMap({
   useEffect(() => {
     if (ready) mapRef.current?.data.setStyle(styleFor)
   }, [ready, byKey, max, selected, styleFor])
+
+  // ── Re-frame whenever the container changes size ───────────────────────
+  // `fitBounds` at construction time is computed against whatever width the
+  // div happened to have then. Collapse the sidebar or resize the window and
+  // the zoom is left over from the old size, with Punjab off-centre. The map
+  // is immobile, so there is no user viewport to fight with here.
+  useEffect(() => {
+    if (!ready || box.w <= 0 || box.h <= 0) return
+    mapRef.current?.fitBounds(PUNJAB_BOUNDS, FIT_PADDING)
+  }, [ready, box])
 
   // ── Track the container so callouts can be laid out in its margins ─────
   useEffect(() => {
