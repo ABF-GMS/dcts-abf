@@ -152,6 +152,12 @@ export function GoogleDistrictMap({
       .then((lib) => {
         if (cancelled || !hostRef.current) return
         const map = new lib.Map(hostRef.current, {
+          // Without this, `fitBounds` may only land on whole zoom levels. When
+          // Punjab plus the callout margins doesn't quite fit at zoom N it
+          // drops to N-1, which halves the scale and leaves the state a patch
+          // in the middle of Himachal and Rajasthan. Fractional zoom lets it
+          // settle exactly on the bounds we asked for.
+          isFractionalZoomEnabled: true,
           mapId: mapId || undefined,
           // A styled map is configured in the Cloud console when a mapId is
           // in play, and passing `styles` as well is an error there.
