@@ -156,7 +156,7 @@ class DocVerificationStatusEnum(str, enum.Enum):
     VERIFIED    = "VERIFIED"     # Number found in document text
     MISMATCH    = "MISMATCH"     # OCR ran, expected number not found
     UNREADABLE  = "UNREADABLE"  # OCR failed (poor scan / unsupported file)
-    SKIPPED     = "SKIPPED"      # Verification disabled or service unavailable
+    SKIPPED     = "SKIPPED"      # Not checked: disabled, or OCR unavailable (IAM / credentials / throttling)
 
 
 class GstinVerificationStatusEnum(str, enum.Enum):

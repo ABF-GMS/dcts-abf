@@ -1,5 +1,110 @@
 # DCTS — Development Session Changes
 
+## 2026-11-12 — Textract & Cognito IAM gaps, honest OCR failure reporting
+
+Two AWS actions the backend calls were absent from the Terraform-defined
+backend role. On the current vendor-held account this goes unnoticed, because
+the backend runs on the `oab_personal` profile's own broad credentials rather
+than the role; on an account built purely by `terraform apply`, both calls
+would have failed with `AccessDeniedException`.
+
+- **`textract:DetectDocumentText`** — used by `DocumentVerificationService` to
+  OCR a firm's drug licence and GST certificate at registration and confirm the
+  declared number appears in the document. (Not the prescription path, which
+  reads images with Gemini on Vertex AI.) Granted as its own
+  `textract-document-ocr` policy. `Resource = "*"` is forced: Textract exposes
+  no resource type to scope an action to, so least privilege here is the action
+  list, not a narrower resource.
+  No bucket-policy change is needed — the synchronous API fetches the S3 object
+  under the caller's own permissions, which the existing `s3-documents-access`
+  policy covers, and there is no Textract service principal for bucket reads.
+  If the bucket ever moves from SSE-S3 (AES256) to a customer-managed KMS key,
+  the role will also need `kms:Decrypt`.
+- **`cognito-idp:AdminDeleteUser`** — called whenever an admin deletes a firm or
+  an inspector (`routers/admin.py:882`, `:1735` via
+  `CognitoService.admin_delete_user`). Added to `cognito-userpool-access`.
+- **Async Textract actions deliberately not granted.** `StartDocumentAnalysis` /
+  `GetDocumentAnalysis` (the multi-page / >10MB path the service docstring
+  mentions) are unused, and the actions alone would not make that path work —
+  it also needs an SNS topic, a Textract service role to publish to it, and
+  `iam:PassRole`. Grant them together, if and when the code switches.
+
+### A permissions failure no longer looks like a bad scan
+
+Previously every `ClientError` returned `UNREADABLE` and logged at WARNING, so
+an inspector seeing every firm's licence and GST certificate marked unreadable
+would reasonably have concluded the firms were uploading bad scans — sending
+them after the wrong party while the actual fault was our own IAM policy.
+Textract error codes are now classified by cause:
+
+| Cause | Status | Log |
+|---|---|---|
+| IAM / credentials (`AccessDeniedException`, `UnrecognizedClientException`, expired or invalid token) | `SKIPPED` | **ERROR** |
+| Throttling / service-side (`ThrottlingException`, `InternalServerError`, …) | `SKIPPED` | WARNING |
+| Object unfetchable (`InvalidS3ObjectException` — wrong key, wrong region, or missing `s3:GetObject`) | `UNREADABLE` | **ERROR** |
+| Genuine document rejection (`UnsupportedDocumentException`, `DocumentTooLargeException`, …) | `UNREADABLE` | WARNING |
+
+`BotoCoreError` (no credentials resolved, endpoint unreachable) is now caught
+separately and also reports `SKIPPED` at ERROR. All ten classification paths
+were exercised directly with the boto3 imports stubbed.
+
+No migration or frontend change: `SKIPPED` is already in
+`doc_verification_status_enum`, the `DocVerificationStatus` TS union and the
+admin badge map.
+
+**Why the status carries the signal rather than the note.** `node_registry` has
+no notes column for the two main documents, so `_verify_documents` in
+`verification_runner` persists `res.status` and drops `res.notes` for the drug
+licence and GST certificate (only `firm_license` rows keep theirs). The status
+is the *only* thing an inspector sees for those two. Adding the columns would
+need a migration — not done here.
+
+### ⚠ Terraform changes still unapplied
+
+**No `terraform apply` has ever been run from this repository.** There is no
+state file in `terraform/` (and `main.tf` declares no remote backend, so state
+would be local), and the directory has been committed exactly once, in
+`b50d810`. The live AWS resources the backend talks to are configured by hand
+through `.env`, not by Terraform. The files below therefore describe intended
+infrastructure that does not yet exist as described — the backend role
+`dcts-<env>-backend-role` may not exist in the vendor account at all.
+
+Pending on the Government-owned account, or on the first apply anywhere:
+
+| Change | File |
+|---|---|
+| `textract:DetectDocumentText` | `terraform/iam.tf` |
+| `cognito-idp:AdminDeleteUser` | `terraform/iam.tf` |
+| `s3:DeleteObjectVersion`, `s3:ListBucketVersions` (versioned-bucket prescription deletion) | `terraform/iam.tf` |
+| `expire-prescription-images` lifecycle rule | `terraform/s3.tf` |
+
+Not AWS, but the same class of problem for handover: prescription reading
+authenticates to Vertex AI with a **GCP service-account JSON file**
+(`GOOGLE_APPLICATION_CREDENTIALS`, `gemini_project_id`). Nothing in Terraform
+provisions it, so a Government-owned deployment needs that project, service
+account and key established separately, or prescription reading fails the same
+silent way.
+
+### Also found while auditing `boto3.client(...)` against the policy, not fixed
+
+Every `boto3` client in `backend/` was compared against the role's statements.
+The backend uses exactly three services — `cognito-idp`, `s3` and `textract`.
+
+- **`s3:HeadObject` is not a real IAM action.** `S3Service.key_exists` calls
+  `head_object`, which is authorized by `s3:GetObject`; the entry in the
+  `backend_s3` policy is inert. Harmless, but it reads as coverage that is not
+  doing anything.
+- **Four Cognito actions are granted but never called:** `ListUsers`,
+  `AdminInitiateAuth`, `AdminDisableUser`, `AdminEnableUser`. The auth flows use
+  the unauthenticated client APIs (`initiate_auth`, `change_password`,
+  `confirm_sign_up`, `forgot_password`, `confirm_forgot_password`), which need
+  no IAM at all. Worth trimming on the handover account.
+- **SSM has a policy but no caller.** There is no `boto3.client("ssm")` in the
+  backend; config comes from `.env`. `ssm-parameters-read` is currently unused.
+- `inspector/firms/page.tsx` types the doc verification status as
+  `"PENDING" | "VERIFIED" | "MISMATCH" | "FAILED"` — `"FAILED"` is not in the
+  enum, and `UNREADABLE` / `SKIPPED` are missing from it.
+
 ## 2026-10-29 — Phase I point 3: prescription management
 
 Implements Summary of Changes (21 Oct 2026) Phase I point 3: a prescription
