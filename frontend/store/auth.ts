@@ -2,6 +2,7 @@ import { create } from "zustand"
 import { persist } from "zustand/middleware"
 import type { FirmProfile, AuthTokens } from "@/types"
 import { api, apiGet, apiPost } from "@/lib/api"
+import { clearQueryCache } from "@/lib/queryCache"
 
 interface AuthState {
   accessToken: string | null
@@ -26,6 +27,10 @@ export const useAuthStore = create<AuthState>()(
       isHydrated: false,
 
       signIn: async (email, password) => {
+        // Anything cached belongs to whoever was signed in before. Query keys
+        // are constants, not scoped to a firm, so a leftover entry would be
+        // served to this user as their own data.
+        clearQueryCache()
         const tokens = await apiPost<AuthTokens>("/v1/auth/token", { email, password })
         localStorage.setItem("access_token", tokens.access_token)
         document.cookie = `access_token=${tokens.access_token}; path=/; max-age=${60 * 60 * 24 * 7}; SameSite=Lax`
@@ -53,6 +58,10 @@ export const useAuthStore = create<AuthState>()(
         localStorage.removeItem("access_token")
         document.cookie = "access_token=; path=/; max-age=0"
         document.cookie = "node_type=; path=/; max-age=0"
+        // Tokens alone are not enough: the fetched data has to go too, or the
+        // next person to sign in on this browser sees this firm's stock,
+        // transactions and identity until each query refetches.
+        clearQueryCache()
         set({ accessToken: null, idToken: null, refreshToken: null, profile: null })
       },
 

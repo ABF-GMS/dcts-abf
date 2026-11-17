@@ -404,6 +404,9 @@ function StockSection({ isPatientDispenser }: { isPatientDispenser: boolean }) {
 // ─── Batches section (manufacturer) ────────────────────────────────────────
 
 function BatchesSection({ isCfAgent = false }: { isCfAgent?: boolean }) {
+  // Part of the cache key below: a manufacturer's own SKUs and a C&F agent's
+  // "no manufacturer chosen yet" would otherwise share the key "self".
+  const ownNodeId = useAuthStore((s) => s.profile?.node_id) ?? "anon"
   const t = useTranslations("inventory")
   const tCommon = useTranslations("common")
   const qc = useQueryClient()
@@ -431,7 +434,7 @@ function BatchesSection({ isCfAgent = false }: { isCfAgent?: boolean }) {
     enabled: isCfAgent,
   })
   const activeSkus = useQuery({
-    queryKey: ["inventory", "active-skus", mfrNodeId || "self"],
+    queryKey: ["inventory", "active-skus", ownNodeId, mfrNodeId || "self"],
     queryFn: () => inventoryApi.listActiveSkus(isCfAgent ? mfrNodeId : null),
     enabled: showForm && (!isCfAgent || !!mfrNodeId),
   })

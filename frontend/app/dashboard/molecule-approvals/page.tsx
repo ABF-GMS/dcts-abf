@@ -53,6 +53,20 @@ const STATUS_COLOR: Record<MfrFormulationStatus, string> = {
   REJECTED:  "bg-red-100 text-red-700",
 }
 
+/** What the badge should say. The stored status lags the document date,
+ *  because the ACTIVE -> EXPIRED sweep runs on a schedule rather than at the
+ *  stroke of midnight; enforcement already goes by the date, so the row reads
+ *  as expired as soon as the document is. */
+function displayStatus(row: MoleculeApproval): MfrFormulationStatus {
+  return row.status === "ACTIVE" && row.doc_expired ? "EXPIRED" : row.status
+}
+
+/** Whether a fresh document may be uploaded against this approval. Mirrors
+ *  the server rule in `approval_reupload`. */
+function isRenewable(row: MoleculeApproval): boolean {
+  return row.status === "REJECTED" || row.status === "EXPIRED" || row.doc_expired
+}
+
 const OTHER_OPTION = "__OTHER__"
 
 async function uploadApprovalDoc(file: File): Promise<string> {
@@ -90,7 +104,12 @@ export default function MoleculeApprovalsPage() {
   })
 
   const { data, isLoading } = useQuery({
-    queryKey: ["mol-approvals", "mine", acting || "self"],
+    // Keyed by the signed-in firm as well as the manufacturer being acted
+    // for. Without the firm, a manufacturer viewing its own approvals and a
+    // C&F agent with no manufacturer chosen both key on "self" — and because
+    // the C&F's query is disabled, it would render the manufacturer's cached
+    // list without ever issuing a request to correct it.
+    queryKey: ["mol-approvals", "mine", profile?.node_id ?? "anon", acting || "self"],
     queryFn: () =>
       apiGet<MoleculeApprovalListResponse>(
         `/v1/firms/me/molecule-approvals${actingQuery}`,
@@ -214,7 +233,12 @@ export default function MoleculeApprovalsPage() {
                     </td>
                     <td className="px-4 py-3 text-gray-600">{row.skus.length}</td>
                     <td className="px-4 py-3">
-                      <Badge className={STATUS_COLOR[row.status]}>{tStatus(row.status.toLowerCase())}</Badge>
+                      {/* An ACTIVE row whose document has lapsed is shown as
+                          expired: that is what enforcement already goes by,
+                          and the status only catches up when the sweep runs. */}
+                      <Badge className={STATUS_COLOR[displayStatus(row)]}>
+                        {tStatus(displayStatus(row).toLowerCase())}
+                      </Badge>
                     </td>
                     <td className="px-4 py-3 text-xs text-gray-500">
                       {row.reviewed_at
@@ -225,12 +249,12 @@ export default function MoleculeApprovalsPage() {
                       )}
                     </td>
                     <td className="px-4 py-3 text-right space-x-1">
-                      {row.status === "ACTIVE" && (
+                      {displayStatus(row) === "ACTIVE" && (
                         <Button size="sm" variant="ghost" onClick={() => setAddingSku(row)} title={t("addSkuTooltip")}>
                           <Plus className="h-3.5 w-3.5" />
                         </Button>
                       )}
-                      {(row.status === "REJECTED" || row.status === "EXPIRED") && (
+                      {isRenewable(row) && (
                         <Button size="sm" variant="ghost" onClick={() => setReuploading(row)} title={t("reuploadDocument")}>
                           <RefreshCw className="h-3.5 w-3.5" />
                         </Button>

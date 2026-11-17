@@ -5,6 +5,7 @@ import { Toaster } from "@/components/ui/sonner"
 import { useEffect, useRef } from "react"
 import { useTranslations } from "next-intl"
 import { useAuthStore } from "@/store/auth"
+import { registerQueryClient } from "@/lib/queryCache"
 
 function AuthHydrator() {
   const hydrate = useAuthStore((s) => s.hydrate)
@@ -28,6 +29,8 @@ export function Providers({ children }: { children: React.ReactNode }) {
         queries: { retry: 1, staleTime: 30_000 },
       },
     })
+    // So the auth store can empty the cache when the signed-in firm changes.
+    registerQueryClient(queryClientRef.current)
   }
 
   return (
