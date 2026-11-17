@@ -680,6 +680,9 @@ export interface MoleculeApproval {
   doc_s3_key: string
   doc_expires_at: string
   status: MfrFormulationStatus
+  /** Document date is past. May be true while `status` still reads ACTIVE,
+   *  because the sweep that flips it runs on a schedule. */
+  doc_expired: boolean
   reviewed_by: string | null
   reviewed_at: string | null
   review_notes: string | null
@@ -1216,7 +1219,22 @@ export interface FlowchartResponse {
 // ─── Admin monitoring: district heat map ────────────────────────────────────
 
 export type HeatMetric = "sale" | "stock"
-export type HeatPeriod = "week" | "month" | "quarter" | "semi_annual" | "annual"
+export type HeatPeriod =
+  | "today"
+  | "yesterday"
+  | "last_7"
+  | "last_30"
+  | "this_month"
+  | "last_month"
+  | "custom"
+
+/** The four dates a custom period needs. All or none. */
+export interface HeatCustomRange {
+  current_from: string
+  current_to: string
+  compare_from: string
+  compare_to: string
+}
 
 export interface HeatRetailerStock {
   node_id: string

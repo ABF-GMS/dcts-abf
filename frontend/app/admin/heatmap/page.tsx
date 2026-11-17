@@ -20,11 +20,48 @@ import type {
 } from "@/types"
 
 const PERIOD_LABEL: Record<HeatPeriod, string> = {
-  week: "Week",
-  month: "Month",
-  quarter: "Quarter",
-  semi_annual: "Semi-annual",
-  annual: "Annual",
+  today: "Today",
+  yesterday: "Yesterday",
+  last_7: "Last 7 days",
+  last_30: "Last 30 days",
+  this_month: "This Month",
+  last_month: "Last Month",
+  custom: "Custom",
+}
+
+/** The four dates a custom period needs, as yyyy-mm-dd for <input type=date>. */
+type CustomRange = {
+  current_from: string
+  current_to: string
+  compare_from: string
+  compare_to: string
+}
+
+const EMPTY_RANGE: CustomRange = {
+  current_from: "",
+  current_to: "",
+  compare_from: "",
+  compare_to: "",
+}
+
+const CUSTOM_FIELDS: { key: keyof CustomRange; label: string; group: string }[] = [
+  { key: "current_from", label: "From", group: "Current period" },
+  { key: "current_to", label: "To", group: "Current period" },
+  { key: "compare_from", label: "From", group: "Compared against" },
+  { key: "compare_to", label: "To", group: "Compared against" },
+]
+
+function rangeComplete(r: CustomRange) {
+  return CUSTOM_FIELDS.every((f) => r[f.key] !== "")
+}
+
+/** The server rejects an inverted range; catching it here keeps the message
+ *  next to the field that caused it. */
+function rangeError(r: CustomRange): string | null {
+  if (!rangeComplete(r)) return null
+  if (r.current_from > r.current_to) return "Current period: From is after To."
+  if (r.compare_from > r.compare_to) return "Comparison period: From is after To."
+  return null
 }
 
 const METRIC_LABEL: Record<HeatMetric, string> = {
@@ -71,10 +108,17 @@ function ChangeBadge({ pct }: { pct: number | null }) {
 
 export default function AdminHeatmapPage() {
   const [metric, setMetric] = useState<HeatMetric>("sale")
-  const [period, setPeriod] = useState<HeatPeriod>("month")
+  const [period, setPeriod] = useState<HeatPeriod>("last_30")
+  const [custom, setCustom] = useState<CustomRange>(EMPTY_RANGE)
   const [drugCode, setDrugCode] = useState("")
   const [sched, setSched] = useState<"all" | ScheduleClass>("all")
   const [selected, setSelected] = useState<string | null>(null)
+
+  const isCustom = period === "custom"
+  const customError = isCustom ? rangeError(custom) : null
+  // A half-filled custom range would otherwise fetch the wrong window, so the
+  // query waits until all four dates are present and the right way round.
+  const canQuery = !isCustom || (rangeComplete(custom) && customError === null)
 
   const { data: formulations } = useQuery<FormulationListResponse>({
     queryKey: ["formulations"],
@@ -83,14 +127,16 @@ export default function AdminHeatmapPage() {
   })
 
   const { data, isLoading } = useQuery<HeatmapResponse>({
-    queryKey: ["admin", "heatmap", metric, period, drugCode, sched],
+    queryKey: ["admin", "heatmap", metric, period, drugCode, sched, custom],
     queryFn: () =>
       analysisApi.heatmap({
         metric,
         period,
         drug_code: drugCode || undefined,
         schedule_class: sched === "all" ? undefined : sched,
+        ...(isCustom ? custom : {}),
       }),
+    enabled: canQuery,
     refetchInterval: 60_000,
   })
 
@@ -175,6 +221,43 @@ export default function AdminHeatmapPage() {
             ))}
           </select>
         </div>
+        {isCustom && (
+          <div className="sm:col-span-2 md:col-span-4 space-y-2 border-t border-gray-100 pt-3">
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              {CUSTOM_FIELDS.map((f, i) => (
+                <div key={f.key} className="space-y-1">
+                  <label
+                    htmlFor={`heat-${f.key}`}
+                    className="text-[11px] uppercase tracking-wide text-gray-500 block"
+                  >
+                    {/* The group name only on the first field of each pair,
+                        so the two ranges read as two ranges. */}
+                    {i % 2 === 0 ? f.group : " "}
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-xs text-gray-400 w-8">{f.label}</span>
+                    <input
+                      id={`heat-${f.key}`}
+                      type="date"
+                      value={custom[f.key]}
+                      onChange={(e) =>
+                        setCustom((c) => ({ ...c, [f.key]: e.target.value }))
+                      }
+                      className="flex-1 min-w-0 text-sm border border-gray-200 rounded-md px-2 py-1.5 bg-white"
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+            {customError ? (
+              <p className="text-xs text-red-600">{customError}</p>
+            ) : !rangeComplete(custom) ? (
+              <p className="text-xs text-gray-500">
+                Pick all four dates to compare the two periods.
+              </p>
+            ) : null}
+          </div>
+        )}
         <div className="space-y-1">
           <label className="text-[11px] uppercase tracking-wide text-gray-500">Drug</label>
           <select

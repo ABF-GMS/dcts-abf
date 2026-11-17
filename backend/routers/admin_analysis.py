@@ -12,7 +12,7 @@ import calendar
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -247,11 +247,10 @@ def _edge_query(
 # ─── Heat map ────────────────────────────────────────────────────────────────
 
 HeatMetric = Literal["sale", "stock"]
-HeatPeriod = Literal["week", "month", "quarter", "semi_annual", "annual"]
-
-_PERIOD_MONTHS: dict[str, int] = {
-    "month": 1, "quarter": 3, "semi_annual": 6, "annual": 12,
-}
+HeatPeriod = Literal[
+    "today", "yesterday", "last_7", "last_30",
+    "this_month", "last_month", "custom",
+]
 
 
 def _minus_months(d: date, months: int) -> date:
@@ -262,21 +261,104 @@ def _minus_months(d: date, months: int) -> date:
     return date(year, month, min(d.day, calendar.monthrange(year, month)[1]))
 
 
-def _period_bounds(period: str, as_of: date) -> tuple[date, date, date, date]:
+def _preceding(start: date, end: date) -> tuple[date, date]:
+    """The window of equal length ending the day before `start`."""
+    span = (end - start).days
+    prev_end = start - timedelta(days=1)
+    return prev_end - timedelta(days=span), prev_end
+
+
+def _period_bounds(
+    period: str,
+    as_of: date,
+    custom: tuple[date, date, date, date] | None = None,
+) -> tuple[date, date, date, date]:
     """(current_start, current_end, previous_start, previous_end).
 
-    Both windows are the same length and do not overlap, so the percentage
-    change between them is meaningful.
+    Every preset compares against the window of the same length immediately
+    before it, so the percentage change is meaningful. The month presets are
+    the one place that needs care: "this month" is month-to-date, so it is
+    compared against the same number of days at the start of last month rather
+    than against a full month, which would always read as a fall.
+
+    `custom` carries the four dates the caller chose and is used as given; the
+    two windows may then be any length and in any relation to each other.
     """
-    if period == "week":
-        cur_start = as_of - timedelta(days=6)
-        prev_end = cur_start - timedelta(days=1)
-        return cur_start, as_of, prev_end - timedelta(days=6), prev_end
-    months = _PERIOD_MONTHS[period]
-    cur_start = _minus_months(as_of, months) + timedelta(days=1)
-    prev_end = cur_start - timedelta(days=1)
-    prev_start = _minus_months(prev_end, months) + timedelta(days=1)
-    return cur_start, as_of, prev_start, prev_end
+    if period == "custom":
+        if custom is None:
+            raise ValueError("custom period requires four dates")
+        return custom
+    if period == "today":
+        return as_of, as_of, as_of - timedelta(days=1), as_of - timedelta(days=1)
+    if period == "yesterday":
+        day = as_of - timedelta(days=1)
+        before = day - timedelta(days=1)
+        return day, day, before, before
+    if period in ("last_7", "last_30"):
+        span = 7 if period == "last_7" else 30
+        cur_start = as_of - timedelta(days=span - 1)
+        return cur_start, as_of, *_preceding(cur_start, as_of)
+    if period == "this_month":
+        cur_start = as_of.replace(day=1)
+        # Same elapsed span, anchored to the first of the previous month.
+        prev_start = _minus_months(cur_start, 1)
+        days_in = (as_of - cur_start).days
+        prev_end = min(
+            prev_start + timedelta(days=days_in),
+            date(prev_start.year, prev_start.month,
+                 calendar.monthrange(prev_start.year, prev_start.month)[1]),
+        )
+        return cur_start, as_of, prev_start, prev_end
+    if period == "last_month":
+        cur_end = as_of.replace(day=1) - timedelta(days=1)
+        cur_start = cur_end.replace(day=1)
+        prev_start = _minus_months(cur_start, 1)
+        prev_end = date(prev_start.year, prev_start.month,
+                        calendar.monthrange(prev_start.year, prev_start.month)[1])
+        return cur_start, cur_end, prev_start, prev_end
+    raise ValueError(f"unknown period {period!r}")
+
+
+def _validate_custom(
+    period: str,
+    current_from: date | None,
+    current_to: date | None,
+    compare_from: date | None,
+    compare_to: date | None,
+) -> tuple[date, date, date, date] | None:
+    """Check the four custom dates, or confirm none were needed.
+
+    The two windows are allowed to differ in length and to overlap: the
+    operator picked them deliberately, and refusing an overlap would block a
+    legitimate comparison such as a month against the same month last year.
+    Only an inverted range is rejected, because that is always a mistake.
+    """
+    supplied = [current_from, current_to, compare_from, compare_to]
+    if period != "custom":
+        if any(d is not None for d in supplied):
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                detail="current_from/current_to/compare_from/compare_to apply "
+                       "only when period=custom",
+            )
+        return None
+    if any(d is None for d in supplied):
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            detail="period=custom needs current_from, current_to, compare_from "
+                   "and compare_to",
+        )
+    if current_from > current_to:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            detail="current_from must not be after current_to",
+        )
+    if compare_from > compare_to:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            detail="compare_from must not be after compare_to",
+        )
+    return current_from, current_to, compare_from, compare_to
 
 
 class RetailerStock(BaseModel):
@@ -329,9 +411,21 @@ _METRIC_LABEL: dict[str, str] = {
 )
 async def heatmap(
     metric: HeatMetric = Query(default="sale"),
-    period: HeatPeriod = Query(default="month"),
+    period: HeatPeriod = Query(default="last_30"),
     as_of: date | None = Query(
         default=None, description="End of the current window; defaults to today",
+    ),
+    current_from: date | None = Query(
+        default=None, description="Custom period only: start of the current window",
+    ),
+    current_to: date | None = Query(
+        default=None, description="Custom period only: end of the current window",
+    ),
+    compare_from: date | None = Query(
+        default=None, description="Custom period only: start of the comparison window",
+    ),
+    compare_to: date | None = Query(
+        default=None, description="Custom period only: end of the comparison window",
     ),
     drug_code: str | None = Query(default=None),
     schedule_class: ScheduleClassEnum | None = Query(default=None),
@@ -349,7 +443,10 @@ async def heatmap(
     the window, and the comparison is on receipts.
     """
     today = as_of or datetime.now(UTC).date()
-    cur_start, cur_end, prev_start, prev_end = _period_bounds(period, today)
+    custom = _validate_custom(
+        period, current_from, current_to, compare_from, compare_to,
+    )
+    cur_start, cur_end, prev_start, prev_end = _period_bounds(period, today, custom)
 
     districts = list((await db.execute(
         select(GeographyDistrict.name)

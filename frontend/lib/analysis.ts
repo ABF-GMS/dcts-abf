@@ -36,6 +36,11 @@ export const analysisApi = {
     as_of?: string
     drug_code?: string
     schedule_class?: ScheduleClass
+    /** Only with period="custom", and then all four are required. */
+    current_from?: string
+    current_to?: string
+    compare_from?: string
+    compare_to?: string
   }) => apiGet<HeatmapResponse>(`/v1/admin/heatmap${qs(params)}`),
 
   /** Picker source for both the flowchart and stakeholder views. */
