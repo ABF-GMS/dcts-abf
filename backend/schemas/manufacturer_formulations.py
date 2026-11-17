@@ -78,6 +78,11 @@ class MoleculeApprovalResponse(BaseModel):
     doc_expires_at: date
 
     status: MfrFormulationStatusEnum
+    # True once doc_expires_at is in the past, whatever `status` still says.
+    # The two can disagree: the sweep that flips ACTIVE -> EXPIRED runs on a
+    # schedule, so between runs an approval can be live by status and lapsed
+    # by document. Enforcement already goes by the date, and so should the UI.
+    doc_expired: bool = False
 
     reviewed_by: str | None = None
     reviewed_at: datetime | None = None

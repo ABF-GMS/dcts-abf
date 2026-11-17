@@ -80,6 +80,7 @@ def _hydrate_approval(
         doc_s3_key=row.doc_s3_key,
         doc_expires_at=row.doc_expires_at,
         status=row.status,
+        doc_expired=row.doc_expires_at < date.today(),
         reviewed_by=row.reviewed_by,
         reviewed_at=row.reviewed_at,
         review_notes=row.review_notes,
@@ -211,13 +212,23 @@ async def approval_reupload(
     row, node, drug = bundle
     if row.mfr_node_id != mfr.node_id:
         raise PermissionError("Not your approval.")
-    if row.status not in {
-        MfrFormulationStatusEnum.REJECTED,
-        MfrFormulationStatusEnum.EXPIRED,
-    }:
+    # The document's own date counts, not just the status. `sweep_expired_
+    # approvals` flips ACTIVE -> EXPIRED on a schedule, and before this check
+    # existed a lapsed approval that the sweep had not yet reached was a dead
+    # end: dispatch was blocked because the document had expired, while
+    # re-upload was refused because the status still read ACTIVE.
+    renewable = (
+        row.status in {
+            MfrFormulationStatusEnum.REJECTED,
+            MfrFormulationStatusEnum.EXPIRED,
+        }
+        or row.doc_expires_at < date.today()
+    )
+    if not renewable:
         raise ValueError(
-            f"Only REJECTED or EXPIRED approvals can be re-uploaded "
-            f"(current status: {row.status.value})."
+            f"Only rejected approvals, or ones whose document has expired, "
+            f"can be re-uploaded (current status: {row.status.value}, "
+            f"document valid until {row.doc_expires_at:%d %b %Y})."
         )
     if payload.doc_expires_at <= date.today():
         raise ValueError("Document expiry must be in the future.")

@@ -121,6 +121,14 @@ async def db(engine) -> AsyncIterator[AsyncSession]:
             await conn.execute(text("DELETE FROM stock_ledger"))
             await conn.execute(text("DELETE FROM transaction_log"))
             await conn.execute(text("DELETE FROM batch_registry"))
+            # Molecule approvals used to survive the wipe while the firms that
+            # owned them did not, leaving orphans in the test database. Most
+            # tests never noticed, because they query one manufacturer — but
+            # anything that scans globally, such as sweep_expired_approvals,
+            # tripped over the leftovers and failed on a dangling foreign key.
+            await conn.execute(text("DELETE FROM notification"))
+            await conn.execute(text("DELETE FROM manufacturer_sku"))
+            await conn.execute(text("DELETE FROM manufacturer_molecule_approval"))
             # session_replication_role='replica' also disables FK cascades, so
             # a test inspector's district assignments have to go explicitly —
             # otherwise the one-inspector-per-district PK blocks the next test.

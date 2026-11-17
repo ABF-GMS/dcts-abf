@@ -851,3 +851,27 @@ async def sweep_stock_alerts(
     from services.stock_alert_service import sweep_excess_stock_alerts
     raised = await sweep_excess_stock_alerts(db)
     return ApiResponse.ok({"notifications_raised": raised})
+
+
+@router.post(
+    "/approvals/sweep",
+    summary="Expire molecule approvals whose regulatory document has lapsed",
+)
+async def sweep_molecule_approvals(
+    admin: NodeRegistry = _admin_dep,
+    db: AsyncSession = Depends(get_db),
+):
+    """Flip ACTIVE to EXPIRED for approvals past their document date.
+
+    Production and dispatch are already blocked by the date itself, so this
+    does not change what a manufacturer may do. What it does is tell them:
+    the transition sends the "Molecule approval expired" notification that
+    prompts a re-upload, which otherwise never fires.
+
+    Idempotent — an approval already EXPIRED is not selected, so this is safe
+    to run from a nightly job and safe to click twice.
+    """
+    from services.manufacturer_formulation_service import sweep_expired_approvals
+    expired = await sweep_expired_approvals(db)
+    await db.commit()
+    return ApiResponse.ok({"approvals_expired": expired})
