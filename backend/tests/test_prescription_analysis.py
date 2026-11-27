@@ -62,9 +62,16 @@ async def test_an_empty_field_becomes_none_not_an_empty_string():
     assert result.prescriber_reg_no is None
 
 
-@pytest.mark.parametrize("value", ["", "   ", "not a date", "2026-13-45", "20/10/2026", None])
+@pytest.mark.parametrize("value", ["", "   ", "not a date", "2026-13-45", None])
 async def test_an_unreadable_date_becomes_none(value):
     assert analysis._parse_date(value) is None
+
+
+async def test_a_day_first_date_is_readable():
+    """"20/10/2026" was on the unreadable list above while the parser took
+    ISO only. It is an ordinary Indian date and is now read as one; the
+    formats are covered in full in test_prescription_dates.py."""
+    assert analysis._parse_date("20/10/2026") == date(2026, 10, 20)
 
 
 async def test_an_implausible_year_is_treated_as_a_misreading():

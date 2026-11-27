@@ -428,7 +428,17 @@ export function DispensePreview({
           label: t("prescriptionDate"),
           value: rx.prescription_date
             ? `${fmtDate(rx.prescription_date)}${rx.date_source && rx.date_source !== "OCR" ? ` · ${t(`dateSource.${rx.date_source}`)}` : ""}`
-            : t("notRead"),
+            // A date found in the page text comes first: it is the only one
+            // of these the pharmacist can act on, by checking it against the
+            // paper and confirming it.
+            : rx.date_candidate
+              ? t("dateFoundOnPage", { date: fmtDate(rx.date_candidate) })
+              // Showing what was read beats a bare "not read": a page with no
+              // date and one whose date defeated us call for different things
+              // from the pharmacist.
+              : rx.prescription_date_text
+                ? t("dateNotUnderstood", { text: rx.prescription_date_text })
+                : t("notRead"),
         },
         { label: t("validUntil"), value: rx.valid_until ? fmtDate(rx.valid_until) : "—" },
         ...(rx.reading_available

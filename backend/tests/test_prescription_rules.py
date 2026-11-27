@@ -149,6 +149,51 @@ async def test_missing_date_blocks_so_someone_must_type_it_in():
     assert "RX_EXPIRED" not in _codes(pf.errors)
 
 
+async def test_a_date_found_on_the_page_is_offered_but_still_blocks():
+    """The scan found a date the model would not return. It is reported so the
+    pharmacist can confirm it, and the sale stays blocked until they do: an
+    unchecked date must not decide a thirty-day expiry."""
+    found = TODAY - timedelta(days=4)
+    pf = _run(_rx(prescription_date=None, date_source=None, date_candidate=found))
+
+    assert "RX_DATE_REQUIRED" in _codes(pf.errors)
+    warning = next(w for w in pf.warnings if w.code == "RX_DATE_FOUND_ON_PAGE")
+    assert warning.field == "prescription_date"
+    assert warning.params["date"] == "24 Oct 2026"
+
+
+async def test_nothing_is_offered_when_the_scan_found_nothing():
+    """A page with no date and one whose date we recovered call for different
+    things from the pharmacist."""
+    pf = _run(_rx(prescription_date=None, date_source=None))
+
+    assert "RX_DATE_REQUIRED" in _codes(pf.errors)
+    assert "RX_DATE_FOUND_ON_PAGE" not in _codes(pf.warnings)
+
+
+async def test_a_read_date_is_not_second_guessed_by_a_candidate():
+    """Once there is a date to run on, there is nothing to confirm."""
+    pf = _run(_rx(date_candidate=TODAY - timedelta(days=9)))
+
+    assert "RX_DATE_FOUND_ON_PAGE" not in _codes(pf.warnings)
+    assert pf.ok
+
+
+async def test_the_save_path_rejects_an_unconfirmed_candidate():
+    """The preview reports it; the save refuses it. A pharmacist who never
+    looked at the suggestion cannot dispense on it."""
+    pf = Preflight(collect=False)
+    with pytest.raises(HTTPException) as raised:
+        rules.evaluate(
+            pf,
+            _rx(prescription_date=None, date_source=None,
+                date_candidate=TODAY - timedelta(days=4)),
+            rule=RULE, today=TODAY,
+        )
+
+    assert raised.value.detail["code"] == "RX_DATE_REQUIRED"
+
+
 async def test_future_date_blocks():
     pf = _run(_rx(prescription_date=TODAY + timedelta(days=1)))
     assert "RX_DATE_IN_FUTURE" in _codes(pf.errors)

@@ -330,6 +330,15 @@ class PrescriptionSnapshot(BaseModel):
     prescriber_name: Optional[str] = None
     clinic: Optional[str] = None
     prescription_date: Optional[date] = None
+    #: What was read where a date was expected, when it could not be
+    #: interpreted. Lets the preview distinguish a page with no date from one
+    #: whose date defeated us. Transient like the names above: never stored.
+    prescription_date_text: Optional[str] = None
+    #: A date found in the page text when none was read. Shown for the
+    #: pharmacist to confirm against the paper; it is not the prescription's
+    #: date until they do. Read from the stored row, so it survives a repeat
+    #: presentation where the reading above is absent.
+    date_candidate: Optional[date] = None
     date_source: Optional[PrescriptionDateSourceEnum] = None
     drugs: list[str] = Field(default_factory=list)
     legibility: Optional[str] = None

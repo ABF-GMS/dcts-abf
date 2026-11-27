@@ -15,6 +15,12 @@ Two independent layers decide whether this paper has been seen before:
      whatever the digests say. Another 3 of 8, and the two layers caught
      different pages: together 6 of 8.
 
+Both rest on the prescription's date, which the model declines to return for a
+sizeable share of real pages. Where one was found in the page text instead, it
+is reported as a suggestion and the sale stays blocked until a pharmacist
+confirms it: a date nobody has checked must not decide an expiry, and must not
+reach the digests, which cannot be rebuilt.
+
 Neither looks at the image. The file is read, digested and deleted, so a
 duplicate is recognised from what was written down, never from the photograph.
 
@@ -251,9 +257,21 @@ def evaluate(
 
     rx_date = prescription.prescription_date
     if rx_date is None:
+        # A date found in the page text rather than returned as the model's
+        # answer. It is offered, never applied: the pharmacist sends it back
+        # as the prescription date if it matches the paper, and the block
+        # below stands until they do. Warning first so the preview shows the
+        # suggestion beside the thing it answers.
+        if prescription.date_candidate:
+            pf.warn("RX_DATE_FOUND_ON_PAGE",
+                    f"{_fmt(prescription.date_candidate)} appears on the prescription "
+                    "but was not read as its date. Check it against the paper and "
+                    "confirm it to continue.",
+                    field="prescription_date",
+                    params={"date": _fmt(prescription.date_candidate)})
         # Without a date neither the validity nor the re-use rule can run, so
-        # this blocks until someone types it in. `date_source = MANUAL` then
-        # records that a human, not the reading, supplied it.
+        # this blocks until someone types it in. `date_source` then records
+        # that a human, not the reading, supplied it.
         pf.block("RX_DATE_REQUIRED",
                  "The prescription date could not be read. Enter the date written on "
                  "the prescription to continue.",
