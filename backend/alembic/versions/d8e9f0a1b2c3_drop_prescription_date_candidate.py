@@ -13,8 +13,15 @@ existed and what happened throughout its life.
 
 That revision is already pushed, so it is superseded here rather than edited.
 Postgres cannot remove a value from an enum type, so `OCR_SCANNED` stays in
-`prescription_date_source_enum`. It is unreachable once the column is gone and
-no row can hold it: the column was never written outside tests.
+`prescription_date_source_enum` and becomes unreachable.
+
+Any row that already holds it has to be moved first. The Python enum no
+longer defines the value, and SQLAlchemy raises LookupError rather than
+returning None when a column comes back with a label it does not know, so a
+single stranded row would break every read of that prescription - the
+dispensing screen included. Those rows become MANUAL, which is what they
+were: a pharmacist compared the date with the paper and entered it. The only
+thing lost is that the box was pre-filled when they did.
 
 Revision ID: d8e9f0a1b2c3
 Revises: c7d8e9f0a1b2
@@ -31,6 +38,12 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
+    # Before the column goes, so a deployment that ran c7d8e9f0a1b2 and took
+    # even one confirmation does not strand a row the application cannot read.
+    op.execute(
+        "UPDATE prescription SET date_source = 'MANUAL' "
+        "WHERE date_source = 'OCR_SCANNED'"
+    )
     op.drop_column("prescription", "date_candidate")
 
 
