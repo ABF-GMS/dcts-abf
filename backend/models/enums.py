@@ -194,16 +194,9 @@ class PrescriptionDateSourceEnum(str, enum.Enum):
     the 30-day expiry rule applies either way, but a typed date is not
     independently verified, so the provenance is recorded and auditable.
 
-    OCR_SCANNED is the weakest of the read sources and deliberately separate
-    from MANUAL: the date was found in the page text rather than returned as
-    the model's answer, and the pharmacist agreed with it. Someone confirming
-    a pre-filled suggestion is not the same witness as someone reading a date
-    off the paper and typing it, and an inspector asking where a date came
-    from should be able to tell the two apart.
     """
     OCR             = "OCR"              # read from the image, left as-is
     OCR_OVERRIDDEN  = "OCR_OVERRIDDEN"   # read, then corrected by the pharmacist
-    OCR_SCANNED     = "OCR_SCANNED"      # found in the page text, then confirmed
     MANUAL          = "MANUAL"           # not readable; entered by the pharmacist
 
 

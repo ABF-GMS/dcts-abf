@@ -80,14 +80,6 @@ class Prescription(Base, TimestampMixin):
         SAEnum(PrescriptionDateSourceEnum, name="prescription_date_source_enum"),
         nullable=True,
     )
-    # A date found in the page text when the model would not return one. Held
-    # separately from `prescription_date` because it is a suggestion, not a
-    # reading: the rules never run on it and it is not part of any digest
-    # until a pharmacist has confirmed it against the paper, at which point it
-    # becomes `prescription_date` with source OCR_SCANNED. Stored rather than
-    # kept for the request because the save path reads the prescription back
-    # from this row without re-reading the image.
-    date_candidate: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
 
     # ── Already-dispensed marker ─────────────────────────────────────────
     dispensed_stamp_detected: Mapped[bool] = mapped_column(

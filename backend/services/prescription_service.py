@@ -166,29 +166,19 @@ def _build_row(
 
     The date is the one value a pharmacist may supply by hand, so where it came
     from is recorded alongside it: OCR when it was read, OCR_OVERRIDDEN when a
-    reading was corrected, OCR_SCANNED when they agreed with a date found in
-    the page text, MANUAL when there was nothing to correct.
-
-    A scanned candidate is never the prescription's date here. It is stored
-    beside it and waits: `prescription_rules` blocks the sale until someone
-    sends that date back as `manual_date`, which is this function's evidence
-    that a human compared it with the paper.
+    reading was corrected, MANUAL when there was nothing to correct.
     """
     prescription_date = result.prescription_date
     date_source: Optional[PrescriptionDateSourceEnum] = (
         PrescriptionDateSourceEnum.OCR if prescription_date else None
     )
     if manual_date and manual_date != prescription_date:
-        date_source = _confirmed_source(
-            read=prescription_date, candidate=result.date_candidate,
-            entered=manual_date,
+        date_source = (
+            PrescriptionDateSourceEnum.OCR_OVERRIDDEN if prescription_date
+            else PrescriptionDateSourceEnum.MANUAL
         )
         prescription_date = manual_date
 
-    # Built from the date in hand, which is the read or hand-entered one - a
-    # candidate is not in it. These keys cannot be rebuilt later, because the
-    # fields they come from are not kept, so an unconfirmed date must never
-    # reach them.
     digests = match_digests(
         patient_name=result.patient_name,
         prescription_date=prescription_date,
@@ -207,10 +197,6 @@ def _build_row(
         analysed_at=result.analysed_at,
         prescription_date=prescription_date,
         date_source=date_source,
-        date_candidate=(
-            result.date_candidate if result.date_candidate != prescription_date
-            else None
-        ),
         dispensed_stamp_detected=result.dispensed_stamp_detected,
         stamp_digest=stamp_digest(
             result.dispensed_stamp_pharmacy or result.dispensed_stamp_text,
@@ -254,32 +240,6 @@ async def _persist(
         return prescription
 
 
-#: A date one of these came from has already been through someone's hands and
-#: is not quietly replaced by a later, different entry.
-_CONFIRMED_BY_HAND = frozenset({
-    PrescriptionDateSourceEnum.MANUAL,
-    PrescriptionDateSourceEnum.OCR_OVERRIDDEN,
-    PrescriptionDateSourceEnum.OCR_SCANNED,
-})
-
-
-def _confirmed_source(
-    *, read: Optional[date], candidate: Optional[date], entered: date,
-) -> PrescriptionDateSourceEnum:
-    """Where a date that arrived by hand actually came from.
-
-    Agreeing with a scanned candidate is its own source. It is weaker evidence
-    than a date typed from the paper unprompted - the box was pre-filled, and
-    people accept what is already in the box - so it is recorded as what it is
-    rather than flattened into MANUAL.
-    """
-    if read:
-        return PrescriptionDateSourceEnum.OCR_OVERRIDDEN
-    if candidate and entered == candidate:
-        return PrescriptionDateSourceEnum.OCR_SCANNED
-    return PrescriptionDateSourceEnum.MANUAL
-
-
 async def _apply_manual_date(
     prescription: Prescription, manual_date: Optional[date],
 ) -> Optional[Prescription]:
@@ -295,21 +255,21 @@ async def _apply_manual_date(
     """
     if manual_date is None or manual_date == prescription.prescription_date:
         return None
-    if prescription.date_source in _CONFIRMED_BY_HAND:
+    if prescription.date_source in (
+        PrescriptionDateSourceEnum.MANUAL,
+        PrescriptionDateSourceEnum.OCR_OVERRIDDEN,
+    ):
         return None
 
     async with database.AsyncSessionLocal() as session:
         row = await session.get(Prescription, prescription.prescription_id)
         if row is None:
             return None
-        row.date_source = _confirmed_source(
-            read=row.prescription_date, candidate=row.date_candidate,
-            entered=manual_date,
+        row.date_source = (
+            PrescriptionDateSourceEnum.OCR_OVERRIDDEN if row.prescription_date
+            else PrescriptionDateSourceEnum.MANUAL
         )
         row.prescription_date = manual_date
-        # It has served its purpose, and leaving it would make the preview go
-        # on asking for a confirmation that has already been given.
-        row.date_candidate = None
         await session.commit()
         return row
 

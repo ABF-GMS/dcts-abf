@@ -595,7 +595,6 @@
       "dateSource": {
         "OCR": "read from the prescription",
         "OCR_OVERRIDDEN": "corrected by hand",
-          "OCR_SCANNED": "found on the prescription, confirmed by hand",
         "MANUAL": "entered by hand"
       },
       "analysisStatus": {
@@ -615,8 +614,7 @@
       "noMatchingPrescriptions": "None on record",
       "onRecord": "Already on record",
       "detailsNotKept": "Read when it was first presented. The patient's details are not kept.",
-      "dateNotUnderstood": "Read as “{text}”, but not understood as a date",
-        "dateFoundOnPage": "{date} found on the prescription — confirm it"
+      "dateNotUnderstood": "Read as “{text}”, but not understood as a date"
     },
     "paymentModes": {
       "UPI": "UPI",
@@ -1796,7 +1794,6 @@
     "RX_NOT_A_PRESCRIPTION": "The attached document does not look like a prescription. Attach the prescription itself, not a bill or a discharge summary.",
     "RX_ALREADY_DISPENSED": "This prescription is marked as already dispensed. It cannot be used again.",
     "RX_DATE_REQUIRED": "The prescription date could not be read. Enter the date written on the prescription to continue.",
-    "RX_DATE_FOUND_ON_PAGE": "{date} appears on the prescription but was not read as its date. Check it against the paper and confirm it to continue.",
     "RX_DATE_IN_FUTURE": "The prescription is dated {date}, which is in the future. Check the date written on the prescription.",
     "RX_EXPIRED": "The prescription is dated {date}, {age_days} days ago, and is valid for {valid_days} days. Ask the patient for a current prescription.",
     "RX_REUSED_TOO_SOON": "{drug} was already dispensed against this prescription on {date}. It cannot be dispensed again for another {wait_days} day(s).",

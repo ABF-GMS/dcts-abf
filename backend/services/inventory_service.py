@@ -1245,7 +1245,6 @@ class InventoryService:
             clinic=reading.clinic if reading else None,
             prescription_date=prescription.prescription_date,
             prescription_date_text=reading.prescription_date_text if reading else None,
-            date_candidate=prescription.date_candidate,
             date_source=prescription.date_source,
             drugs=drugs,
             legibility=prescription.legibility,

@@ -54,11 +54,6 @@ _MAX_REG_NO = 100
 _MAX_STAMP = 255
 _MAX_DRUGS = 20
 _MAX_DRUG_FIELD = 120
-# The page lines kept for the date scan. Bounded because they come off an
-# untrusted photograph: a model that returns a thousand lines must not make
-# this loop over a thousand lines.
-_MAX_DATE_LINES = 12
-_MAX_DATE_LINE = 200
 
 # A prescription older than this is not a reading error, it is a misreading.
 _EARLIEST_PLAUSIBLE_YEAR = 2015
@@ -167,14 +162,6 @@ Pay particular attention to:
   present, which means the prescription has already been filled. Transcribe
   everything legible in it, including the pharmacy's name and its date.
 
-Two fields exist so that a date you cannot confidently convert is not lost:
-- prescription_date_printed: the prescription's date exactly as it appears on
-  the page, character for character, with no reformatting. Fill this in even
-  when you leave prescription_date empty.
-- date_candidate_lines: every line of the page that contains anything
-  date-shaped, transcribed verbatim. Include the line a date sits on rather
-  than the date alone, and include the stamp's line too if it has one.
-
 Set confidence to your honest certainty in the whole extraction."""
 
 # Vertex AI's OpenAPI subset: uppercase type names, no additionalProperties.
@@ -190,15 +177,6 @@ RESPONSE_SCHEMA: dict[str, Any] = {
         "prescription_date": {
             "type": "STRING",
             "description": "ISO yyyy-mm-dd if readable, else empty",
-        },
-        "prescription_date_printed": {
-            "type": "STRING",
-            "description": "The date exactly as printed on the page, not reformatted",
-        },
-        "date_candidate_lines": {
-            "type": "ARRAY",
-            "items": {"type": "STRING"},
-            "description": "Every page line holding a date-shaped string, verbatim",
         },
         "drugs": {
             "type": "ARRAY",
@@ -252,10 +230,6 @@ class ExtractionResult:
     prescription_date: Optional[date] = None
     #: The unparsed string, only when it could not be interpreted.
     prescription_date_text: Optional[str] = None
-    #: A date recovered by scanning what is printed on the page, used only
-    #: when the model's own date field could not be read. Never the
-    #: prescription's date on its own: a pharmacist confirms it first.
-    date_candidate: Optional[date] = None
     drugs: Optional[list[dict[str, str]]] = None
     dispensed_stamp_detected: bool = False
     dispensed_stamp_text: Optional[str] = None
@@ -396,87 +370,6 @@ def _parse_date(value: Any) -> Optional[date]:
     return _parse_numeric_date(parts)
 
 
-# Anything on a page that could be a date. Longest month names first, so
-# "september" is not matched as "sep" with a stray "tember" left over.
-_MONTH_ALT = "|".join(sorted(_MONTH_NAMES, key=len, reverse=True))
-_DATE_SHAPED = re.compile(
-    # 24-10-2026, 24/10/26, 2026.10.24
-    r"\d{1,4}\s*[-/.]\s*\d{1,2}\s*[-/.]\s*\d{1,4}"
-    # 24th October 2026, 24 Oct 26
-    rf"|\d{{1,2}}\s*(?:st|nd|rd|th)?[\s,.-]*(?:{_MONTH_ALT})[a-z]*[\s,.-]*\d{{2,4}}"
-    # October 24, 2026
-    rf"|(?:{_MONTH_ALT})[a-z]*[\s,.-]*\d{{1,2}}\s*(?:st|nd|rd|th)?[\s,.-]*\d{{2,4}}",
-    re.IGNORECASE,
-)
-
-
-_FOUR_DIGIT_YEAR = re.compile(r"\d{4}")
-_MONTH_NAME_PRESENT = re.compile(rf"(?:{_MONTH_ALT})", re.IGNORECASE)
-
-
-def _could_only_be_a_date(text: str) -> bool:
-    """Is this run of characters incapable of being anything else?
-
-    Measured against the shapes that actually appear on these pages, the
-    numeric parser reads a course of tablets written "1-1-25" as the 1st of
-    January 2025, and a bill number "1/2/26" as the 1st of February. A
-    four-digit year or a month name cannot be mistaken that way.
-
-    The scan holds itself to that stricter bar, where the model's own date
-    field does not: that field is the model's considered answer to "what is
-    the date", so "11/10/26" there means a date, while the same characters
-    found loose in a page line mean very little. The cost is that a scanned
-    two-digit-year date falls back to asking the pharmacist - which is what
-    would have happened anyway. The benefit is that a wrong date is not put
-    in front of them pre-filled, which is accepted far more readily than a
-    blank box.
-    """
-    return bool(_MONTH_NAME_PRESENT.search(text) or _FOUR_DIGIT_YEAR.search(text))
-
-
-def _date_lines(value: Any) -> list[str]:
-    """The page lines the model offered for scanning, bounded."""
-    if not isinstance(value, list):
-        return []
-    lines = []
-    for entry in value[:_MAX_DATE_LINES]:
-        text = _clip(entry, _MAX_DATE_LINE)
-        if text:
-            lines.append(text)
-    return lines
-
-
-def _scan_for_date(*texts: Any, exclude: Optional[date] = None) -> Optional[date]:
-    """One date recovered from what is printed on the page, or none at all.
-
-    Every date-shaped run of characters in `texts` is parsed and the distinct
-    results collected. Exactly one survivor is a candidate the pharmacist can
-    be asked to confirm. Two or more is an ambiguity this must not resolve by
-    guessing: the two readings of "11/10/2026" are a month apart and the
-    expiry window is thirty days, so the wrong pick either blocks a valid sale
-    or passes an expired prescription. Nothing found and nothing picked both
-    fall back to asking for the date by hand, which is the behaviour this
-    replaces only when it is sure.
-
-    `exclude` drops the dispensing stamp's own date, which is on the page but
-    is not the date the prescription was written.
-    """
-    found: set[date] = set()
-    for text in texts:
-        for raw in (text if isinstance(text, list) else [text]):
-            if not raw:
-                continue
-            for match in _DATE_SHAPED.finditer(raw):
-                if not _could_only_be_a_date(match.group(0)):
-                    continue
-                parsed = _parse_date(match.group(0))
-                if parsed is not None and parsed != exclude:
-                    found.add(parsed)
-                    if len(found) > 1:   # already ambiguous; nothing to gain
-                        return None
-    return found.pop() if len(found) == 1 else None
-
-
 def _parse_confidence(value: Any) -> Optional[float]:
     try:
         number = float(value)
@@ -512,22 +405,7 @@ def _parse_legibility(value: Any) -> Optional[str]:
 def _build_result(payload: dict, *, model: str) -> ExtractionResult:
     raw_date = _clip(payload.get("prescription_date"), 64)
     parsed_date = _parse_date(raw_date)
-    printed_date = _clip(payload.get("prescription_date_printed"), 64)
     stamp_date = _parse_date(payload.get("dispensed_stamp_date"))
-
-    # Only when the model's own date field gave us nothing, and only on a page
-    # the model believes is a prescription. Measured on the samples, a bill and
-    # an Aadhaar card both offered up a perfectly parseable date - an invoice
-    # date and a download date - on documents the rules reject outright. The
-    # scan reads the date field too: a model that answers "dated 24.10.2026
-    # (OPD)" has read the page correctly and only the wrapping defeated it.
-    is_prescription = bool(payload.get("is_prescription"))
-    candidate = None
-    if parsed_date is None and is_prescription:
-        candidate = _scan_for_date(
-            raw_date, printed_date, _date_lines(payload.get("date_candidate_lines")),
-            exclude=stamp_date,
-        )
 
     return ExtractionResult(
         status=PrescriptionAnalysisStatusEnum.OK,
@@ -535,9 +413,8 @@ def _build_result(payload: dict, *, model: str) -> ExtractionResult:
         # the pharmacist what was read instead of a bare "not read" — the
         # difference between a page with no date and one we failed to make
         # sense of. Transient, like the names: never stored.
-        prescription_date_text=None if parsed_date else (raw_date or printed_date),
-        date_candidate=candidate,
-        is_prescription=is_prescription,
+        prescription_date_text=None if parsed_date else raw_date,
+        is_prescription=bool(payload.get("is_prescription")),
         patient_name=_clip(payload.get("patient_name"), _MAX_NAME),
         patient_age=_clip(payload.get("patient_age"), _MAX_AGE),
         prescriber_name=_clip(payload.get("prescriber_name"), _MAX_NAME),

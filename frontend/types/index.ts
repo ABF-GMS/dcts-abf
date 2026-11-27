@@ -507,10 +507,7 @@ export interface PrescriptionSnapshot {
   /** What was read where a date was expected, when it could not be
    *  interpreted. Transient: never stored. */
   prescription_date_text: string | null
-  /** A date found in the page text when none was read. Awaiting the
-   *  pharmacist's confirmation; not the prescription's date until then. */
-  date_candidate: string | null
-  date_source: "OCR" | "OCR_OVERRIDDEN" | "OCR_SCANNED" | "MANUAL" | null
+  date_source: "OCR" | "OCR_OVERRIDDEN" | "MANUAL" | null
   drugs: string[]
   legibility: string | null
   confidence: number | null
