@@ -40,9 +40,17 @@ depends_on: Union[str, Sequence[str], None] = None
 def upgrade() -> None:
     # Before the column goes, so a deployment that ran c7d8e9f0a1b2 and took
     # even one confirmation does not strand a row the application cannot read.
+    #
+    # Compared as text, not as the enum. env.py wraps the whole chain in one
+    # transaction, so on a database new enough to run c7d8e9f0a1b2 in that
+    # same transaction, Postgres refuses to parse 'OCR_SCANNED' as an enum
+    # literal - the value is not committed yet - and the deployment dies here
+    # rather than on the one row this exists for. Casting the column sidesteps
+    # the literal entirely, and matches nothing on exactly the databases where
+    # there is nothing to match.
     op.execute(
         "UPDATE prescription SET date_source = 'MANUAL' "
-        "WHERE date_source = 'OCR_SCANNED'"
+        "WHERE date_source::text = 'OCR_SCANNED'"
     )
     op.drop_column("prescription", "date_candidate")
 
